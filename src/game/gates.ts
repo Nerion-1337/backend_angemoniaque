@@ -24,7 +24,7 @@ export async function doors(db: any) {
   return (await db.query(`SELECT b.id, b.name, b.realm, b.leads_to, CASE WHEN b.open_until='infinity' THEN NULL ELSE b.open_until END open_until, COALESCE(b.open_until='infinity', false) forever,
       b.data, b.activation, b.activations, p.map_id, p.coord_x, p.coord_y, (p.id IS NOT NULL) placed, (p.id IS NOT NULL AND b.open_until > now()) open,
       CASE WHEN b.open_until='infinity' THEN NULL ELSE GREATEST(0, EXTRACT(EPOCH FROM b.open_until - now()))::int END open_in_s
-    FROM buildings b LEFT JOIN positions p ON p.building_id=b.id WHERE b.kind='door' ORDER BY b.id`)).rows;
+    FROM buildings b LEFT JOIN positions p ON p.building_id=b.id WHERE b.kind='door' AND NOT b.is_type ORDER BY b.id`)).rows;
 }
 /** Portes en face d'une porte (celles par lesquelles on arrive / qui doivent être ouvertes pour la franchir). */
 export const facing = (all: any[], d: any) => all.filter(o => o.realm === d.leads_to && o.leads_to === d.realm);
@@ -81,11 +81,13 @@ export async function zoneAt(db: any, col: 'peace_radius' | 'nobuild_radius', ma
     AND p.map_id=$1 AND GREATEST(abs(p.coord_x-$2), abs(p.coord_y-$3)) <= b.${col} LIMIT 1`, [map, x, y, except]);
   return (r?.name as string) ?? null;
 }
+/** Message d'une attaque annulée en zone de paix (même texte côté jeu, lib/peace.js). */
+export const peaceMsg = (who: string, name: string) => `Attaque annulée : ${who} dans la zone de non-combat de ${name}`;
 /** Zone de paix : aucune attaque (corps à corps, distance, sort, monstre) si l'attaquant OU la cible s'y trouve. La structure
  *  elle-même reste attaquable depuis l'extérieur de sa zone. */
 export async function checkPeace(db: any, map: number, from: { x: number; y: number }, to: { x: number; y: number }, targetBuildingId = 0) {
-  const n = (await zoneAt(db, 'peace_radius', map, from.x, from.y)) ?? (await zoneAt(db, 'peace_radius', map, to.x, to.y, targetBuildingId));
-  if (n) fail(403, `Zone de paix de ${n} : aucune attaque possible`);
+  const a = await zoneAt(db, 'peace_radius', map, from.x, from.y), t = a ? null : await zoneAt(db, 'peace_radius', map, to.x, to.y, targetBuildingId);
+  if (a || t) fail(403, peaceMsg(a ? 'vous êtes' : 'la cible est', (a ?? t)!));
 }
 export async function checkBuildable(db: any, map: number, x: number, y: number) {
   const n = await zoneAt(db, 'nobuild_radius', map, x, y); if (n) fail(403, `Construction interdite près de ${n}`);

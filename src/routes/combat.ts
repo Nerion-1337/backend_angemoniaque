@@ -29,7 +29,7 @@ def(combat, 'get', '/combat/preview/{characterId}/{x}/{y}', null, c => tx(async 
   return { hitChance: computeHitChance(at.agility, t.agility), dodge: 100 - computeHitChance(at.agility, t.agility),
     range: r.range, distance: Math.round(r.d * 100) / 100, height: r.dh, reachable: r.maxGround >= 1, inRange: r.d <= r.range, power: Math.round(powerAt(Math.min(r.d, r.range), r.range, r.w.fullAt, r.w.start, r.w.end)) };
 }));
-def(combat, 'post', '/combat/attack', z.object({ characterId: z.number(), targetCharacterId: z.number().optional(), targetMonsterId: z.number().optional(), targetSummonId: z.number().optional(), targetBuildingId: z.number().optional() }), (c, b) => tx(async db => {
+def(combat, 'post', '/combat/attack', z.object({ characterId: z.number(), targetCharacterId: z.number().nullish(), targetMonsterId: z.number().nullish(), targetSummonId: z.number().nullish(), targetBuildingId: z.number().nullish() }), (c, b) => tx(async db => {
   const me = await ownChar(db, c, b.characterId), a = await actor(db, me);
   const col = b.targetCharacterId ? ['character_id', b.targetCharacterId] : b.targetMonsterId ? ['monsters_id', b.targetMonsterId] : b.targetSummonId ? ['summon_id', b.targetSummonId] : b.targetBuildingId ? ['building_id', b.targetBuildingId] : fail(400, 'Cible manquante');
   const { rows: [tp] } = await db.query(`SELECT * FROM positions WHERE ${col[0]}=$1`, [col[1]]); if (!tp || tp.map_id !== a.mp.map_id) fail(409, 'Cible introuvable sur cette carte');

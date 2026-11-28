@@ -69,7 +69,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Moteur de sorts et liens', () => {
     await pool.query('UPDATE characters SET hp_current=100, energy_current=100 WHERE id = ANY($1)', [[T.a, T.b]]);
     const no = await call('/spells/cast', { characterId: T.a, spellId: id, x: pb.x, y: pb.y }, T.tk);
     await pool.query('DELETE FROM positions WHERE building_id=$1', [bz]); await pool.query('DELETE FROM buildings WHERE id=$1', [bz]);
-    expect(no.status).toBe(403); expect(no.j?.error ?? '').toMatch(/Zone de paix/);
+    expect(no.status).toBe(403); expect(no.j?.error ?? '').toMatch(/Attaque annulée : .*zone de non-combat/);
     await pool.query('DELETE FROM spell_dots WHERE target_id=$1', [T.b]);
   });
 

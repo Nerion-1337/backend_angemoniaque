@@ -41,9 +41,10 @@ describe.skipIf(!process.env.DATABASE_URL)('Équipement et carte des ressources'
     expect(b.strength.base + 3).toBe(b.strength.final);
     expect(b.hp_max.parts).toContainEqual({ label: `Anneau${s}`, value: 10, kind: 'item' }); expect(b.hp_max.final).toBe(me.hp_max);
   });
-  test('amélioration de carte : prix réglé en admin, achat à l’Hôtel de ville, visible et modifiable sur la fiche joueur', async () => {
-    expect((await call('/admin/content/map-upgrade', { price: 40 }, T.adm, 'PUT')).status).toBe(200);
-    expect((await call(`/shop?characterId=${T.c}`, undefined, T.tk)).j.mapUpgrade.price).toBe(40);
+  test('amélioration de carte : au prix du parchemin de carte du monde, achat à l’Hôtel de ville, visible et modifiable sur la fiche joueur', async () => {
+    const sc = (await pool.query("SELECT id, price FROM items WHERE data->>'kind'='resource_map' AND (data->>'map_id')::int=1 ORDER BY id LIMIT 1")).rows[0]; T.scroll = sc;
+    await pool.query('UPDATE items SET price=40 WHERE id=$1', [sc.id]);
+    await nearCapital(); expect((await call(`/shop?characterId=${T.c}`, undefined, T.tk)).j.mapUpgrade.price).toBe(40);   // suit le prix du parchemin
     await call(`/admin/players/${T.c}/teleport`, { map: 3, x: 50, y: 50 }, T.adm);
     expect((await call('/shop/map-upgrade', { characterId: T.c }, T.tk)).status).toBe(409);   // loin de la capitale
     await nearCapital();
@@ -54,6 +55,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Équipement et carte des ressources'
     expect((await call('/shop/map-upgrade', { characterId: T.c }, T.tk)).status).toBe(409);   // déjà acquise
     expect((await call(`/admin/players/${T.c}`, { map_worlds: [] }, T.adm, 'PUT')).status).toBe(200);
     expect((await call(`/admin/players/${T.c}`, undefined, T.adm)).j.character.map_worlds).toEqual([]);
+    await pool.query('UPDATE items SET price=$2 WHERE id=$1', [sc.id, sc.price]);
   });
   test('parchemin de carte des ressources : un par monde (migration 38), ouvre son monde à l’usage, consommé, pas deux fois', async () => {
     const scrolls = (await pool.query("SELECT id, (data->>'map_id')::int map_id FROM items WHERE data->>'kind'='resource_map' ORDER BY 2")).rows;
@@ -64,7 +66,6 @@ describe.skipIf(!process.env.DATABASE_URL)('Équipement et carte des ressources'
     expect((await call(`/characters/${T.c}`, undefined, T.tk)).j.map_worlds).toContain(3);
     expect((await call('/inventory/use', { characterId: T.c, itemId: dead }, T.tk)).status).toBe(409);   // monde déjà ouvert : le 2e reste au sac
     expect((await pool.query('SELECT qty FROM character_items WHERE character_id=$1 AND item_id=$2', [T.c, dead])).rows[0].qty).toBe(1);
-    await call('/admin/content/map-upgrade', { price: 500 }, T.adm, 'PUT');
   });
   test('Royaume des Morts : ses ressources sont au catalogue admin (gisements, conditions)', async () => {
     const cat = (await call('/admin/catalog', undefined, T.adm)).j.resources.map((r: any) => r.id);

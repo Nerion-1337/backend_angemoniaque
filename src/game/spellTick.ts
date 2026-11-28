@@ -1,4 +1,4 @@
-import { pool } from '../lib/db.js'; import { Effects, POOLS, applyEffects, pickTargets, isHarmful } from './spellEffects.js'; import { attackAllowed, occupiableAt } from './buildingCell.js'; import { loadTarget } from './combatlib.js'; import { zoneAt } from './gates.js';
+import { pool } from '../lib/db.js'; import { Effects, POOLS, applyEffects, pickTargets, isHarmful } from './spellEffects.js'; import { attackAllowed, occupiableAt } from './buildingCell.js'; import { loadTarget } from './combatlib.js'; import { zoneAt } from './gates.js'; import { SPELLS_OF } from './structTypes.js';
 /**
  * Tick horaire des sorts : (1) dégâts sur la durée (spell_dots) — jamais mortels (PV min 1), lignes expirées supprimées ;
  * (2) sorts PASSIFS liés à un objet équipé ou à la monture active : leurs effets instantanés sur soi (soin, réserves ±)
@@ -28,7 +28,7 @@ export async function hourlySpellEffects() {
  *  occupant protégé contre les sorts. */
 export async function hourlyBuildingSpells() {
   const { rows } = await pool.query(`SELECT b.id, b.owner_id, ch.race, p.map_id, p.coord_x x, p.coord_y y, s.id spell_id, s.effects
-    FROM entity_spells es JOIN buildings b ON b.id=es.ref_id JOIN positions p ON p.building_id=b.id JOIN spells s ON s.id=es.spell_id
+    FROM entity_spells es JOIN buildings b ON ${SPELLS_OF} JOIN positions p ON p.building_id=b.id JOIN spells s ON s.id=es.spell_id
     LEFT JOIN characters ch ON ch.id=b.owner_id WHERE es.kind='building' AND es.mode='passive'
       AND (jsonb_array_length(b.activations) = 0 OR b.open_until > now())`);   // structure à activer (migration 49) : seulement pendant son activation
   let n = 0;

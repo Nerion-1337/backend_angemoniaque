@@ -1,5 +1,5 @@
 import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, fail, log, dist } from '../lib/db.js';
-import { actor, travel } from '../game/movement.js'; import { activate, hasActivation, describeActivation } from '../game/activation.js'; import { Activations, activateWith, describe, missing, consumed, maxTimes } from '../game/structActivation.js'; import { doors, facing, syncGates } from '../game/gates.js'; import { pubDoor } from './divine.js'; import { Effects, pickTargets, applyEffects } from '../game/spellEffects.js'; import { loadTarget } from '../game/combatlib.js'; import { castSummon } from '../game/spellSummon.js'; import { terrain } from '../game/terrain.js'; import { broadcast } from '../realtime/ws.js'; import { checkBuildable } from '../game/gates.js';
+import { actor, travel } from '../game/movement.js'; import { activate, hasActivation, describeActivation } from '../game/activation.js'; import { Activations, activateWith, describe, missing, consumed, maxTimes } from '../game/structActivation.js'; import { doors, facing, syncGates } from '../game/gates.js'; import { pubDoor } from './divine.js'; import { SPELLS_OF } from '../game/structTypes.js'; import { Effects, pickTargets, applyEffects } from '../game/spellEffects.js'; import { loadTarget } from '../game/combatlib.js'; import { castSummon } from '../game/spellSummon.js'; import { terrain } from '../game/terrain.js'; import { broadcast } from '../realtime/ws.js'; import { checkBuildable } from '../game/gates.js';
 export const buildings = router();
 /**
  * État d'une structure vu depuis une case adjacente (migration 49) : activée (jusqu'à quand / définitivement), éléments d'activation
@@ -42,7 +42,7 @@ def(buildings, 'post', '/buildings/{id}/activate', z.object({ characterId: z.num
   const until = els.length ? await activateWith(db, me, bd, b.element ?? 0, b.times ?? 1) : null;
   if (bd.kind === 'door') await syncGates(db);
   if (until) await log(db, me.id, `Active ${bd.name} ${until.forever ? 'définitivement' : `jusqu'au ${until.until!.toLocaleString('fr-FR')}`}`);
-  const { rows: sps } = await db.query("SELECT s.id, s.name, s.effects FROM entity_spells es JOIN spells s ON s.id=es.spell_id WHERE es.kind='building' AND es.ref_id=$1 AND es.mode='active'", [bd.id]);
+  const { rows: sps } = await db.query(`SELECT s.id, s.name, s.effects FROM entity_spells es JOIN buildings b ON ${SPELLS_OF} JOIN spells s ON s.id=es.spell_id WHERE es.kind='building' AND b.id=$1 AND es.mode='active'`, [bd.id]);   // les siens, sinon ceux du type
   const results: any[] = [];
   for (const sp of sps) {
     const e = Effects.safeParse(sp.effects ?? {}); if (!e.success || !Object.keys(sp.effects ?? {}).length) continue;

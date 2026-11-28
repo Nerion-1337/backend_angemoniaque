@@ -83,7 +83,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Portes, zones des structures, mort, 
     expect((await call('/admin/bestiary/place', { monsterId: m.j.id, mapId: 3, x: c.x + 2, y: c.y }, T.adm)).status).toBe(200);
     await tp(T.hum.id, 3, { x: c.x + 3, y: c.y });
     const inst = (await pool.query('SELECT monsters_id id FROM positions WHERE map_id=3 AND coord_x=$1 AND coord_y=$2 AND monsters_id IS NOT NULL', [c.x + 2, c.y])).rows[0].id;
-    const no = await call('/combat/attack', { characterId: T.hum.id, targetMonsterId: inst }, T.hum.tk); expect(no.status).toBe(403); expect(no.j.error).toMatch(/Zone de paix/);
+    const no = await call('/combat/attack', { characterId: T.hum.id, targetMonsterId: inst }, T.hum.tk); expect(no.status).toBe(403); expect(no.j.error).toMatch(/Attaque annulée : .*zone de non-combat/);
     await tp(T.hum.id, 3, { x: c.x + 1, y: c.y });   // dans la zone : la tour elle-même n'est pas attaquable d'ici
     expect((await call('/combat/attack', { characterId: T.hum.id, targetBuildingId: P.id }, T.hum.tk)).status).toBe(403);
     expect(await G.zoneAt(pool, 'peace_radius', 3, c.x + 3, c.y, 0)).toBeNull();
