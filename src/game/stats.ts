@@ -25,8 +25,10 @@ export async function statBreakdown(db: any, ch: any, st: any, a: any, _mount?: 
   const { rows: buffs } = await db.query(`SELECT b.stat, sum(b.delta)::int delta,
       CASE WHEN b.source LIKE 'pact:%' THEN 'Pacte avec ' || COALESCE(pc.pseudo, '?') || COALESCE(' (' || pt.name || ')', '')
            WHEN b.source LIKE 'faith:%' THEN 'Bénédiction de ' || COALESCE(gc.pseudo, 'un dieu')
+           WHEN b.source = 'gate:demon' THEN 'Portes ouvertes (Démons)' WHEN b.source = 'gate:angel' THEN 'Portes ouvertes (Anges)'
+           WHEN b.source = 'gate:demigod' THEN 'Pacte de demi-dieu (portes des Hommes détruites)'
            ELSE COALESCE(sp.name, b.source) END src,
-      CASE WHEN b.source LIKE 'pact:%' THEN 'pact' WHEN b.source LIKE 'faith:%' THEN 'faith' WHEN sp.id IS NOT NULL THEN 'spell' ELSE 'buff' END kind
+      CASE WHEN b.source LIKE 'pact:%' OR b.source = 'gate:demigod' THEN 'pact' WHEN b.source LIKE 'faith:%' THEN 'faith' WHEN sp.id IS NOT NULL THEN 'spell' ELSE 'buff' END kind
     FROM temp_buffs b LEFT JOIN spells sp ON b.source = 'spell:' || sp.id
       LEFT JOIN pacts pa ON b.source = 'pact:' || pa.id LEFT JOIN pact_tiers pt ON pt.id = pa.tier_id
       LEFT JOIN characters pc ON pc.id = CASE WHEN pa.human_id = b.character_id THEN pa.ethereal_id ELSE pa.human_id END

@@ -50,8 +50,11 @@ export async function checkPactRealm(db: any, etherealRace: string) {
 }
 
 /** Bonus des portes ouvertes (règles générales) : caractéristique → valeur, par camp. */
-export const GateBonus = z.object({ demon: z.record(z.enum(CAPS), z.number().int().min(-1e4).max(1e4)).default({}), angel: z.record(z.enum(CAPS), z.number().int().min(-1e4).max(1e4)).default({}) });
-export const gateBonus = async () => { const r = GateBonus.safeParse((await cfgAll()).gate_bonus ?? {}); return r.success ? r.data : { demon: {}, angel: {} }; };
+const StatBonus = () => z.record(z.enum(CAPS), z.number().int().min(-1e4).max(1e4)).default({});
+/** Bonus (règles générales) : portes ouvertes par camp ; `demigod` (2026-11-29) : Humains en pacte avec un demi-dieu, tant que toutes
+ *  les portes du monde des Hommes sont détruites. */
+export const GateBonus = z.object({ demon: StatBonus(), angel: StatBonus(), demigod: StatBonus() });
+export const gateBonus = async () => { const r = GateBonus.safeParse((await cfgAll()).gate_bonus ?? {}); return r.success ? r.data : { demon: {}, angel: {}, demigod: {} }; };
 
 /**
  * Remet les bonus d'accord avec l'état des portes (après une activation, une destruction, une reconstruction, chaque heure) :
@@ -71,6 +74,17 @@ export async function syncGates(db: any, bonus?: z.infer<typeof GateBonus>) {
     const has = new Set((await db.query('SELECT DISTINCT character_id FROM temp_buffs WHERE source=$1', [src])).rows.map((r: any) => r.character_id));
     const hours = (until.getTime() - Date.now()) / 3600e3;
     for (const id of ids) if (!has.has(id)) for (const [k, v] of stats) await applyBuff(db, id, k, v, src, hours);
+  }
+  // Humains en pacte actif avec un demi-dieu : bonus tant que toutes les portes du monde des Hommes restent détruites (sans échéance).
+  const dg = Object.entries(bonus.demigod ?? {}).filter(([, v]) => v);
+  if (!st.demigod.pactsOn || !dg.length) await expireBuffs(db, "source='gate:demigod'");
+  else {
+    const ids: number[] = (await db.query(`SELECT DISTINCT p.human_id id FROM pacts p JOIN characters e ON e.id=p.ethereal_id JOIN characters h ON h.id=p.human_id
+      WHERE p.active AND e.race='human' AND NOT h.blocked`)).rows.map((r: any) => r.id);
+    await expireBuffs(db, "source='gate:demigod' AND NOT (character_id = ANY($1))", [ids]);
+    const has = new Set((await db.query("SELECT DISTINCT character_id FROM temp_buffs WHERE source='gate:demigod'")).rows.map((r: any) => r.character_id));
+    for (const id of ids) if (!has.has(id)) for (const [k, v] of dg) await applyBuff(db, id, k, v, 'gate:demigod', 87600);
+    await db.query("UPDATE temp_buffs SET expires_at='infinity' WHERE source='gate:demigod'");
   }
   return st;
 }

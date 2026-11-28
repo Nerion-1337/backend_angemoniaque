@@ -55,18 +55,30 @@ describe.skipIf(!process.env.DATABASE_URL)('Types de structures, coffre en or', 
     const tk = await login(`ct${s}@x.fr`), id = (await call('/characters', { pseudo: `ct${s}`, race: 'human' }, tk)).j.id;
     const hv = (await pool.query("SELECT b.id, b.data, p.coord_x x, p.coord_y y FROM buildings b JOIN positions p ON p.building_id=b.id WHERE b.name='Hôtel de ville'")).rows[0];
     const data0 = hv.data;
-    await call(`/admin/content/buildings/${hv.id}`, { data: { ...data0, goldPerSlot: 100, slotCost: 7 } }, T.adm, 'PUT');
+    await call(`/admin/content/buildings/${hv.id}`, { data: { ...data0, goldPerSlot: 100, slotCost: 7, slotStep: 1, slotMultis: [1, 3] } }, T.adm, 'PUT');
     for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1], [2, 0], [0, 2]]) { try { await pool.query('UPDATE positions SET map_id=1, coord_x=$2, coord_y=$3 WHERE character_id=$1', [id, hv.x + dx, hv.y + dy]); break; } catch { /* case prise */ } }
     await pool.query('UPDATE characters SET gold=5000, chest_size=10 WHERE id=$1', [id]);
-    let ch = (await call(`/chest/${id}`, undefined, tk)).j; expect(ch).toMatchObject({ gold: 0, goldCap: 1000, nextCost: 70 });
+    let ch = (await call(`/chest/${id}`, undefined, tk)).j; expect(ch).toMatchObject({ gold: 0, goldCap: 1000, nextCost: 7 });   // coût réglé, sans × emplacements
     expect((await call('/chest/gold', { characterId: id, amount: 1200 }, tk)).status).toBe(409);   // plafond 10 × 100
     expect((await call('/chest/gold', { characterId: id, amount: 800 }, tk)).j).toMatchObject({ gold: 4200, chest_gold: 800 });
     expect((await call('/chest/gold', { characterId: id, amount: -900 }, tk)).status).toBe(409);
     expect((await call('/chest/gold', { characterId: id, amount: -300 }, tk)).j).toMatchObject({ gold: 4500, chest_gold: 500 });
-    expect((await call('/chest/expand', { characterId: id }, tk)).j).toMatchObject({ size: 11, cost: 70 });
-    ch = (await call(`/chest/${id}`, undefined, tk)).j; expect(ch).toMatchObject({ goldCap: 1100, nextCost: 77 });
+    expect((await call('/chest/expand', { characterId: id }, tk)).j).toMatchObject({ size: 11, cost: 7 });
+    ch = (await call(`/chest/${id}`, undefined, tk)).j; expect(ch).toMatchObject({ goldCap: 1100, nextCost: 21 });   // palier 2 (×3) après 1 emplacement acheté
+    expect((await call('/chest/expand', { characterId: id }, tk)).j.cost).toBe(21); expect((await call(`/chest/${id}`, undefined, tk)).j.nextCost).toBe(21);   // dernier palier : vaut ensuite
     await call(`/admin/content/buildings/${hv.id}`, { data: data0 }, T.adm, 'PUT');
     expect((await pool.query("SELECT own_data FROM buildings WHERE id=$1", [hv.id])).rows[0].own_data).toEqual({ race: 'human' });
+  });
+
+  test('rayon des bonus : vue et armure d’une structure non occupable pour tout personnage à portée, pas au-delà', async () => {
+    const tk = await login(`rb${s}@x.fr`), id = (await call('/characters', { pseudo: `rb${s}`, race: 'human' }, tk)).j.id, c = await spot(s + 41);
+    const ty = await call('/admin/content/buildings', { name: `Phare${s}`, kind: 'tower', is_type: true, bonus_see: 2, bonus_armor: 3, bonus_radius: 2 }, T.adm); T.ids.push(ty.j.id);
+    const st = await call('/admin/structures/place', { typeId: ty.j.id, mapId: 3, ...c }, T.adm); expect(st.status, JSON.stringify(st.j)).toBe(200); T.ids.push(st.j.id);
+    const see = async (dx: number) => { await pool.query('UPDATE positions SET map_id=3, coord_x=$2, coord_y=$3 WHERE character_id=$1', [id, c.x + dx, c.y]); return (await call(`/characters/${id}`, undefined, tk)).j; };
+    const near = await see(2), base = (await see(4)).breakdown.see.final;
+    expect(near.breakdown.see.final).toBe(base + 2); expect(near.breakdown.see.parts).toContainEqual({ label: `Phare${s}`, value: 2, kind: 'building' });
+    const { structureBonus } = await import('../../src/game/buildingCell');
+    expect((await structureBonus(pool, 3, c.x + 2, c.y)).armor).toBe(3); expect((await structureBonus(pool, 3, c.x + 3, c.y)).armor).toBe(0);
   });
 
   test('attaque : identifiants de cible nuls acceptés (le jeu envoie null pour les autres types)', async () => {

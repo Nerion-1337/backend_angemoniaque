@@ -11,7 +11,7 @@ import { loadTarget, type Target } from './combatlib.js';
 /** Copie un bâtiment modèle (toutes ses caractéristiques et ses sorts liés) sur une case, au nom du propriétaire. */
 export async function copyBuilding(db: any, templateId: number, ownerId: number, mapId: number, x: number, y: number) {
   await (await import('./gates.js')).checkBuildable(db, mapId, x, y);   // zone sans construction d'une structure (migration 48)
-  const COPY = 'name,kind,data,structure,size,prerequisites,armor,occupiable,occupant_attack,bonus_armor,bonus_magic_armor,bonus_see,bonus_range,xp_hit,peace_radius,nobuild_radius,respawn,respawn_delay_h,respawn_limits';
+  const COPY = 'name,kind,data,structure,size,prerequisites,armor,occupiable,occupant_attack,bonus_armor,bonus_magic_armor,bonus_see,bonus_range,bonus_radius,xp_hit,peace_radius,nobuild_radius,respawn,respawn_delay_h,respawn_limits';
   const { rows: [bd] } = await db.query(
     `INSERT INTO buildings(owner_id,invulnerable,${COPY}) SELECT $2,false,${COPY} FROM buildings WHERE id=$1 RETURNING id, name`, [templateId, ownerId]);
   if (!bd) fail(404, 'Bâtiment modèle inconnu');

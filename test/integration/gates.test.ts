@@ -156,4 +156,20 @@ describe.skipIf(!process.env.DATABASE_URL)('Portes, zones des structures, mort, 
       expect(p).toBeGreaterThan(0);
     });
   });
+
+  test('pacte de demi-dieu : bonus aux Humains liés tant que toutes les portes des Hommes sont détruites, retiré ensuite', async () => {
+    await rolledBack(async db => {
+      const dd = (await db.query("SELECT id FROM specializations WHERE race='human' AND pact_patron LIMIT 1")).rows[0].id;
+      await db.query('UPDATE characters SET specialization_id=$2 WHERE id=$1', [T.hum.id, dd]);
+      await db.query("INSERT INTO pacts(human_id,ethereal_id,requested_by,active,status) VALUES ($1,$2,$2,true,'active')", [T.low.id, T.hum.id]);
+      const str = async (id: number) => (await db.query('SELECT strength FROM characters WHERE id=$1', [id])).rows[0].strength;
+      const s0 = await str(T.low.id), h0 = await str(T.hum.id), B = { demon: {}, angel: {}, demigod: { strength: 4 } };
+      await G.syncGates(db, B); expect(await str(T.low.id)).toBe(s0);   // portes debout : rien
+      const pos = (await db.query("DELETE FROM positions WHERE building_id IN (SELECT id FROM buildings WHERE kind='door' AND realm='human') RETURNING *")).rows;
+      await G.syncGates(db, B); expect(await str(T.low.id)).toBe(s0 + 4); expect(await str(T.hum.id)).toBe(h0);   // l'Humain lié, pas le demi-dieu
+      expect((await db.query("SELECT expires_at='infinity' f FROM temp_buffs WHERE source='gate:demigod' AND character_id=$1", [T.low.id])).rows[0].f).toBe(true);
+      await db.query('INSERT INTO positions(map_id,coord_x,coord_y,building_id) VALUES ($1,$2,$3,$4)', [pos[0].map_id, pos[0].coord_x, pos[0].coord_y, pos[0].building_id]);
+      await G.syncGates(db, B); expect(await str(T.low.id)).toBe(s0);   // une porte reconstruite : retiré
+    });
+  });
 });

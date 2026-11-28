@@ -1,5 +1,5 @@
 import { actorAir } from './layers.js';
-import { heightParts } from './levels.js'; import { walk } from './rules.js'; import { ignite } from './burn.js'; import { terrain } from './terrain.js'; import { tileCost, tileOf, loadTiles } from './tileTypes.js'; import { BLOCKING, occupiableAt } from './buildingCell.js'; import { fail, posOf } from '../lib/db.js';
+import { heightParts } from './levels.js'; import { walk } from './rules.js'; import { ignite } from './burn.js'; import { terrain } from './terrain.js'; import { tileCost, tileOf, loadTiles } from './tileTypes.js'; import { BLOCKING, occupiableAt, structureBonus } from './buildingCell.js'; import { fail, posOf } from '../lib/db.js';
 /** Invocation MONTÉE (characters.riding_summon_id, migration 43) : profil de déplacement d'après son type de monstre. */
 const MOUNT_SQL = `SELECT s.*, s.id summon_id, COALESCE(t.size, 1) size, t.model, t.icon, t.locomotion,
     'air' = ANY(COALESCE(t.locomotion, '{land}')) flying, 'water' = ANY(COALESCE(t.locomotion, '{land}')) aquatic, 'land' = ANY(COALESCE(t.locomotion, '{land}')) terrestrial
@@ -14,13 +14,13 @@ export async function actor(db: any, ch: any) {
     if (sm) { const { rows: [mp] } = await db.query('SELECT * FROM positions WHERE summon_id=$1', [sm.id]); return { sm, mount: null, loco: await summonLoco(db, sm), mp, see: sm.see, range: 1 }; }
   }
   const mount = await activeMount(db, ch.id), mp = await posOf(db, ch.id);
-  const b = mp ? await occupiableAt(db, mp.map_id, mp.coord_x, mp.coord_y) : null;   // bâtiment occupé : bonus de vue / portée
+  const b = mp ? await structureBonus(db, mp.map_id, mp.coord_x, mp.coord_y) : null;   // structure occupée ou rayon des bonus d'une structure : vue / portée
   // Hauteur (+1 vision / +1 portée par niveau : terrain, taille de la monture, monture volante = +6) et capacités PASSIVES des sorts
   // de la monture ; ses anciens bonus de vue / portée ne comptent plus (migration 34).
   const height = mp ? heightParts(mp.map_id, mp.coord_x, mp.coord_y, mount) : [], passive = mount ? await mountPassives(db, mount.monster_id) : [];
-  const add = (k: 'see' | 'range') => height.reduce((n, p) => n + p.value, 0) + passive.filter(p => p.stat === k).reduce((n, p) => n + p.value, 0) + (b?.[`bonus_${k}`] ?? 0);
+  const add = (k: 'see' | 'range') => height.reduce((n, p) => n + p.value, 0) + passive.filter(p => p.stat === k).reduce((n, p) => n + p.value, 0) + (b?.[k] ?? 0);
   const parts = (k: 'see' | 'range') => [...height, ...passive.filter(p => p.stat === k).map(p => ({ label: `Capacité passive : ${p.label}`, value: p.value, kind: 'buff' })),
-    ...(b?.[`bonus_${k}`] ? [{ label: 'Bâtiment occupé', value: b[`bonus_${k}`], kind: 'building' }] : [])];
+    ...(b ? b.parts(`bonus_${k}`) : [])];
   return { sm: null, mount, mp, see: ch.see + add('see'), range: ch.range + add('range'), extra: { see: parts('see'), range: parts('range') } };
 }
 /** Locomotion d'une invocation d'après son type de monstre (null = à pied) : volante → 1 énergie par case, comme une monture volante. */

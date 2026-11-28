@@ -1,8 +1,8 @@
 import { die, refreshSurcharge, grantDivine } from './divine.js'; import { gearStats } from './stats.js';
-import { rollLoot } from './loot.js'; import { gainXp } from './xp.js'; import { occupiableAt } from './buildingCell.js'; import { log } from '../lib/db.js';
+import { rollLoot } from './loot.js'; import { gainXp } from './xp.js'; import { occupiableAt, structureBonus } from './buildingCell.js'; import { log } from '../lib/db.js';
 export type Target = { kind: 'character' | 'monster' | 'summon' | 'building'; id: number; row: any; pos: any; armor: number; magicArmor: number; agility: number; name: string };
 export async function loadTarget(db: any, p: any): Promise<Target | null> {
-  if (p.character_id) { const { rows: [c] } = await db.query('SELECT * FROM characters WHERE id=$1', [p.character_id]); const g = await gearStats(db, c), bc = await occupiableAt(db, p.map_id, p.coord_x, p.coord_y); return { kind: 'character', id: c.id, row: c, pos: p, armor: g.armor + (bc?.bonus_armor ?? 0), magicArmor: g.magicArmor + (bc?.bonus_magic_armor ?? 0), agility: g.agility, name: c.pseudo }; }
+  if (p.character_id) { const { rows: [c] } = await db.query('SELECT * FROM characters WHERE id=$1', [p.character_id]); const g = await gearStats(db, c), bc = await structureBonus(db, p.map_id, p.coord_x, p.coord_y); return { kind: 'character', id: c.id, row: c, pos: p, armor: g.armor + bc.armor, magicArmor: g.magicArmor + bc.magicArmor, agility: g.agility, name: c.pseudo }; }
   if (p.monsters_id) {   // armures du monstre + celles des objets qu'il porte (monster_equips)
     const { rows: [m] } = await db.query('SELECT * FROM monsters WHERE id=$1', [p.monsters_id]);
     const { rows: [e] } = await db.query('SELECT COALESCE(sum(i.armor),0)::int a, COALESCE(sum(i.magic_armor),0)::int ma FROM monster_equips me JOIN items i ON i.id=me.item_id WHERE me.monster_id=$1', [m.id]);

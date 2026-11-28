@@ -13,6 +13,10 @@ files:
   - src/game/gates.ts
   - src/game/spellTick.ts
   - src/routes/spells.ts
+  - src/game/buildingCell.ts
+  - src/game/movement.ts
+  - src/game/combatlib.ts
+  - src/game/stats.ts
   - src/routes/buildings.ts
 symbols:
   - src/game/structTypes.ts:instanceBody
@@ -34,9 +38,12 @@ Lot du 2026-11-28 (3, migration 50) : structures gérées comme les monstres (ty
 - Sorts d'une structure posée : les siens, sinon ceux de son type (`SPELLS_OF`).
 - Reprise : types « Capitale » et « Porte » ; ce qui différait dans chaque capitale / porte est devenu individuel. Les types n'entrent jamais dans l'état des portes ni le coffre.
 - Apparence (`model`) : clé du rendu 3D (`capital_<race>`, door, tower, wall, factory, totem), NULL = selon le type de construction ; renvoyée par la carte (`building_model`).
-- Coffre (`data` de la capitale) : `goldPerSlot` (1000) → or stockable = emplacements × goldPerSlot ; `slotCost` (50) → emplacement suivant = slotCost × emplacements actuels. `POST /chest/gold { amount }` (> 0 dépôt, < 0 retrait ; 409 si or insuffisant ou coffre plein) ; `GET /chest` renvoie `gold`, `goldCap`, `nextCost`. L'or du coffre n'est pas perdu à la mort.
+- Coffre (`data` de la capitale) : `goldPerSlot` (1000) → or stockable = emplacements × goldPerSlot ; emplacement acheté = `slotCost` (500) × multiplicateur du palier (`slotMultis`, [1]), palier = emplacements achetés (taille − départ) / `slotStep` (5), le dernier palier vaut ensuite (2026-11-29 ; avant : × emplacements actuels). `POST /chest/gold { amount }` (> 0 dépôt, < 0 retrait ; 409 si or insuffisant ou coffre plein) ; `GET /chest` renvoie `gold`, `goldCap`, `nextCost`. L'or du coffre n'est pas perdu à la mort.
 - Carte des ressources de l'Hôtel de ville : au prix du parchemin de carte des ressources du monde (items `resource_map`) ; réglage admin séparé supprimé.
 - `/combat/attack` : identifiants de cible `null` acceptés (le jeu les envoie pour les autres types de cible). Attaque en zone de paix : « Attaque annulée : vous êtes / la cible est dans la zone de non-combat de … ».
+
+- Rayon des bonus (migration 51, `bonus_radius`) : les bonus d'armure, d'armure magique, de vue et de portée d'une structure valent pour l'occupant de sa case (structure occupable) ET pour tout personnage à `bonus_radius` cases (Chebyshev) ; chaque structure compte une fois (`structureBonus`, buildingCell.ts) ; détail « nom de la structure » dans la vue / portée.
+- Règles générales : `gate_bonus.demigod` → Humains en pacte actif avec un demi-dieu, tant que toutes les portes des Hommes sont détruites (temp_buffs `gate:demigod`, sans échéance, retirés à la reconstruction d'une porte).
 
 ## Gotchas
 - `overrides` est un TEXT[] : écrit en littéral Postgres (`{a,b}`) car safeUpdate sérialise les tableaux en JSON.
