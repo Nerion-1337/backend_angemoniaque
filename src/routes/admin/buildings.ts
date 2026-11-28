@@ -74,6 +74,17 @@ def(buildingRoutes, 'post', '/admin/structures/place', z.object({ typeId: z.numb
   if (row.kind === 'door') await syncGates(pool);
   await bumpContent(); await audit(c, 'building.place', 'building', row.id, null, b); return row;
 });
+/** Déplacer une structure posée (ou reposer une structure détruite) sur une case libre. */
+def(buildingRoutes, 'put', '/admin/structures/{id}/position', z.object({ mapId: z.number().int(), x: z.number().int().min(0), y: z.number().int().min(0) }), async (c, b) => {
+  const id = P(c, 'id'), cur = await requireRow('buildings', id); if (cur.is_type) fail(400, 'Un type n\'a pas de position');
+  const { rows: [m] } = await pool.query('SELECT width, height FROM maps WHERE id=$1', [b.mapId]); if (!m) fail(404, 'Monde inconnu');
+  if (b.x >= m.width || b.y >= m.height) fail(400, 'Hors de la carte');
+  if ((await pool.query('SELECT 1 FROM positions WHERE map_id=$1 AND coord_x=$2 AND coord_y=$3 AND item_id IS NULL AND building_id IS DISTINCT FROM $4', [b.mapId, b.x, b.y, id])).rowCount) fail(409, 'Case occupée');
+  const r = await pool.query('UPDATE positions SET map_id=$2, coord_x=$3, coord_y=$4 WHERE building_id=$1', [id, b.mapId, b.x, b.y]);
+  if (!r.rowCount) { await pool.query('INSERT INTO positions(map_id,coord_x,coord_y,building_id) VALUES ($2,$3,$4,$1)', [id, b.mapId, b.x, b.y]); await pool.query('UPDATE buildings SET destroyed_at=NULL, structure_current=NULL WHERE id=$1', [id]); }
+  if (cur.kind === 'door') await syncGates(pool);
+  await audit(c, 'building.move', 'building', id, null, b); return { ok: true };
+});
 /** Retirer une structure posée (position, sorts propres, ligne). */
 def(buildingRoutes, 'delete', '/admin/structures/{id}', null, async c => {
   const id = P(c, 'id'), cur = await requireRow('buildings', id); if (cur.is_type) fail(400, 'C\'est un type : supprimez-le depuis la liste des types');

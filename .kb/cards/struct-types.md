@@ -30,7 +30,7 @@ Lot du 2026-11-28 (3, migration 50) : structures gérées comme les monstres (ty
 ## Business rules
 - Type (`is_type`, sans position) = réglages globaux ; structure posée (`type_id`) : chaque colonne héritable (`INHERIT`) suit le type sauf si elle est dans `overrides` ; `data` = données du type + `own_data` (clés propres, ex. `race` d'une capitale). Le nom est toujours propre.
 - `PUT /admin/content/buildings/{id}` sur une structure posée : toute colonne héritable envoyée devient individuelle ; `inherit: [col | 'data']` remet la valeur du type. Sur un type : les colonnes modifiées sont recopiées sur ses structures posées (sauf individuelles) et `data` recomposée.
-- `POST /admin/structures/place { typeId, mapId, x, y, name?, race? }` (case libre, 409 sinon) ; `DELETE /admin/structures/{id}` retire une structure posée (position, sorts propres, ligne).
+- `POST /admin/structures/place { typeId, mapId, x, y, name?, race? }` (case libre, 409 sinon) ; `PUT /admin/structures/{id}/position` la déplace (ou repose une structure détruite) sur une case libre ; `DELETE /admin/structures/{id}` retire une structure posée (position, sorts propres, ligne).
 - Sorts d'une structure posée : les siens, sinon ceux de son type (`SPELLS_OF`).
 - Reprise : types « Capitale » et « Porte » ; ce qui différait dans chaque capitale / porte est devenu individuel. Les types n'entrent jamais dans l'état des portes ni le coffre.
 - Apparence (`model`) : clé du rendu 3D (`capital_<race>`, door, tower, wall, factory, totem), NULL = selon le type de construction ; renvoyée par la carte (`building_model`).

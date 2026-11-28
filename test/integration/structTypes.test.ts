@@ -43,6 +43,10 @@ describe.skipIf(!process.env.DATABASE_URL)('Types de structures, coffre en or', 
     expect((await call(`/admin/content/buildings/${a.j.id}`, { inherit: ['armor', 'data'] }, T.adm, 'PUT')).status).toBe(200);
     A = await get(a.j.id); expect([A.armor, A.overrides, A.own_data, A.data]).toEqual([5, ['model'], {}, { production: { bois: 4 } }]);
     const cell = (await call(`/map/3/cell?x=${c1.x}&y=${c1.y}`, undefined, T.adm)).j; expect(cell.entity.building_model).toBe('capital_demon');
+    const c3 = await spot(s + 23);
+    expect((await call(`/admin/structures/${b.j.id}/position`, { mapId: 3, ...c1 }, T.adm, 'PUT')).status).toBe(409);   // case de A
+    expect((await call(`/admin/structures/${b.j.id}/position`, { mapId: 3, ...c3 }, T.adm, 'PUT')).status).toBe(200);
+    expect((await pool.query('SELECT coord_x x, coord_y y FROM positions WHERE building_id=$1', [b.j.id])).rows[0]).toEqual(c3);
     expect((await call(`/admin/structures/${b.j.id}`, undefined, T.adm, 'DELETE')).status).toBe(200);
     expect((await pool.query('SELECT 1 FROM buildings WHERE id=$1', [b.j.id])).rowCount).toBe(0);
   });
