@@ -1,5 +1,5 @@
 import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, fail, log, dist } from '../lib/db.js';
-import { actor, travel } from '../game/movement.js'; import { activate, hasActivation, describeActivation } from '../game/activation.js'; import { Activations, activateWith, describe, missing, consumed, maxTimes } from '../game/structActivation.js'; import { doors, facing, syncGates } from '../game/gates.js'; import { pubDoor } from './divine.js'; import { SPELLS_OF } from '../game/structTypes.js'; import { Effects, pickTargets, applyEffects } from '../game/spellEffects.js'; import { loadTarget } from '../game/combatlib.js'; import { castSummon } from '../game/spellSummon.js'; import { terrain } from '../game/terrain.js'; import { broadcast } from '../realtime/ws.js'; import { checkBuildable } from '../game/gates.js';
+import { actor, travel } from '../game/movement.js'; import { activate, hasActivation, describeActivation } from '../game/activation.js'; import { Activations, activateWith, describe, missing, consumed, maxTimes } from '../game/structActivation.js'; import { doors, facing, syncGates } from '../game/gates.js'; import { pubDoor } from './divine.js'; import { SPELLS_OF } from '../game/structTypes.js'; import { Effects, pickTargets, applyEffects } from '../game/spellEffects.js'; import { loadTarget } from '../game/combatlib.js'; import { castSummon } from '../game/spellSummon.js'; import { terrain } from '../game/terrain.js'; import { broadcast } from '../realtime/ws.js'; import { checkBuildable } from '../game/gates.js'; import { repairCost } from '../game/structRepair.js'; import { resName } from '../game/deposits.js';
 export const buildings = router();
 /**
  * État d'une structure vu depuis une case adjacente (migration 49) : activée (jusqu'à quand / définitivement), éléments d'activation
@@ -12,6 +12,16 @@ async function near(db: any, me: any, id: number) {
   if (!bd || bd.map_id !== a.mp.map_id || dist(a.mp, bd) > 1) fail(409, 'Trop loin (case adjacente requise)');
   return { a, bd };
 }
+/** Points de structure et réparation (migration 53) : coût proportionnel aux points manquants, ce qui manque dans le sac. */
+const repairable = (bd: any) => !bd.invulnerable && Object.keys(bd.repair ?? {}).length > 0;
+function repairState(bd: any, me: any) {
+  const max = Number(bd.structure) || 0, hp = bd.structure_current == null ? max : Number(bd.structure_current);
+  const cost = repairable(bd) ? repairCost(bd.repair, hp, max) : {}, have = me.resources ?? {};
+  const lack = Object.entries(cost).filter(([k, q]) => (Number(have[k]) || 0) < q).map(([k, q]) => `${resName(k)} ${Number(have[k]) || 0}/${q}`);
+  return { hp, hp_max: max, recovery: Number(bd.recovery) || 0, invulnerable: !!bd.invulnerable, repairable: repairable(bd),
+    repair_cost: Object.entries(cost).map(([k, q]) => ({ resource: k, name: resName(k), qty: q, have: Number(have[k]) || 0 })),
+    repair_missing: lack.length ? `Ressources insuffisantes : ${lack.join(', ')}` : null };
+}
 const WORLD_DOOR = (bd: any) => bd.kind === 'door' && ['human', 'demon', 'angel'].includes(bd.realm);
 def(buildings, 'get', '/buildings/{id}/state/{characterId}', null, c => tx(async db => {
   const me = await ownChar(db, c, P(c, 'characterId')), { bd } = await near(db, me, P(c, 'id'));
@@ -21,6 +31,7 @@ def(buildings, 'get', '/buildings/{id}/state/{characterId}', null, c => tx(async
   const out: any = { id: bd.id, name: bd.name, kind: bd.kind, realm: bd.realm, leads_to: bd.leads_to, active: bd.active, forever: bd.forever, open_in_s: bd.active ? bd.open_in_s : 0,
     elements, can_activate: raceOk && (elements.length > 0 || hasActivation(bd)) && !bd.forever, race_note: raceOk ? null : `Seul un joueur de ce monde peut l'activer`,
     conditions: hasActivation(bd) ? await describeActivation(db, bd.activation) : null };
+  Object.assign(out, await repairState(bd, me));
   if (bd.kind === 'door') {
     const all = await doors(db), d = all.find((x: any) => x.id === bd.id), face = bd.realm === 'dead' || bd.realm == null ? [] : facing(all, d);
     Object.assign(out, { door: true, facing: face.map(pubDoor), can_cross: bd.realm === 'dead' || bd.realm == null || face.some((f: any) => f.open) });
@@ -59,6 +70,22 @@ def(buildings, 'post', '/buildings/{id}/activate', z.object({ characterId: z.num
   broadcast(bd.map_id, { type: 'spell' });
   return { ok: true, option: option + 1, results, forever: until?.forever ?? false, until: until?.until ?? null };
 }));
+/**
+ * Réparer une structure (case adjacente, migration 53) : remise au maximum contre les ressources réglées en admin, au prorata des
+ * points manquants ; retirées du sac. Structure intacte, invulnérable ou sans réparation réglée : refus.
+ */
+def(buildings, 'post', '/buildings/{id}/repair', z.object({ characterId: z.number() }), (c, b) => tx(async db => {
+  const me = await ownChar(db, c, b.characterId), { bd } = await near(db, me, P(c, 'id'));
+  if (!repairable(bd)) fail(409, `${bd.name} ne se répare pas`);
+  const { rows: [r] } = await db.query('SELECT resources FROM characters WHERE id=$1 FOR UPDATE', [me.id]), st = repairState(bd, { ...me, resources: r.resources });
+  if (st.hp >= st.hp_max) fail(409, `${bd.name} est intacte`);
+  if (st.repair_missing) fail(403, st.repair_missing);
+  for (const x of st.repair_cost) await db.query('UPDATE characters SET resources=jsonb_set(resources, ARRAY[$2::text], to_jsonb((resources->>$2)::int - $3)) WHERE id=$1', [me.id, x.resource, x.qty]);
+  await db.query('UPDATE buildings SET structure_current=NULL WHERE id=$1', [bd.id]);
+  await log(db, me.id, `Répare ${bd.name} (${st.repair_cost.map(x => `${x.name} ×${x.qty}`).join(', ')})`);
+  broadcast(bd.map_id, { type: 'built' });
+  return { ok: true, hp: st.hp_max, paid: st.repair_cost };
+}));
 const BUILD_COST = 10;      // énergie de l'action (en plus du trajet) ; l'interaction avec un bâtiment coûte 0
 def(buildings, 'post', '/buildings/place', z.object({ characterId: z.number(), kind: z.enum(['wall', 'tower', 'factory', 'totem']), x: z.number().int().optional(), y: z.number().int().optional(), totem: z.object({ stat: z.string(), delta: z.number(), radius: z.number() }).optional() }), (c, b) => tx(async db => {
   const me = await ownChar(db, c, b.characterId), a = await actor(db, me);
@@ -76,5 +103,5 @@ def(buildings, 'post', '/buildings/place', z.object({ characterId: z.number(), k
 def(buildings, 'post', '/buildings/{id}/interact', z.object({ characterId: z.number() }), (c, b) => tx(async db => {
   const me = await ownChar(db, c, b.characterId), a = await actor(db, me);
   const { rows: [bd] } = await db.query('SELECT b.*,p.map_id,p.coord_x,p.coord_y FROM buildings b JOIN positions p ON p.building_id=b.id WHERE b.id=$1', [P(c, 'id')]);
-  if (!bd || bd.map_id !== a.mp.map_id || dist(a.mp, bd) > 1) fail(409, 'Trop loin (case adjacente requise)'); return { id: bd.id, name: bd.name, kind: bd.kind, data: bd.data, activation: hasActivation(bd) ? bd.activation : null, activable: (bd.activations ?? []).length > 0 || hasActivation(bd) };
+  if (!bd || bd.map_id !== a.mp.map_id || dist(a.mp, bd) > 1) fail(409, 'Trop loin (case adjacente requise)'); return { id: bd.id, name: bd.name, kind: bd.kind, data: bd.data, activation: hasActivation(bd) ? bd.activation : null, activable: (bd.activations ?? []).length > 0 || hasActivation(bd) || repairable(bd) };
 }));

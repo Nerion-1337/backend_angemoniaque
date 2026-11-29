@@ -1,5 +1,5 @@
 import { pool } from '../db/pool.js'; import { BURN_DAMAGE } from '../game/terrain.js'; import { cfgNum } from '../game/content.js'; import { hourlySpawns, reincarnateDue } from '../game/spawn.js'; import { applyTileSpells } from '../game/tileTypes.js';
-import { expireSummons } from '../game/spellSummon.js'; import { hourlySpellEffects } from '../game/spellTick.js'; import { revertTempRanks } from '../game/rankUp.js'; import { regenDeposits } from '../game/deposits.js'; import { faithCfg, expireBuffs } from '../game/faithPact.js'; import { syncGates, realmsOff, realmSql } from '../game/gates.js'; import { respawnStructures } from '../game/spawn.js';
+import { expireSummons } from '../game/spellSummon.js'; import { hourlySpellEffects } from '../game/spellTick.js'; import { revertTempRanks } from '../game/rankUp.js'; import { regenDeposits } from '../game/deposits.js'; import { faithCfg, expireBuffs } from '../game/faithPact.js'; import { syncGates, realmsOff, realmSql } from '../game/gates.js'; import { respawnStructures } from '../game/spawn.js'; import { regenStructures } from '../game/structRepair.js';
 /** Tick horaire : XP/or (× multiplicateur global), régénération PV/énergie, production des bâtiments, expiration des buffs. */
 export async function hourlyTick() {
   const xpRate = await cfgNum('xp_rate', 1);
@@ -21,6 +21,7 @@ export async function hourlyTick() {
   await pool.query('UPDATE summons SET hp_current=LEAST(hp_max,hp_current+recovery), energy_current=LEAST(energy_max,energy_current+recovery)');
   // Les monstres en attente de réincarnation (mort + délai) ne régénèrent pas avant l'échéance.
   await pool.query('UPDATE monsters m SET hp_current=LEAST(m.hp_max,m.hp_current+m.recovery), energy_current=LEAST(m.energy_max,m.energy_current+m.recovery), divine_energy_current=LEAST(m.divine_energy_max,m.divine_energy_current+m.recovery) WHERE m.id NOT IN (SELECT monster_id FROM monster_respawns)');
+  await regenStructures(pool);   // structures : points de structure rendus chaque heure (migration 53)
   await applyBuildingProduction();
   await hourlySpawns(pool);   // bestiaire (Étape 2) : spawn_rules → instances sur case libre, caps + probabilité + fréquence
   if (await respawnStructures(pool)) await syncGates(pool);   // structures détruites reconstruites (migration 48)

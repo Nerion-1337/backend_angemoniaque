@@ -6,8 +6,8 @@ import { fail } from '../lib/db.js';
  */
 export const INHERIT = ['kind', 'invulnerable', 'visible', 'structure', 'xp_hit', 'armor', 'size', 'occupiable', 'bonus_armor', 'bonus_magic_armor', 'bonus_see',
   'bonus_range', 'bonus_radius', 'occupant_attack', 'prerequisites', 'activation', 'activations', 'peace_radius', 'nobuild_radius', 'respawn', 'respawn_delay_h', 'respawn_limits',
-  'realm', 'leads_to', 'model'] as const;
-const J = new Set(['occupant_attack', 'prerequisites', 'activation', 'activations', 'respawn_limits']);
+  'realm', 'leads_to', 'model', 'recovery', 'repair'] as const;
+const J = new Set(['occupant_attack', 'prerequisites', 'activation', 'activations', 'respawn_limits', 'repair']);
 const val = (k: string, v: any) => (J.has(k) && v != null ? JSON.stringify(v) : v);
 /** Clés de `data` propres à la structure posée (pur) : celles qui diffèrent du type. */
 export const ownData = (data: any, typeData: any) =>
