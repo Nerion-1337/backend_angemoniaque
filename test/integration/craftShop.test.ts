@@ -33,10 +33,9 @@ describe.skipIf(!process.env.DATABASE_URL)('Boutique par race et parchemins', ()
     const hs = (await call(`/shop?characterId=${T.h}`, undefined, T.hTk)).j, as = (await call(`/shop?characterId=${T.a}`, undefined, T.aTk)).j;
     expect(hs.items.some((i: any) => i.id === it.j.id)).toBe(false);
     expect(as.items.some((i: any) => i.id === it.j.id)).toBe(true);
-    expect([...hs.spells, ...as.spells].some((x: any) => x.id === sp.j.id)).toBe(false);
+    expect(hs.spells).toBeUndefined();   // un sort ne se vend pas : seulement son parchemin (migration 52)
     await toCapital(T.h, 'human');
     expect((await call('/shop/buy', { characterId: T.h, itemId: it.j.id }, T.hTk)).status).toBe(404);
-    expect((await call('/shop/learn', { characterId: T.h, spellId: sp.j.id }, T.hTk)).status).toBe(404);
   });
 
   test('parchemin → objet : ressources et parchemin consommés, objet au sac', async () => {

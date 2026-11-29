@@ -71,7 +71,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Fonctionnalités du dépôt', () => 
     expect((await call('/guilds/ranks', { characterId: T.a.id, name: 'Sénéchal', permissions: { send_invites: true } }, T.a.tk)).status).toBe(200);
   });
   test('boutique : réserve de la faction + mail avec objet', async () => {
-    const shop = (await call('/shop', undefined, T.a.tk)).j; expect(shop.items[0].stock).toBeGreaterThan(0); expect(shop.spells).toHaveLength(4);
+    const shop = (await call('/shop', undefined, T.a.tk)).j; expect(shop.items[0].stock).toBeGreaterThan(0); expect(shop.spells).toBeUndefined();   // sorts vendus par leur parchemin (migration 52)
     expect((await call('/messages', { characterId: T.a.id, channel: 'mail', to: T.b.pseudo, subject: 'Salut', body: 'Hello' }, T.a.tk)).status).toBe(200);
     expect((await call(`/messages/${T.b.id}/mail`, undefined, T.b.tk)).j[0].subject).toBe('Salut');
   });

@@ -1,8 +1,7 @@
 import { OpenAPIHono } from '@hono/zod-openapi'; import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, posOf, fail, log, dist } from '../lib/db.js';
 import { cfgNum } from '../game/content.js'; import { bagRoom, bagState, chestState, resStacks, extraSlots } from '../game/bag.js'; import { resName } from '../game/deposits.js';
-import { ITEM_CAT, SPELL_CAT } from '../game/bag.js';
+import { ITEM_CAT } from '../game/bag.js';
 export const market = router();
-const TBL: Record<string, [string, string]> = { item: ['character_items', 'item_id'], spell: ['character_spells', 'spell_id'] };
 /** Coffre réglé par capitale (admin Structures, `data`) : taille de départ (`chestStart`, 10), capacité max (`chestMax`, aucune), or
  *  stockable par emplacement (`goldPerSlot`, 1000) ; coût d'un emplacement acheté (2026-11-29) : `slotCost` (500) × multiplicateur
  *  du palier (`slotMultis`, [1]) ; un palier = `slotStep` emplacements achetés (5) ; le dernier palier vaut pour la suite. */
@@ -22,13 +21,13 @@ export async function atCapital(db: any, ch: any) {
   const mp = await posOf(db, ch.id); const { rows } = await db.query(`SELECT p.coord_x,p.coord_y,p.map_id FROM buildings b JOIN positions p ON p.building_id=b.id WHERE b.kind='capital' AND b.data->>'race'=$1`, [ch.race]);
   if (!rows.some((r: any) => r.map_id === mp.map_id && dist(mp, r) <= 2)) fail(409, 'Rendez-vous à la capitale de votre faction');
 }
-/** Boutique de l'hôtel de ville : objets et sorts en vente (shop) pour la race du personnage (shop_races vide = toutes). */
+/** Boutique de l'hôtel de ville : objets en vente (shop) pour la race du personnage (shop_races vide = toutes). Un sort ne se vend
+ *  pas (il s'apprend) : on vend son parchemin (migration 52). */
 const FOR_RACE = `shop AND (shop_races='[]'::jsonb OR shop_races ? $1)`;
 def(market, 'get', '/shop', null, async c => { const { pool } = await import('../lib/db.js');
   const cid = Number(c.req.query('characterId')); const race = cid ? (await ownChar(pool, c, cid)).race : null;
   const w = race ? FOR_RACE : 'shop', a = race ? [race] : [];
   return { items: (await pool.query(`SELECT id,name,slot,price,shop_stock stock,armor,weapon_damage,req_strength,rarity, ${ITEM_CAT('items')} cat FROM items WHERE ${w} ORDER BY price`, a)).rows,
-    spells: (await pool.query(`SELECT id,name,kind,price,energy_cost,divine_energy_cost,description,rarity, ${SPELL_CAT('spells')} cat FROM spells WHERE ${w} ORDER BY price`, a)).rows,
     mapUpgrade: { price: await mapUpgradePrice(pool, cid ? (await posOf(pool, cid)).map_id : 1) } }; });
 /** Carte des ressources (migrations 32, 38) : la carte du monde met en valeur la ressource choisie. Achetée à l'Hôtel de ville, elle
  *  n'ouvre QUE le monde de cette capitale (`characters.map_worlds`) ; les autres mondes s'ouvrent par leur parchemin. Prix = celui du
@@ -43,31 +42,43 @@ def(market, 'post', '/shop/map-upgrade', z.object({ characterId: z.number() }), 
   const price = await mapUpgradePrice(db, world); if (me.gold < price) fail(409, 'Or insuffisant');
   await db.query('UPDATE characters SET gold=gold-$2, map_worlds=array_append(map_worlds,$3) WHERE id=$1', [me.id, price, world]); await log(db, me.id, `Achète la carte des ressources du monde ${world} (${price} or)`); return { ok: true, world };
 }));
-def(market, 'post', '/shop/learn', z.object({ characterId: z.number(), spellId: z.number() }), (c, b) => tx(async db => {      // les sorts de base s'apprennent à la capitale
-  const me = await ownChar(db, c, b.characterId); await atCapital(db, me); const { rows: [sp] } = await db.query(`SELECT * FROM spells WHERE id=$2 AND ${FOR_RACE}`, [me.race, b.spellId]); if (!sp) fail(404, 'Sort introuvable');
-  if ((await db.query('SELECT 1 FROM character_spells WHERE character_id=$1 AND spell_id=$2', [me.id, sp.id])).rowCount) fail(409, 'Sort déjà appris'); if (me.gold < sp.price) fail(409, 'Or insuffisant');
-  await db.query('UPDATE characters SET gold=gold-$2 WHERE id=$1', [me.id, sp.price]); await db.query('INSERT INTO character_spells(character_id,spell_id) VALUES ($1,$2)', [me.id, sp.id]); await log(db, me.id, `Apprend le sort ${sp.name}`); return { ok: true };
-}));
 def(market, 'post', '/shop/buy', z.object({ characterId: z.number(), itemId: z.number() }), (c, b) => tx(async db => {
   const me = await ownChar(db, c, b.characterId); await atCapital(db, me);
   const { rows: [it] } = await db.query(`SELECT * FROM items WHERE id=$2 AND ${FOR_RACE}`, [me.race, b.itemId]); if (!it) fail(404, 'Article introuvable');
   if (it.shop_stock <= 0) fail(409, 'Réserve de la faction épuisée'); if (me.gold < it.price) fail(409, 'Or insuffisant'); if (await bagRoom(db, me.id) <= 0) fail(409, 'Inventaire plein');
   await db.query('UPDATE items SET shop_stock=shop_stock-1 WHERE id=$1', [it.id]); await db.query('UPDATE characters SET gold=gold-$2 WHERE id=$1', [me.id, it.price]); await db.query('INSERT INTO character_items(character_id,item_id) VALUES ($1,$2)', [me.id, it.id]); return { ok: true };
 }));
-def(market, 'post', '/market/list', z.object({ characterId: z.number(), kind: z.enum(['item', 'spell']), refId: z.number(), price: z.number().int().positive() }), (c, b) => tx(async db => {
-  const me = await ownChar(db, c, b.characterId); await atCapital(db, me); const [t, col] = TBL[b.kind];
-  const r = await db.query(`DELETE FROM ${t} WHERE ctid=(SELECT ctid FROM ${t} WHERE character_id=$1 AND ${col}=$2 ${b.kind === 'item' ? 'AND equipped_slot IS NULL' : ''} LIMIT 1)`, [me.id, b.refId]);
+/** Mettre en vente (marché de sa race) : un objet du sac (parchemins compris, jamais équipé) ou une quantité d'une ressource du sac.
+ *  Un sort ne se vend pas : il est appris (vendre son parchemin). */
+def(market, 'post', '/market/list', z.object({ characterId: z.number(), kind: z.enum(['item', 'resource']), refId: z.number().optional(), resource: z.string().max(60).optional(),
+  qty: z.number().int().min(1).max(1e6).optional(), price: z.number().int().positive() }), (c, b) => tx(async db => {
+  const me = await ownChar(db, c, b.characterId); await atCapital(db, me);
+  if (b.kind === 'resource') {
+    const qty = b.qty ?? 1, have = Number((await bagState(db, me.id)).resources[b.resource ?? '']) || 0;
+    if (!b.resource || have < qty) fail(404, `Ressource insuffisante dans le sac (${have})`);
+    await db.query('UPDATE characters SET resources=jsonb_set(resources, ARRAY[$2::text], to_jsonb(COALESCE((resources->>$2)::int,0) - $3)) WHERE id=$1', [me.id, b.resource, qty]);
+    await db.query("INSERT INTO market_listings(seller_id,race,kind,res_key,qty,price) VALUES ($1,$2,'resource',$3,$4,$5)", [me.id, me.race, b.resource, qty, b.price]); return { ok: true };
+  }
+  if (b.refId == null) fail(400, 'Objet manquant');
+  const r = await db.query('DELETE FROM character_items WHERE ctid=(SELECT ctid FROM character_items WHERE character_id=$1 AND item_id=$2 AND equipped_slot IS NULL AND NOT in_chest LIMIT 1)', [me.id, b.refId]);
   if (!r.rowCount) fail(404, 'Objet non possédé (ou équipé)');
-  await db.query('INSERT INTO market_listings(seller_id,race,kind,ref_id,price) VALUES ($1,$2,$3,$4,$5)', [me.id, me.race, b.kind, b.refId, b.price]); return { ok: true };
+  await db.query("INSERT INTO market_listings(seller_id,race,kind,ref_id,price) VALUES ($1,$2,'item',$3,$4)", [me.id, me.race, b.refId, b.price]); return { ok: true };
 }));
 def(market, 'get', '/market/{characterId}', null, c => tx(async db => { const me = await ownChar(db, c, P(c, 'characterId')); await atCapital(db, me);
-  return (await db.query(`SELECT l.*, COALESCE(i.name,s.name) name, COALESCE(i.rarity,s.rarity) rarity, CASE WHEN l.kind='item' THEN ${ITEM_CAT('i')} ELSE ${SPELL_CAT('s')} END cat FROM market_listings l LEFT JOIN items i ON l.kind='item' AND i.id=l.ref_id LEFT JOIN spells s ON l.kind='spell' AND s.id=l.ref_id WHERE NOT l.sold AND l.race=$1`, [me.race])).rows; }));
+  const { rows } = await db.query(`SELECT l.*, i.name, i.rarity, CASE WHEN l.kind='item' THEN ${ITEM_CAT('i')} ELSE 'ressource' END cat FROM market_listings l
+    LEFT JOIN items i ON l.kind='item' AND i.id=l.ref_id WHERE NOT l.sold AND l.race=$1 AND l.kind IN ('item', 'resource') ORDER BY l.id`, [me.race]);
+  return rows.map((l: any) => (l.kind === 'resource' ? { ...l, name: `${resName(l.res_key)} ×${l.qty}` } : l)); }));
 def(market, 'post', '/market/{id}/buy', z.object({ characterId: z.number() }), (c, b) => tx(async db => {
   const me = await ownChar(db, c, b.characterId); await atCapital(db, me);
   const { rows: [l] } = await db.query('SELECT * FROM market_listings WHERE id=$1 AND NOT sold AND race=$2 FOR UPDATE', [P(c, 'id'), me.race]); if (!l) fail(404, 'Annonce introuvable (même race uniquement)');
-  if (me.gold < l.price) fail(409, 'Or insuffisant'); const [t, col] = TBL[l.kind];
+  if (me.gold < l.price) fail(409, 'Or insuffisant');
+  if (l.kind === 'resource') {   // place dans le sac : piles de la ressource
+    const bag = await bagState(db, me.id); if (bag.used + extraSlots(bag.resources, l.res_key, l.qty, bag.st) > bag.size) fail(409, 'Sac plein');
+    await db.query('UPDATE characters SET resources=jsonb_set(COALESCE(resources, \'{}\'), ARRAY[$2::text], to_jsonb(COALESCE((resources->>$2)::int,0) + $3)) WHERE id=$1', [me.id, l.res_key, l.qty]);
+  } else if (l.kind === 'item') { if (await bagRoom(db, me.id) <= 0) fail(409, 'Sac plein'); await db.query('INSERT INTO character_items(character_id,item_id) VALUES ($1,$2)', [me.id, l.ref_id]); }
+  else fail(409, 'Annonce invalide');
   await db.query('UPDATE characters SET gold=gold-$2 WHERE id=$1', [me.id, l.price]); await db.query('UPDATE characters SET gold=gold+$2 WHERE id=$1', [l.seller_id, l.price]);
-  await db.query(`INSERT INTO ${t}(character_id,${col}) VALUES ($1,$2)`, [me.id, l.ref_id]); await db.query('UPDATE market_listings SET sold=true WHERE id=$1', [l.id]); await log(db, me.id, `Achat marketplace #${l.id}`); return { ok: true };
+  await db.query('UPDATE market_listings SET sold=true WHERE id=$1', [l.id]); await log(db, me.id, `Achat marketplace #${l.id}`); return { ok: true };
 }));
 def(market, 'get', '/chest/{characterId}', null, c => tx(async db => { const me = await ownChar(db, c, P(c, 'characterId')); await atCapital(db, me);
   const ch = await chestState(db, me.id);
