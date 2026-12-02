@@ -9,7 +9,7 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.REDIS_URL)('messagerie
   test('un courrier émet un signal « chat » sans contenu vers tous les clients', async () => {
     const tk = (await (await call('/auth/register', { email: `${u}@x.fr`, password: 'Lune-Brisee-2026!' })).json()).token;
     const a = (await (await call('/characters', { pseudo: `${u}a`, race: 'angel' }, tk)).json()).id;
-    await call('/characters', { pseudo: `${u}b`, race: 'angel' }, tk);
+    const bId = (await (await call('/characters', { pseudo: `${u}b`, race: 'angel' }, tk)).json()).id;
     const sub = new Redis(process.env.REDIS_URL); sub.on('error', () => {}); await sub.subscribe('map:all');
     const evt = new Promise<string>((res, rej) => { const t = setTimeout(() => rej(new Error('aucun signal sur map:all sous 5 s')), 5000);
       sub.on('message', (_c: string, m: string) => { clearTimeout(t); res(m); }); });
@@ -17,5 +17,7 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.REDIS_URL)('messagerie
     expect(r.status).toBe(200);
     const m = await evt; await sub.quit();
     expect(JSON.parse(m)).toEqual({ type: 'chat', channel: 'mail' });
+    const box = await (await call(`/messages/${bId}/mail`, undefined, tk)).json();   // la race de l'auteur colore son pseudo
+    expect(box[0]).toMatchObject({ pseudo: `${u}a`, race: 'angel' });
   });
 });

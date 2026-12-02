@@ -1,6 +1,6 @@
 import { OpenAPIHono } from '@hono/zod-openapi'; import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, posOf, fail } from '../lib/db.js'; import { broadcast, broadcastAll } from '../realtime/ws.js';
 export const messages = router();
-const VISION = `SELECT m.id,m.body,m.created_at,ch.pseudo FROM messages m JOIN characters ch ON ch.id=m.sender_id JOIN positions p ON p.character_id=m.sender_id
+const VISION = `SELECT m.id,m.body,m.created_at,ch.pseudo,ch.race FROM messages m JOIN characters ch ON ch.id=m.sender_id JOIN positions p ON p.character_id=m.sender_id
   WHERE m.channel='vision' AND m.created_at>now()-interval '12 hours' AND p.map_id=$1 AND GREATEST(abs(p.coord_x-$2),abs(p.coord_y-$3))<=$4`;
 def(messages, 'post', '/messages', z.object({ characterId: z.number(), channel: z.enum(['vision', 'guild', 'mail']), body: z.string().min(1).max(1000), to: z.string().optional(), subject: z.string().max(80).optional() }), (c, b) => tx(async db => {
   const me = await ownChar(db, c, b.characterId); const mp = await posOf(db, me.id);
@@ -17,8 +17,8 @@ def(messages, 'post', '/messages', z.object({ characterId: z.number(), channel: 
 def(messages, 'get', '/messages/{characterId}/{channel}', null, c => tx(async db => {
   const me = await ownChar(db, c, P(c, 'characterId')); const mp = await posOf(db, me.id); const ch = c.req.param('channel');
   if (ch === 'vision') return (await db.query(`${VISION} ORDER BY m.id DESC LIMIT 100`, [mp.map_id, mp.coord_x, mp.coord_y, me.see])).rows.reverse();
-  if (ch === 'guild') return (await db.query("SELECT m.body,m.created_at,x.pseudo FROM messages m JOIN characters x ON x.id=m.sender_id WHERE m.channel='guild' AND m.guild_id=$1 ORDER BY m.id", [me.guild_id ?? -1])).rows;
-  return (await db.query("SELECT m.id,m.body,m.subject,m.created_at,s.pseudo,cp.read FROM conversation_participants cp JOIN messages m ON m.id=cp.message_id JOIN characters s ON s.id=m.sender_id WHERE cp.character_id=$1 ORDER BY m.id DESC", [me.id])).rows;
+  if (ch === 'guild') return (await db.query("SELECT m.body,m.created_at,x.pseudo,x.race FROM messages m JOIN characters x ON x.id=m.sender_id WHERE m.channel='guild' AND m.guild_id=$1 ORDER BY m.id", [me.guild_id ?? -1])).rows;
+  return (await db.query("SELECT m.id,m.body,m.subject,m.created_at,s.pseudo,s.race,cp.read FROM conversation_participants cp JOIN messages m ON m.id=cp.message_id JOIN characters s ON s.id=m.sender_id WHERE cp.character_id=$1 ORDER BY m.id DESC", [me.id])).rows;
 }));
 def(messages, 'get', '/messages/{characterId}/unread/count', null, c => tx(async db => {
   const me = await ownChar(db, c, P(c, 'characterId')); const mp = await posOf(db, me.id);
