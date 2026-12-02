@@ -2,7 +2,7 @@
 title: Hono + Zod OpenAPI skeleton: entry, router, auth, realtime WS
 slug: hono-skeleton
 status: done
-updated: 2026-11-26
+updated: 2026-12-02
 files:
   - src/index.ts
   - src/app.ts
@@ -25,6 +25,7 @@ symbols:
   - src/config/env.ts:env
   - src/db/pool.ts:pool
 tests:
+  - test/integration/messages-realtime.test.ts
   - test/rules.test.ts
   - test/integration/api.test.ts
 ---
@@ -39,7 +40,7 @@ passerelle WebSocket diffusée par Redis, horloge du monde. Documentation de tou
 - `/admin/*` exige `role === 'admin'` ; un jeton sans rôle vaut `player`. Le compte dont l'e-mail = `ADMIN_EMAIL` devient admin à l'inscription.
 - Mots de passe : scrypt `salt:hash`, comparaison à temps constant.
 - Toutes les requêtes SQL tournent dans `search_path=game_schema` ; le schéma appartient au dépôt infra (aucune table créée ici).
-- Les événements temps réel passent par Redis `map:{id}` et sont redistribués aux WebSocket de cette carte : plusieurs instances backend sont possibles.
+- Les événements temps réel passent par Redis `map:{id}` et sont redistribués aux WebSocket de cette carte : plusieurs instances backend sont possibles. `map:all` (`broadcastAll`) va à TOUS les clients : signal de messagerie `{type:'chat', channel:'guild'|'mail'}` sans texte ni personnage (chaque client relit sa boîte) ; Vision reste sur `map:{id}`.
 - L'horloge du monde est démarrée par `startClock()` (card `races-spawn-clock`) ; jamais de `setInterval` d'une heure.
 - L'historique d'un personnage est plafonné à 100 lignes (`trimLog`).
 

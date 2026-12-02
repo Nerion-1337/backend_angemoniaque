@@ -1,4 +1,4 @@
-import { OpenAPIHono } from '@hono/zod-openapi'; import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, posOf, fail } from '../lib/db.js'; import { broadcast } from '../realtime/ws.js';
+import { OpenAPIHono } from '@hono/zod-openapi'; import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, posOf, fail } from '../lib/db.js'; import { broadcast, broadcastAll } from '../realtime/ws.js';
 export const messages = router();
 const VISION = `SELECT m.id,m.body,m.created_at,ch.pseudo FROM messages m JOIN characters ch ON ch.id=m.sender_id JOIN positions p ON p.character_id=m.sender_id
   WHERE m.channel='vision' AND m.created_at>now()-interval '12 hours' AND p.map_id=$1 AND GREATEST(abs(p.coord_x-$2),abs(p.coord_y-$3))<=$4`;
@@ -7,10 +7,11 @@ def(messages, 'post', '/messages', z.object({ characterId: z.number(), channel: 
   if (b.channel === 'guild') { if (!me.guild_id) fail(403, 'Aucune guilde');
     await db.query("INSERT INTO messages(channel,sender_id,guild_id,body) VALUES ('guild',$1,$2,$3)", [me.id, me.guild_id, b.body]);
     await db.query("DELETE FROM messages WHERE channel='guild' AND guild_id=$1 AND id NOT IN (SELECT id FROM messages WHERE channel='guild' AND guild_id=$1 ORDER BY id DESC LIMIT 100)", [me.guild_id]);
+    broadcastAll({ type: 'chat', channel: 'guild' });   // membres sur d'autres cartes
   } else if (b.channel === 'vision') { await db.query("INSERT INTO messages(channel,sender_id,map_id,body) VALUES ('vision',$1,$2,$3)", [me.id, mp.map_id, b.body]); broadcast(mp.map_id, { type: 'chat', channel: 'vision' }); }
   else { const { rows: [r] } = await db.query('SELECT id FROM characters WHERE pseudo=$1', [b.to ?? '']); if (!r) fail(404, 'Destinataire introuvable');
     const { rows: [m] } = await db.query("INSERT INTO messages(channel,sender_id,body,subject) VALUES ('mail',$1,$2,$3) RETURNING id", [me.id, b.body, b.subject ?? '(sans objet)']);
-    await db.query('INSERT INTO conversation_participants(message_id,character_id,read) VALUES ($1,$2,true),($1,$3,false)', [m.id, me.id, r.id]); }
+    await db.query('INSERT INTO conversation_participants(message_id,character_id,read) VALUES ($1,$2,true),($1,$3,false)', [m.id, me.id, r.id]); broadcastAll({ type: 'chat', channel: 'mail' }); }
   return { ok: true };
 }));
 def(messages, 'get', '/messages/{characterId}/{channel}', null, c => tx(async db => {
