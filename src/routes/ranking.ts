@@ -2,18 +2,20 @@ import { def, router } from '../lib/route.js'; import { tx, pool, fail } from '.
 /**
  * Classement public (sans compte, comme le forum) : tous les personnages non bloqués, triés par rang puis XP (puis ancienneté).
  * Affiche pseudo, rang, race, guilde et la miniature de l'avatar (`has_portrait` ; image servie par `GET /ranking/portrait/{pseudo}`). Pagination `page` / `size` (25 par défaut, 100 max) ; `around=<pseudo>` ouvre la page
- * de ce personnage. Filtres `race`, `rank` (palier), `guild` (nom ; `-` = sans guilde) : la place affichée reste la place générale.
+ * de ce personnage. Filtres `race`, `rank` (palier ; plusieurs valeurs séparées par des virgules), `guild` (nom ; `-` = sans guilde) : la place affichée reste la place générale.
  * GET /ranking/guild?name= : présentation publique d'une guilde et ses membres.
  */
 export const ranking = router();
 const BASE = `FROM characters c JOIN specializations s ON s.id=c.specialization_id LEFT JOIN guilds g ON g.id=c.guild_id LEFT JOIN races rc ON rc.key=c.race WHERE NOT c.blocked`;
 const ORDER = 's.current_rank DESC, c.xp DESC, c.id ASC';
-/** Tous les joueurs avec leur place GÉNÉRALE (`pos`), puis filtrés : race, palier de rang (`rank`), guilde (nom, `-` = sans guilde). */
+/** Tous les joueurs avec leur place GÉNÉRALE (`pos`), puis filtrés : races et paliers (`rank`) — plusieurs, séparés par des virgules —,
+ *  guilde (nom, `-` = sans guilde). */
 const ALL = `SELECT row_number() OVER (ORDER BY ${ORDER})::int pos, c.pseudo, c.race, rc.name race_name, s.name rank_name, s.current_rank, g.name guild, (c.portrait IS NOT NULL) has_portrait ${BASE}`;
 const filterOf = (q: (k: string) => string | undefined) => {
   const w: string[] = [], v: any[] = [], race = q('race'), rank = q('rank'), guild = q('guild');
-  if (race) w.push(`race=$${v.push(race)}`);
-  if (rank && Number.isInteger(Number(rank))) w.push(`current_rank=$${v.push(Number(rank))}`);
+  const races = (race ?? '').split(',').filter(Boolean).slice(0, 20), ranks = (rank ?? '').split(',').filter(Boolean).map(Number).filter(Number.isInteger).slice(0, 50);
+  if (races.length) w.push(`race=ANY($${v.push(races)}::text[])`);
+  if (ranks.length) w.push(`current_rank=ANY($${v.push(ranks)}::int[])`);
   if (guild === '-') w.push('guild IS NULL'); else if (guild) w.push(`guild=$${v.push(guild)}`);
   return { where: w.length ? `WHERE ${w.join(' AND ')}` : '', v };
 };

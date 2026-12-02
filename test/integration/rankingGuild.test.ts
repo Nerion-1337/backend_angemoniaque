@@ -23,6 +23,10 @@ describe.skipIf(!process.env.DATABASE_URL)('Classement filtré, présentation de
     const rk = all.rows.find((r: any) => r.pseudo === `rga${s}`).current_rank;
     expect((await call(`/ranking?size=100&rank=${rk}`)).j.rows.every((r: any) => r.current_rank === rk)).toBe(true);
     expect((await call('/ranking?size=100&race=zzz')).j.total).toBe(0);
+    const two = (await call('/ranking?size=100&race=human,demon')).j; expect(two.rows.every((r: any) => ['human', 'demon'].includes(r.race))).toBe(true);
+    expect(two.total).toBe((await call('/ranking?size=100&race=human')).j.total + (await call('/ranking?size=100&race=demon')).j.total);
+    const rks = all.filters.ranks.map((r: any) => r.rank).slice(0, 2).join(',');
+    expect((await call(`/ranking?size=100&rank=${rks}`)).j.rows.every((r: any) => rks.split(',').map(Number).includes(r.current_rank))).toBe(true);
   });
   test('présentation publique (sans compte) : membres ; candidature depuis la fenêtre', async () => {
     const r = await call(`/ranking/guild?name=${encodeURIComponent(T.g)}`); expect(r.status).toBe(200);
