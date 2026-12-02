@@ -51,9 +51,24 @@ def(authRoutes, 'post', '/auth/login', Log, async (c, b) => {
   return { token: await signToken(a.id, role), admin: role === 'admin', role };
 });
 def(authRoutes, 'get', '/auth/me', null, async c => {
-  const { rows: [a] } = await pool.query('SELECT id,email,role FROM accounts WHERE id=$1', [c.get('acc').sub]); if (!a) fail(401, 'Compte inconnu');
+  const { rows: [a] } = await pool.query('SELECT id,email,role,password_hash IS NOT NULL has_password, google_sub IS NOT NULL google FROM accounts WHERE id=$1', [c.get('acc').sub]); if (!a) fail(401, 'Compte inconnu');
   await adminCookie(c, a);   // session restaurée : cookie des fichiers admin renouvelé (ou retiré si le compte n'est plus admin)
-  return { id: a.id, email: a.email, role: a.role, admin: a.role === 'admin' };
+  return { id: a.id, email: a.email, role: a.role, admin: a.role === 'admin', hasPassword: a.has_password, google: a.google };
+});
+/**
+ * Changer son mot de passe (compte à mot de passe seulement ; un compte créé par Google n'en a pas) : mot de passe actuel exigé
+ * (échecs comptés comme à la connexion : verrou de 15 min après 8), nouveau mot de passe fort et différent.
+ */
+def(authRoutes, 'post', '/auth/password', z.object({ current: z.string().min(1).max(200), next: z.string().min(12, '12 caractères minimum').max(100) }), async (c, b) => {
+  const { rows: [a] } = await pool.query('SELECT id,email,password_hash FROM accounts WHERE id=$1', [c.get('acc').sub]); if (!a) fail(401, 'Compte inconnu');
+  if (!a.password_hash) fail(400, 'Ce compte se connecte avec Google : son mot de passe se gère chez Google');
+  const key = `loginfail:${a.email}`;
+  if (rateOn() && (await peek(key, 900)) >= 8) fail(429, 'Trop d\'échecs : réessayez dans 15 min');
+  if (!check(b.current, a.password_hash)) { await hit(key, 900); fail(403, 'Mot de passe actuel incorrect'); }
+  if (b.next === b.current) fail(400, 'Le nouveau mot de passe doit être différent de l\'actuel');
+  const weak = passwordProblems(b.next, a.email); if (weak.length) fail(400, `Mot de passe trop faible : ${weak.join(' ; ')}`);
+  await pool.query('UPDATE accounts SET password_hash=$2 WHERE id=$1', [a.id, hash(b.next)]);
+  return { ok: true };
 });
 def(authRoutes, 'post', '/auth/logout', null, async c => { deleteCookie(c, ADM, { path: '/' }); return { ok: true }; });
 /** Contrôle Nginx (auth_request) avant de servir le code de l'interface admin : cookie valide ET compte admin en base. */

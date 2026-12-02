@@ -43,6 +43,7 @@ def(playerRoutes, 'get', '/admin/players', null, async c => {
   const q = c.req.query(), per = Math.min(Math.max(Number(q.per ?? 20) || 20, 1), 100), page = Math.max(Number(q.page ?? 1) || 1, 1);
   const w: string[] = [], v: any[] = [];
   if (q.race) w.push(`c.race=$${v.push(q.race)}`);
+  if (q.account) w.push(`c.account_id=$${v.push(Number(q.account) || 0)}`);   // personnages d'un compte (onglet Comptes)
   if (q.q) w.push(`(c.pseudo ILIKE $${v.push(`%${q.q}%`)} OR a.email ILIKE $${v.length})`);
   const where = w.length ? 'WHERE ' + w.join(' AND ') : '';
   const { rows: [t] } = await pool.query(`SELECT count(*)::int n ${LIST_SQL} ${where}`, v);
@@ -51,6 +52,17 @@ def(playerRoutes, 'get', '/admin/players', null, async c => {
      ${LIST_SQL} ${where} ORDER BY c.race, c.pseudo LIMIT ${per} OFFSET ${(page - 1) * per}`, v);
   const races = (await pool.query('SELECT race,count(*)::int n FROM characters GROUP BY race ORDER BY race')).rows;
   return { total: t.n, page, per, pages: Math.max(1, Math.ceil(t.n / per)), races, rows };
+});
+/** Comptes, même sans personnage : email, rôle, mode de connexion, personnages (nombre, races) ; recherche par email ou pseudo. */
+def(playerRoutes, 'get', '/admin/accounts', null, async c => {
+  const q = c.req.query(), per = Math.min(Math.max(Number(q.per ?? 20) || 20, 1), 100), page = Math.max(Number(q.page ?? 1) || 1, 1);
+  const v: any[] = [], where = q.q ? `WHERE a.email ILIKE $${v.push(`%${q.q}%`)} OR EXISTS (SELECT 1 FROM characters x WHERE x.account_id=a.id AND x.pseudo ILIKE $1)` : '';
+  const { rows: [t] } = await pool.query(`SELECT count(*)::int n FROM accounts a ${where}`, v);
+  const { rows } = await pool.query(`SELECT a.id, a.email, a.role, a.password_hash IS NOT NULL has_password, a.google_sub IS NOT NULL google,
+      (SELECT count(*)::int FROM characters ch WHERE ch.account_id=a.id) chars,
+      COALESCE((SELECT jsonb_agg(DISTINCT ch.race) FROM characters ch WHERE ch.account_id=a.id), '[]') races
+    FROM accounts a ${where} ORDER BY a.id DESC LIMIT ${per} OFFSET ${(page - 1) * per}`, v);
+  return { total: t.n, page, per, pages: Math.max(1, Math.ceil(t.n / per)), rows };
 });
 def(playerRoutes, 'get', '/admin/players/{id}', null, async c => {
   const id = P(c, 'id');

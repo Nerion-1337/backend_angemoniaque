@@ -23,10 +23,10 @@ describe.skipIf(!process.env.DATABASE_URL)('Races : création, évolution ; supp
     await pool.query('DELETE FROM specializations WHERE race=$1', [T.key]); await pool.query('DELETE FROM races WHERE key=$1', [T.key]);
   });
 
-  test('race non sélectionnable : refusée à la création, signalée dans la liste', async () => {
+  test('race non sélectionnable : refusée à la création, absente de la liste', async () => {
     const tk = await login(`ev2${s}@x.fr`);
     expect((await call('/characters', { pseudo: `evb${s}`, race: T.key }, tk)).status).toBe(403);
-    expect((await call('/characters/races', undefined, tk)).j.races.find((r: any) => r.key === T.key)).toMatchObject({ allowed: false, reason: 'Accessible par évolution seulement' });
+    expect((await call('/characters/races', undefined, tk)).j.races.some((r: any) => r.key === T.key)).toBe(false);   // pas même affichée
   });
 
   test('évolution : sans combinaison impossible ; combinaisons (race + XP, ou ressource consommée) ; nouveau rang, nouvelle zone', async () => {

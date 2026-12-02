@@ -27,7 +27,7 @@ def(characters, 'get', '/characters/races', null, async c => {
   const { rows } = await pool.query(`SELECT r.key, r.name, r.color, r.max_per_account, r.max_total, r.selectable,
       (SELECT count(*)::int FROM characters ch WHERE ch.race=r.key) population,
       EXISTS (SELECT 1 FROM specializations s WHERE s.race=r.key) has_rank
-    FROM races r WHERE r.active ORDER BY r.id`);
+    FROM races r WHERE r.active AND (r.selectable OR $1) ORDER BY r.id`, [admin]);   // race réservée à l'évolution : invisible à la création (sauf admin)
   return { admin, locked, count: mine.length, races: rows.map((r: any) => {
     const reason = !r.has_rank ? 'Pas encore de rang' : admin ? null
       : r.selectable === false ? 'Accessible par évolution seulement'
