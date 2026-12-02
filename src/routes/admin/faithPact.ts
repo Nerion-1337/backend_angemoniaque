@@ -56,10 +56,11 @@ def(faithPactRoutes, 'put', '/admin/content/pact-limits/{id}', z.object({ maxPac
 });
 
 /** Règles générales (migration 48) : perte à la mort (% de l'XP non dépensée et de l'or porté) et bonus des portes ouvertes par camp. */
-const Rules = z.object({ death_loss_pct: z.number().min(0).max(100), gate_bonus: GateBonus });
-def(faithPactRoutes, 'get', '/admin/content/rules', null, async () => ({ death_loss_pct: Number((await cfgAll()).death_loss_pct ?? 25), gate_bonus: await gateBonus(), stats: STATS }));
+const Rules = z.object({ death_loss_pct: z.number().min(0).max(100), gate_bonus: GateBonus, map_players: z.array(z.string().max(40)).max(20).optional() });
+def(faithPactRoutes, 'get', '/admin/content/rules', null, async () => ({ death_loss_pct: Number((await cfgAll()).death_loss_pct ?? 25), gate_bonus: await gateBonus(), stats: STATS,
+  map_players: (await cfgAll()).map_players ?? [], races: (await pool.query('SELECT key, name FROM races ORDER BY id')).rows }));
 def(faithPactRoutes, 'put', '/admin/content/rules', Rules, async (c, b) => {
-  await saveCfg('death_loss_pct', b.death_loss_pct); await saveCfg('gate_bonus', b.gate_bonus); await bumpContent();
+  await saveCfg('death_loss_pct', b.death_loss_pct); await saveCfg('gate_bonus', b.gate_bonus); if (b.map_players) await saveCfg('map_players', [...new Set(b.map_players)]); await bumpContent();
   await tx(async db => { await expireBuffs(db, "source LIKE 'gate:%'"); await syncGates(db); });   // nouveaux bonus appliqués aussitôt
   await audit(c, 'config.rules', 'config', undefined, null, b); return b;
 });

@@ -17,7 +17,7 @@ export async function actor(db: any, ch: any) {
   const b = mp ? await structureBonus(db, mp.map_id, mp.coord_x, mp.coord_y) : null;   // structure occupée ou rayon des bonus d'une structure : vue / portée
   // Hauteur (+1 vision / +1 portée par niveau : terrain, taille de la monture, monture volante = +6) et capacités PASSIVES des sorts
   // de la monture ; ses anciens bonus de vue / portée ne comptent plus (migration 34).
-  const height = mp ? heightParts(mp.map_id, mp.coord_x, mp.coord_y, mount) : [], passive = mount ? await mountPassives(db, mount.monster_id) : [];
+  const height = mp ? heightParts(mp.map_id, mp.coord_x, mp.coord_y, mount) : [], passive = mount ? await mountPassives(db, mount.monster_id, mount.id) : [];
   const add = (k: 'see' | 'range') => height.reduce((n, p) => n + p.value, 0) + passive.filter(p => p.stat === k).reduce((n, p) => n + p.value, 0) + (b?.[k] ?? 0);
   const parts = (k: 'see' | 'range') => [...height, ...passive.filter(p => p.stat === k).map(p => ({ label: `Capacité passive : ${p.label}`, value: p.value, kind: 'buff' })),
     ...(b ? b.parts(`bonus_${k}`) : [])];
@@ -31,9 +31,10 @@ export async function summonLoco(db: any, sm: any) {
   return { flying: l.includes('air'), aquatic: l.includes('water'), terrestrial: l.includes('land') };
 }
 /** Effets de caractéristique des sorts PASSIFS du type de la monture (spells.effects.stats, vision / portée). */
-export async function mountPassives(db: any, monsterId: number | null) {
-  if (!monsterId) return [];
-  const { rows } = await db.query("SELECT s.name, s.effects FROM monster_spells ms JOIN spells s ON s.id=ms.spell_id WHERE ms.monster_id=$1 AND ms.mode='passive'", [monsterId]);
+export async function mountPassives(db: any, monsterId: number | null, summonId: number | null = null) {   // + sorts individuels (summon_spells, migration 56)
+  if (!monsterId && !summonId) return [];
+  const { rows } = await db.query(`SELECT s.name, s.effects FROM monster_spells ms JOIN spells s ON s.id=ms.spell_id WHERE ms.monster_id=$1 AND ms.mode='passive'
+    UNION ALL SELECT s.name, s.effects FROM summon_spells ss JOIN spells s ON s.id=ss.spell_id WHERE ss.summon_id=$2 AND ss.mode='passive'`, [monsterId ?? -1, summonId ?? -1]);
   return rows.flatMap((r: any) => (r.effects?.stats ?? []).filter((x: any) => x.stat === 'see' || x.stat === 'range').map((x: any) => ({ stat: x.stat as string, value: Number(x.value) || 0, label: r.name as string })));
 }
 /** La monture marche-t-elle sur la terre ferme ? (`terrestrial`, migration 25 ; absent = historique : un aquatique ne quitte pas l'eau) */

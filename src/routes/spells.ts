@@ -11,8 +11,10 @@ const CASTABLE = `SELECT s.*, src.source FROM spells s JOIN (
       WHERE es.kind='building' AND es.mode='active' AND b.owner_id=$1
     UNION SELECT ms.spell_id, 'capacité : ' || sm.name FROM monster_spells ms JOIN summons sm ON sm.monster_id=ms.monster_id
       JOIN characters ch ON sm.id IN (ch.controlled_summon_id, ch.riding_summon_id) WHERE ms.mode='active' AND ch.id=$1
+    UNION SELECT ss.spell_id, 'capacité : ' || sm.name FROM summon_spells ss JOIN summons sm ON sm.id=ss.summon_id
+      JOIN characters ch ON sm.id IN (ch.controlled_summon_id, ch.riding_summon_id) WHERE ss.mode='active' AND ch.id=$1
   ) src ON src.spell_id=s.id`;
-import { cellTaken } from '../game/layers.js';
+import { cellTaken, isAirLoco } from '../game/layers.js';
 export const spells = router();
 def(spells, 'get', '/spells/{characterId}', null, c => tx(async db => { const me = await ownChar(db, c, P(c, 'characterId'));
   return { spells: (await db.query(`SELECT DISTINCT ON (s.id) s.*, GREATEST(0, EXTRACT(EPOCH FROM cd.ready_at - now()))::int cooldown_left_s,
@@ -91,11 +93,12 @@ def(spells, 'post', '/spells/cast', z.object({ characterId: z.number(), spellId:
   await log(db, me.id, `Sort lancé : ${sp.name}`); broadcast(a.mp.map_id, { type: 'spell' }); return { ok: true, xp };
 }));
 def(spells, 'get', '/summons/{characterId}', null, c => tx(async db => { const me = await ownChar(db, c, P(c, 'characterId'));
-  return (await db.query(`SELECT s.*, p.coord_x x, p.coord_y y, (s.id=$2) controlled, (s.id=$3) ridden, COALESCE(t.mountable, false) mountable
+  return (await db.query(`SELECT s.*, p.coord_x x, p.coord_y y, (s.id=$2) controlled, (s.id=$3) ridden, (s.recalled_at IS NOT NULL) reserve, COALESCE(t.mountable, false) mountable
     FROM summons s LEFT JOIN positions p ON p.summon_id=s.id LEFT JOIN monsters t ON t.id=s.monster_id WHERE s.owner_id=$1 ORDER BY s.id`, [me.id, me.controlled_summon_id ?? -1, me.riding_summon_id ?? -1])).rows; }));
 def(spells, 'post', '/summons/control', z.object({ characterId: z.number(), summonId: z.number().nullable() }), (c, b) => tx(async db => {      // prendre le contrôle / revenir au héros
   const me = await ownChar(db, c, b.characterId); if (b.summonId !== null && !(await db.query('SELECT 1 FROM summons WHERE id=$1 AND owner_id=$2', [b.summonId, me.id])).rowCount) fail(404, 'Invocation introuvable');
   if (b.summonId !== null && b.summonId === me.riding_summon_id) fail(409, 'Vous êtes monté sur cette invocation : descendez pour la contrôler');
+  if (b.summonId !== null && (await db.query('SELECT 1 FROM summons WHERE id=$1 AND recalled_at IS NOT NULL', [b.summonId])).rowCount) fail(409, 'Cette invocation est en réserve : faites-la revenir d\'abord');
   await db.query('UPDATE characters SET controlled_summon_id=$2 WHERE id=$1', [me.id, b.summonId]); return { ok: true };
 }));
 def(spells, 'post', '/summons/ride', z.object({ characterId: z.number(), summonId: z.number() }), (c, b) => tx(async db => {
@@ -114,5 +117,25 @@ def(spells, 'post', '/summons/dismount', z.object({ characterId: z.number() }), 
   await db.query('INSERT INTO positions(map_id,coord_x,coord_y,summon_id) VALUES ($1,$2,$3,$4)', [mp.map_id, mp.coord_x, mp.coord_y, me.riding_summon_id]);
   broadcast(mp.map_id, { type: 'moved' }); return { ok: true };
 }));
+/** Rappeler (migration 56) : l'invocation quitte la carte et passe en réserve ; vie, énergie et sorts sont gardés, le tick continue de
+ *  la régénérer. Elle compte toujours dans la limite d'invocations. Montée : descendre d'abord. */
+def(spells, 'post', '/summons/{id}/recall', z.object({ characterId: z.number() }), (c, b) => tx(async db => { const me = await ownChar(db, c, b.characterId);
+  const { rows: [s] } = await db.query('SELECT s.*, p.map_id FROM summons s LEFT JOIN positions p ON p.summon_id=s.id WHERE s.id=$1 AND s.owner_id=$2', [P(c, 'id'), me.id]);
+  if (!s) fail(404, 'Invocation introuvable'); if (s.recalled_at) fail(409, `${s.name} est déjà en réserve`);
+  if (s.id === me.riding_summon_id) fail(409, 'Descendez d\'abord de votre monture');
+  await db.query('DELETE FROM positions WHERE summon_id=$1', [s.id]); await db.query('UPDATE summons SET recalled_at=now() WHERE id=$1', [s.id]);
+  if (me.controlled_summon_id === s.id) await db.query('UPDATE characters SET controlled_summon_id=NULL WHERE id=$1', [me.id]);
+  await log(db, me.id, `Rappelle ${s.name}`); if (s.map_id) broadcast(s.map_id, { type: 'moved' }); return { ok: true };
+}));
+/** Faire revenir une invocation en réserve : posée sur une case libre à côté du héros, avec sa vie et son énergie (régénérées depuis). */
+def(spells, 'post', '/summons/{id}/return', z.object({ characterId: z.number() }), (c, b) => tx(async db => { const me = await ownChar(db, c, b.characterId);
+  const { rows: [s] } = await db.query('SELECT s.*, t.locomotion FROM summons s LEFT JOIN monsters t ON t.id=s.monster_id WHERE s.id=$1 AND s.owner_id=$2', [P(c, 'id'), me.id]);
+  if (!s) fail(404, 'Invocation introuvable'); if (!s.recalled_at) fail(409, `${s.name} n'est pas en réserve`);
+  const mp = await posOf(db, me.id), cell = await freeCell(db, mp.map_id, mp.coord_x, mp.coord_y, 1, isAirLoco(s.locomotion));
+  await db.query('INSERT INTO positions(map_id,coord_x,coord_y,summon_id) VALUES ($1,$2,$3,$4)', [mp.map_id, cell.x, cell.y, s.id]);
+  await db.query('UPDATE summons SET recalled_at=NULL WHERE id=$1', [s.id]);
+  await log(db, me.id, `Fait revenir ${s.name}`); broadcast(mp.map_id, { type: 'moved' }); return { ok: true };
+}));
+/** Libérer : l'invocation disparaît pour de bon (en réserve ou non). */
 def(spells, 'post', '/summons/{id}/dismiss', z.object({ characterId: z.number() }), (c, b) => tx(async db => { const me = await ownChar(db, c, b.characterId);
   const r = await db.query('DELETE FROM summons WHERE id=$1 AND owner_id=$2', [P(c, 'id'), me.id]); if (!r.rowCount) fail(404, 'Invocation introuvable'); return { ok: true }; }));

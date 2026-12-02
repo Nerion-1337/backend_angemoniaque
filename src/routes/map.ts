@@ -1,4 +1,4 @@
-import { def, router, P } from '../lib/route.js'; import { pool } from '../lib/db.js'; import { terrain } from '../game/terrain.js'; import { zoneAt } from '../game/gates.js'; import { getPublicHealthState } from '../game/rules.js';
+import { def, router, P } from '../lib/route.js'; import { pool, tx, fail } from '../lib/db.js'; import { cfgAll } from '../game/content.js'; import { terrain } from '../game/terrain.js'; import { zoneAt } from '../game/gates.js'; import { getPublicHealthState } from '../game/rules.js';
 import { loadTiles, tilePublic, TILE_KINDS } from '../game/tileTypes.js'; import { depositAt, depositPublic } from '../game/deposits.js'; import { harvestNeeds, harvestMissing } from '../game/harvest.js'; import { ownChar } from '../lib/db.js';
 export const mapRoutes = router();
 const SEL = `SELECT p.coord_x x,p.coord_y y, p.air, CASE WHEN p.character_id IS NOT NULL THEN 'character' WHEN p.monsters_id IS NOT NULL THEN 'monster' WHEN p.summon_id IS NOT NULL THEN 'summon' WHEN p.building_id IS NOT NULL THEN 'building' ELSE 'item' END kind,
@@ -29,6 +29,13 @@ def(mapRoutes, 'get', '/map/{mapId}/cell', null, async c => {
 });
 /** Types de case du monde (nom, description, coût, sort passif) : carte de case + estimation d'énergie du front. */
 def(mapRoutes, 'get', '/map/{mapId}/tile-types', null, async c => { await loadTiles(); const id = P(c, 'mapId'); return TILE_KINDS.map(k => tilePublic(id, k)); });
+/** Autres joueurs sur la carte (règle « map_players », migration 56) : seulement si la race du personnage demandeur y figure. */
+def(mapRoutes, 'get', '/map/{mapId}/players', null, c => tx(async db => {
+  const id = Number(c.req.query('characterId')); if (!id) fail(400, 'characterId requis');
+  const { rows: [ch] } = await db.query('SELECT id, race FROM characters WHERE id=$1 AND account_id=$2', [id, c.get('acc').sub]); if (!ch) fail(404, 'Personnage inconnu');
+  if (!((await cfgAll()).map_players ?? []).includes(ch.race)) fail(403, 'Votre race ne voit pas les autres joueurs sur la carte');
+  return (await db.query('SELECT ch.pseudo, ch.race, p.coord_x x, p.coord_y y FROM positions p JOIN characters ch ON ch.id=p.character_id WHERE p.map_id=$1 AND ch.id<>$2 AND NOT ch.blocked', [P(c, 'mapId'), id])).rows;
+}));
 def(mapRoutes, 'get', '/map/{mapId}/landmarks', null, async c => (await pool.query(`SELECT b.name,b.kind,p.coord_x x,p.coord_y y FROM buildings b JOIN positions p ON p.building_id=b.id WHERE p.map_id=$1 AND b.invulnerable AND b.visible`, [P(c, 'mapId')])).rows);
 /** Zones de paix du monde (structures, migration 48) : le jeu grise les attaques dedans ; nom caché pour une structure invisible. */
 def(mapRoutes, 'get', '/map/{mapId}/zones', null, async c => (await pool.query(`SELECT b.id, CASE WHEN b.visible THEN b.name ELSE 'une structure' END name, p.coord_x x, p.coord_y y, b.peace_radius r

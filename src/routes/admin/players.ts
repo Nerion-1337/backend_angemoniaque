@@ -77,6 +77,7 @@ def(playerRoutes, 'get', '/admin/players/{id}', null, async c => {
       CASE WHEN ci.in_chest THEN 'chest' WHEN ci.equipped_slot IS NOT NULL THEN 'equipped' ELSE 'bag' END place
       FROM character_items ci JOIN items i ON i.id=ci.item_id WHERE ci.character_id=$1 ORDER BY place, i.name`),
     spells: await q('SELECT cs.spell_id, sp.name, sp.kind, sp.rarity FROM character_spells cs JOIN spells sp ON sp.id=cs.spell_id WHERE cs.character_id=$1 ORDER BY sp.name'),
+    summons: await summonsOf(id),
     buildings: await q('SELECT b.id, b.name, b.kind, b.structure, p.map_id, p.coord_x x, p.coord_y y FROM buildings b LEFT JOIN positions p ON p.building_id=b.id WHERE b.owner_id=$1 ORDER BY b.id'),
     divine: await q('SELECT di.id, di.kind, i.name FROM divine_items di LEFT JOIN items i ON i.id=di.item_id WHERE di.holder_character_id=$1 ORDER BY di.kind, di.id'),
   };
@@ -98,6 +99,35 @@ def(playerRoutes, 'put', '/admin/players/{id}', Edit, async (c, b) => {
   });
   await audit(c, 'player.update', 'player', id, Object.fromEntries([...cols, 'specialization_id'].map(k => [k, before[k]])), b);
   return row;
+});
+/** Invocations d'un joueur (migration 56) : caractéristiques, réserve, sorts (du type + individuels), équipement du type. */
+async function summonsOf(owner: number) {
+  const { rows } = await pool.query(`SELECT s.*, t.name type_name, (s.recalled_at IS NOT NULL) reserve, p.map_id, p.coord_x x, p.coord_y y,
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('spell_id', sp.id, 'name', sp.name, 'mode', ss.mode, 'own', true) ORDER BY sp.name) FROM summon_spells ss JOIN spells sp ON sp.id=ss.spell_id WHERE ss.summon_id=s.id), '[]')
+      || COALESCE((SELECT jsonb_agg(jsonb_build_object('spell_id', sp.id, 'name', sp.name, 'mode', ms.mode, 'own', false) ORDER BY sp.name) FROM monster_spells ms JOIN spells sp ON sp.id=ms.spell_id WHERE ms.monster_id=s.monster_id), '[]') spells,
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('slot', me.slot, 'name', i.name) ORDER BY me.slot) FROM monster_equips me JOIN items i ON i.id=me.item_id WHERE me.monster_id=s.monster_id), '[]') equips
+    FROM summons s LEFT JOIN monsters t ON t.id=s.monster_id LEFT JOIN positions p ON p.summon_id=s.id WHERE s.owner_id=$1 ORDER BY s.id`, [owner]);
+  return rows;
+}
+const SUMMON_STATS = ['hp_current', 'hp_max', 'energy_current', 'energy_max', 'recovery', 'see', 'strength', 'agility', 'damage', 'armor', 'magic_armor'] as const;
+const ownSummon = async (c: any) => { const { rows: [s] } = await pool.query('SELECT * FROM summons WHERE id=$1 AND owner_id=$2', [P(c, 'summonId'), P(c, 'id')]); if (!s) fail(404, 'Invocation introuvable pour ce joueur'); return s; };
+def(playerRoutes, 'put', '/admin/players/{id}/summons/{summonId}', z.object(Object.fromEntries(SUMMON_STATS.map(k => [k, z.number().int().min(0).optional()]))).extend({ name: z.string().trim().min(1).max(40).optional() }), async (c, b) => {
+  const s = await ownSummon(c), cols = [...SUMMON_STATS, 'name'].filter(k => (b as any)[k] !== undefined);
+  if (!cols.length) fail(400, 'Aucun champ à modifier');
+  const { rows: [row] } = await pool.query(`UPDATE summons SET ${cols.map((k, i) => `${k}=$${i + 2}`).join(',')} WHERE id=$1 RETURNING *`, [s.id, ...cols.map(k => (b as any)[k])]);
+  await audit(c, 'player.summon.update', 'player', P(c, 'id'), Object.fromEntries(cols.map(k => [k, s[k]])), { summonId: s.id, ...b });
+  return row;
+});
+def(playerRoutes, 'post', '/admin/players/{id}/summons/{summonId}/spells', z.object({ spellId: z.number().int(), mode: z.enum(['active', 'passive']).default('active') }), async (c, b) => {
+  const s = await ownSummon(c);
+  if (!(await pool.query('SELECT 1 FROM spells WHERE id=$1', [b.spellId])).rowCount) fail(404, 'Sort inconnu');
+  await pool.query('INSERT INTO summon_spells(summon_id,spell_id,mode) VALUES ($1,$2,$3) ON CONFLICT (summon_id,spell_id) DO UPDATE SET mode=EXCLUDED.mode', [s.id, b.spellId, b.mode]);
+  await audit(c, 'player.summon.spell.add', 'player', P(c, 'id'), null, { summonId: s.id, ...b }); return { ok: true };
+});
+def(playerRoutes, 'delete', '/admin/players/{id}/summons/{summonId}/spells/{spellId}', null, async c => {
+  const s = await ownSummon(c), r = await pool.query('DELETE FROM summon_spells WHERE summon_id=$1 AND spell_id=$2', [s.id, P(c, 'spellId')]);
+  if (!r.rowCount) fail(404, 'Sort individuel absent');
+  await audit(c, 'player.summon.spell.remove', 'player', P(c, 'id'), { summonId: s.id, spellId: P(c, 'spellId') }, null); return { ok: true };
 });
 /** Ajoute un objet dans le sac ou le coffre (empilé si déjà présent au même endroit, hors équipement). */
 def(playerRoutes, 'post', '/admin/players/{id}/items', z.object({ itemId: z.number().int(), qty: z.number().int().min(1).max(9999).default(1), place: z.enum(['bag', 'chest']).default('bag') }), (c, b) => tx(async db => {
