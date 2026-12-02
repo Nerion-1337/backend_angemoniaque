@@ -39,6 +39,8 @@ export const RULES: Rule[] = [
   { m: 'POST', re: /^\/forum\/topics\/\d+\/posts$/, max: 6, win: 60, by: 'acc', name: 'fpost', msg: 'Vous écrivez trop vite' },
   { m: 'POST', re: /^\/forum\/posts\/\d+\/report$/, max: 10, win: 3600, by: 'acc', name: 'freport' },
   { m: 'POST', re: /^\/guilds\/(posts|topics)$/, max: 8, win: 60, by: 'acc', name: 'gpost', msg: 'Vous écrivez trop vite' },
+  { m: 'POST', re: /^\/reports$/, max: 5, win: 3600, by: 'acc', name: 'bugrep', msg: 'Trop de signalements' },
+  { m: 'POST', re: /^\/reports\/\d+\/messages$/, max: 20, win: 600, by: 'acc', name: 'bugmsg', msg: 'Vous écrivez trop vite' },
   { m: 'WRITE', re: /^\/(?!admin\/)/, max: 240, win: 60, by: 'acc', name: 'writes' },
 ];
 const matches = (r: Rule, method: string, path: string) => (r.m === '*' || r.m === method || (r.m === 'WRITE' && method !== 'GET')) && r.re.test(path);
