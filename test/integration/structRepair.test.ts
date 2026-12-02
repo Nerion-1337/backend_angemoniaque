@@ -27,25 +27,26 @@ describe.skipIf(!process.env.DATABASE_URL)('Régénération et réparation des s
   afterAll(async () => { for (const id of T.buildings) { await pool.query('DELETE FROM positions WHERE building_id=$1', [id]); await pool.query('DELETE FROM buildings WHERE id=$1', [id]); } });
 
   test('admin : réparation validée ; tick : régénération jusqu’au maximum', async () => {
-    expect((await call('/admin/content/buildings', { name: `Bad${s}`, repair: { bois: 0 } }, T.adm)).status).toBe(400);
-    const B = await building({ structure: 100, recovery: 30, repair: { bois: 99 } });
+    expect((await call('/admin/content/buildings', { name: `Bad${s}`, repair: [{ bois: 0 }] }, T.adm)).status).toBe(400);
+    const B = await building({ structure: 100, recovery: 30, repair: [{ bois: 99 }] });
     await pool.query('UPDATE buildings SET structure_current=50 WHERE id=$1', [B.id]);
     const { regenStructures } = await import('../../src/game/structRepair');
     await regenStructures(pool); expect((await pool.query('SELECT structure_current FROM buildings WHERE id=$1', [B.id])).rows[0].structure_current).toBe(80);
     await regenStructures(pool); expect((await pool.query('SELECT structure_current FROM buildings WHERE id=$1', [B.id])).rows[0].structure_current).toBeNull();   // plein
   });
 
-  test('réparation : coût au prorata, ressources retirées du sac, structure remise au maximum', async () => {
-    const B = await building({ structure: 100, repair: { bois: 99 } });
+  test('réparation : combinaisons au choix, coût au prorata, ressources retirées, structure remise au maximum', async () => {
+    const B = await building({ structure: 100, repair: [{ bois: 99 }, { pierre: 198, fer: 1 }] });
     expect((await act(B.id)).status).toBe(409);   // intacte
-    await pool.query('UPDATE buildings SET structure_current=51 WHERE id=$1', [B.id]);   // 49 points manquants sur 99 → 49 bois
-    await pool.query("UPDATE characters SET resources='{\"bois\": 10}' WHERE id=$1", [T.c]);
-    let st = await state(B.id); expect(st).toMatchObject({ hp: 51, hp_max: 100, repairable: true }); expect(st.repair_cost).toEqual([{ resource: 'bois', name: expect.any(String), qty: 49, have: 10 }]);
-    expect(st.repair_missing).toMatch(/insuffisantes/);
-    expect((await act(B.id)).status).toBe(403);
-    await pool.query("UPDATE characters SET resources='{\"bois\": 60}' WHERE id=$1", [T.c]);
-    const r = await act(B.id); expect(r.status, JSON.stringify(r.j)).toBe(200);
-    expect((await pool.query('SELECT resources FROM characters WHERE id=$1', [T.c])).rows[0].resources.bois).toBe(11);
+    await pool.query('UPDATE buildings SET structure_current=51 WHERE id=$1', [B.id]);   // 49 points manquants sur 99
+    await pool.query(`UPDATE characters SET resources='{"bois": 10, "pierre": 100, "fer": 1}' WHERE id=$1`, [T.c]);
+    const st = await state(B.id); expect(st).toMatchObject({ hp: 51, hp_max: 100, repairable: true });
+    expect(st.repair_options.map((o: any) => o.cost.map((x: any) => [x.resource, x.qty]).sort())).toEqual([[['bois', 49]], [['fer', 1], ['pierre', 98]]]);
+    expect(st.repair_options[0].missing).toMatch(/insuffisantes/); expect(st.repair_options[1].missing).toBeNull();
+    expect((await act(B.id, { option: 0 })).status).toBe(403);
+    expect((await act(B.id, { option: 5 })).status).toBe(400);
+    const r = await act(B.id, { option: 1 }); expect(r.status, JSON.stringify(r.j)).toBe(200);
+    expect((await pool.query('SELECT resources FROM characters WHERE id=$1', [T.c])).rows[0].resources).toMatchObject({ bois: 10, pierre: 2, fer: 0 });
     expect((await pool.query('SELECT structure_current FROM buildings WHERE id=$1', [B.id])).rows[0].structure_current).toBeNull();
     const inter = await call(`/buildings/${B.id}/interact`, { characterId: T.c }, T.tk); expect(inter.j.activable).toBe(true);
   });

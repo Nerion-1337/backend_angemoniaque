@@ -45,3 +45,14 @@ describe('connexion Google', () => {
     expect(Object.fromEntries(u.searchParams)).toMatchObject({ client_id: 'cid', redirect_uri: 'https://jeu.fr/api/auth/google/callback', response_type: 'code', scope: 'openid email profile', state: 'st' });
   });
 });
+
+import { invisibleTo } from '../src/game/forumAccess';
+test('catégorie invisible pour les autres races (migration 54)', () => {
+  const cat: any = { read_access: 'public', post_access: 'members', races: ['demon'], min_rank: 1, locked: false, hidden: false, races_hidden: true };
+  const v = (races: string[], role = 'player') => ({ logged: true, role, races, rank: 1, tos: true, muted: false });
+  expect(invisibleTo(cat, v(['human']))).toBe(true);
+  expect(invisibleTo(cat, v(['demon']))).toBe(false);
+  expect(invisibleTo(cat, v(['human'], 'mod'))).toBe(false);
+  expect(invisibleTo({ ...cat, races_hidden: false }, v(['human']))).toBe(false);
+  expect(invisibleTo({ ...cat, races: [] }, v(['human']))).toBe(false);
+});

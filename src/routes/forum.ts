@@ -1,5 +1,5 @@
 import { def, router, z, P } from '../lib/route.js'; import { pool, tx, fail } from '../lib/db.js'; import { audit } from '../lib/audit.js';
-import { ANON, isStaff, readDenied, postDenied, type Viewer } from '../game/forumAccess.js';
+import { ANON, isStaff, readDenied, postDenied, invisibleTo, type Viewer } from '../game/forumAccess.js';
 /**
  * Annonces, forum public et pages légales (migration 40). Lecture sans compte (jeton facultatif : middleware) ; écrire exige un
  * compte, les CGU en vigueur acceptées et pas de sourdine. Modération (rôles mod / admin) : /forum/mod/* ; réglages réservés à
@@ -26,7 +26,8 @@ const needStaff = (v: any) => { if (!isStaff(v)) fail(403, 'Réservé aux modér
 const catRow = async (id: number) => { const { rows: [k] } = await pool.query('SELECT * FROM forum_categories WHERE id=$1', [id]); if (!k) fail(404, 'Catégorie introuvable'); return k; };
 async function topicRow(id: number, v: Viewer) {
   const { rows: [t] } = await pool.query('SELECT * FROM forum_topics WHERE id=$1', [id]); if (!t || (t.hidden && !isStaff(v))) fail(404, 'Sujet introuvable');
-  const cat = await catRow(t.category_id); const no = readDenied(cat, v); if (no) fail(403, no); return { t, cat };
+  const cat = await catRow(t.category_id); if (invisibleTo(cat, v)) fail(404, 'Sujet introuvable');
+  const no = readDenied(cat, v); if (no) fail(403, no); return { t, cat };
 }
 const pageOf = (c: any) => Math.max(1, Math.trunc(Number(c.req.query('page')) || 1));
 
@@ -43,12 +44,13 @@ def(forum, 'get', '/forum', null, async c => {
     (SELECT count(*) FROM forum_posts p JOIN forum_topics t ON t.id=p.topic_id WHERE t.category_id=k.id AND (NOT t.hidden OR $1) AND (NOT p.hidden OR $1))::int posts,
     (SELECT jsonb_build_object('topic_id', t.id, 'title', t.title, 'at', t.last_post_at) FROM forum_topics t WHERE t.category_id=k.id AND (NOT t.hidden OR $1) ORDER BY t.last_post_at DESC LIMIT 1) last
     FROM forum_categories k ORDER BY k.position, k.id`, [isStaff(v)]);
-  const categories = rows.filter(k => isStaff(v) || (!k.hidden && k.read_access !== 'staff')).map(k => { const denied = readDenied(k, v);
+  const categories = rows.filter(k => isStaff(v) || (!k.hidden && k.read_access !== 'staff' && !invisibleTo(k, v))).map(k => { const denied = readDenied(k, v);
     return { ...k, denied, canPost: !denied && !postDenied(k, v), postReason: denied ? null : postDenied(k, v), ...(denied ? { last: null } : {}) }; });
   return { me: me(v), categories };
 });
 def(forum, 'get', '/forum/categories/{id}', null, async c => {
-  const v = await viewerOf(c), cat = await catRow(P(c, 'id')), no = readDenied(cat, v); if (no) fail(403, no);
+  const v = await viewerOf(c), cat = await catRow(P(c, 'id')); if (invisibleTo(cat, v)) fail(404, 'Catégorie introuvable');
+  const no = readDenied(cat, v); if (no) fail(403, no);
   if (cat.hidden && !isStaff(v)) fail(404, 'Catégorie introuvable');
   const page = pageOf(c), staff = isStaff(v);
   const total = Number((await pool.query('SELECT count(*) n FROM forum_topics WHERE category_id=$1 AND (NOT hidden OR $2)', [cat.id, staff])).rows[0].n);
@@ -147,8 +149,8 @@ def(forum, 'put', '/forum/mod/accounts/{id}/mute', z.object({ hours: z.number().
 // ---- Réglages (admin : middleware /admin/*)
 const CatBody = z.object({ name: z.string().trim().min(2).max(80), description: z.string().max(400).default(''), kind: z.enum(['announce', 'forum']).default('forum'),
   position: z.number().int().min(0).max(999).default(0), read_access: z.enum(['public', 'members', 'staff']).default('public'), post_access: z.enum(['members', 'staff']).default('members'),
-  races: z.array(z.string().max(30)).max(10).default([]), min_rank: z.number().int().min(1).max(10).default(1), locked: z.boolean().default(false), hidden: z.boolean().default(false) });
-const CAT_COLS = ['name', 'description', 'kind', 'position', 'read_access', 'post_access', 'races', 'min_rank', 'locked', 'hidden'] as const;
+  races: z.array(z.string().max(30)).max(10).default([]), min_rank: z.number().int().min(1).max(10).default(1), locked: z.boolean().default(false), hidden: z.boolean().default(false), races_hidden: z.boolean().default(false) });
+const CAT_COLS = ['name', 'description', 'kind', 'position', 'read_access', 'post_access', 'races', 'min_rank', 'locked', 'hidden', 'races_hidden'] as const;
 const catVal = (b: any, k: string) => (k === 'races' ? JSON.stringify(b[k]) : b[k]);
 def(forum, 'get', '/admin/forum/categories', null, async () => (await pool.query('SELECT * FROM forum_categories ORDER BY position, id')).rows);
 def(forum, 'post', '/admin/forum/categories', CatBody, async (c, b) => {

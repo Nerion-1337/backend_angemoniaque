@@ -8,7 +8,7 @@
  * non verrouillés.
  */
 export type Viewer = { logged: boolean; role: string; races: string[]; rank: number; tos: boolean; muted: boolean };
-export type Cat = { read_access: string; post_access: string; races: string[] | null; min_rank: number; locked: boolean; hidden: boolean };
+export type Cat = { read_access: string; post_access: string; races: string[] | null; min_rank: number; locked: boolean; hidden: boolean; races_hidden?: boolean };
 export const ANON: Viewer = { logged: false, role: 'guest', races: [], rank: 0, tos: false, muted: false };
 export const isStaff = (v: Viewer) => v.role === 'mod' || v.role === 'admin';
 /** Raison du refus de lecture, ou null. */
@@ -22,6 +22,8 @@ export function readDenied(cat: Cat, v: Viewer): string | null {
   if (cat.min_rank > 1 && v.rank < cat.min_rank) return `Catégorie réservée au rang ${cat.min_rank} et plus`;
   return null;
 }
+/** Migration 54 : catégorie réservée à certaines races ET invisible pour les autres (ni listée, ni ouvrable : « introuvable »). */
+export const invisibleTo = (cat: Cat, v: Viewer) => !isStaff(v) && !!cat.races_hidden && (cat.races ?? []).length > 0 && !(cat.races ?? []).some(r => v.races.includes(r));
 /** Raison du refus d'écriture (nouveau sujet ou réponse), ou null. */
 export function postDenied(cat: Cat, v: Viewer, topic?: { locked: boolean; hidden?: boolean } | null): string | null {
   const r = readDenied(cat, v); if (r) return r;

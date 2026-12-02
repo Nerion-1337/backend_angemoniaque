@@ -2,7 +2,7 @@
 title: Régénération horaire et réparation des structures contre des ressources
 slug: struct-repair
 status: done
-updated: 2026-11-29
+updated: 2026-12-02
 files:
   - src/game/structRepair.ts
   - src/routes/buildings.ts
@@ -21,10 +21,10 @@ Comme les monstres et les joueurs, une structure a une régénération ; un joue
 
 ## Business rules
 - Tick horaire : `structure_current += recovery`, plein → NULL (structure posée seulement, pas un type).
-- Réparation (POST `/buildings/{id}/repair`, case adjacente) : remise au maximum ; coût = réglage × manquants / (max − 1), arrondi au supérieur, au moins 1.
+- Réparation (POST `/buildings/{id}/repair` {option}, case adjacente) : combinaisons au choix (migration 54, `repair` = tableau) ; remise au maximum ; coût = réglage × manquants / (max − 1), arrondi au supérieur, au moins 1.
 - Refus : invulnérable ou sans ressources réglées (409), intacte (409), ressources du sac insuffisantes (403, détail « ressource possédé/requis »).
 - Ressources retirées du sac (`characters.resources`) ; journal « Répare X ».
-- État (`/buildings/{id}/state`) : hp, hp_max, recovery, repairable, repair_cost [{resource, name, qty, have}], repair_missing.
+- État (`/buildings/{id}/state`) : hp, hp_max, recovery, repairable, repair_options [{index, cost [{resource, name, qty, have}], missing}].
 - `/interact` : `activable` vrai aussi pour une structure réparable (ouvre la fenêtre de structure).
 - `recovery` et `repair` sont dans INHERIT (repair sérialisé JSON).
 

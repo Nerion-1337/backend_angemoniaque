@@ -44,7 +44,10 @@ def(authRoutes, 'post', '/auth/login', Log, async (c, b) => {
   const { rows: [a] } = await pool.query('SELECT * FROM accounts WHERE email=$1', [email]);
   if (a && !a.password_hash) fail(401, 'Ce compte se connecte avec Google');   // compte créé par Google (migration 39)
   if (!a || !check(b.password, a.password_hash)) { await hit(key, 900); fail(401, 'Email ou mot de passe incorrect'); }
-  const role = a.role ?? (a.is_admin ? 'admin' : 'player'); await adminCookie(c, { id: a.id, role });
+  let role = a.role ?? (a.is_admin ? 'admin' : 'player');
+  // Amorçage aussi à la connexion : compte créé AVANT de régler ADMIN_EMAIL (ou avant le 1er admin) → promu s'il n'existe encore aucun admin.
+  if (role !== 'admin' && (await bootstrapRole(email)) === 'admin') { await pool.query("UPDATE accounts SET role='admin' WHERE id=$1", [a.id]); role = 'admin'; }
+  await adminCookie(c, { id: a.id, role });
   return { token: await signToken(a.id, role), admin: role === 'admin', role };
 });
 def(authRoutes, 'get', '/auth/me', null, async c => {

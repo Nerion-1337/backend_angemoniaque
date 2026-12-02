@@ -13,6 +13,9 @@ export const Group = z.object({
   gold: z.number().int().min(0).max(1e9).default(0),
   minRank: z.number().int().min(0).max(50).default(0),
   ranks: z.array(z.number().int()).max(30).default([]),
+  /** Migration 54 (accès aux races) : être de l'une de ces races ; XP totale accumulée minimale. */
+  races: z.array(z.string().max(40)).max(20).default([]),
+  minXp: z.number().int().min(0).max(1e12).default(0),
   consume: z.boolean().default(false)
 });
 export const Activation = z.object({ groups: z.array(Group).max(10).default([]) }).strict();
@@ -26,6 +29,7 @@ export async function checkActivation(db: any, a: z.infer<typeof Activation>) {
     for (const r of g.ranks) if (!(await db.query('SELECT 1 FROM specializations WHERE id=$1', [r])).rowCount) fail(404, `Rang inconnu : ${r}`);
     if (g.divine?.family && !(await db.query('SELECT 1 FROM divine_families WHERE key=$1', [g.divine.family])).rowCount) fail(404, `Famille divine inconnue : ${g.divine.family}`);
     for (const k of Object.keys(g.resources)) if (!resourceExists(k)) fail(404, `Ressource inconnue : ${k}`);
+    for (const r of g.races) if (!(await db.query('SELECT 1 FROM races WHERE key=$1', [r])).rowCount) fail(404, `Race inconnue : ${r}`);
   }
 }
 /** Ce qui manque au personnage pour un groupe (vide = rempli). */
@@ -44,6 +48,10 @@ export async function groupMissing(db: any, ch: any, g: GroupT, equipped = false
   }
   for (const [k, q] of Object.entries(g.resources)) if ((ch.resources?.[k] ?? 0) < q) out.push(`${resName(k)} ×${q - (ch.resources?.[k] ?? 0)}`);
   if (g.gold && (ch.gold ?? 0) < g.gold) out.push(`${g.gold} or`);
+  if (g.races.length && !g.races.includes(ch.race)) {
+    const { rows } = await db.query('SELECT name FROM races WHERE key=ANY($1)', [g.races]); out.push(`être ${rows.map((r: any) => r.name).join(' ou ')}`);
+  }
+  if (g.minXp && Number(ch.xp_total ?? 0) < g.minXp) out.push(`${g.minXp} XP au total`);
   if (g.minRank || g.ranks.length) {
     const { rows: [s] } = await db.query('SELECT current_rank FROM specializations WHERE id=$1', [ch.specialization_id]);
     if (g.minRank && (s?.current_rank ?? 0) < g.minRank) out.push(`rang ${g.minRank} minimum`);
@@ -55,7 +63,7 @@ export async function groupMissing(db: any, ch: any, g: GroupT, equipped = false
 }
 /** Conditions en clair (« Hache ×1, sort « Sève » ou 10 or ») : ce qui manquerait à un personnage démuni. */
 export async function describeActivation(db: any, a: any) {
-  const none = { id: -1, resources: {}, gold: 0, specialization_id: null }, out: string[] = [];
+  const none = { id: -1, resources: {}, gold: 0, specialization_id: null, race: null, xp_total: 0 }, out: string[] = [];
   for (const g of a?.groups ?? []) out.push((await groupMissing(db, none, Group.parse(g))).join(', ') || 'sans condition');
   return out.join(' — ou — ');
 }

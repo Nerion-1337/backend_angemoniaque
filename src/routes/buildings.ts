@@ -12,15 +12,20 @@ async function near(db: any, me: any, id: number) {
   if (!bd || bd.map_id !== a.mp.map_id || dist(a.mp, bd) > 1) fail(409, 'Trop loin (case adjacente requise)');
   return { a, bd };
 }
-/** Points de structure et réparation (migration 53) : coût proportionnel aux points manquants, ce qui manque dans le sac. */
-const repairable = (bd: any) => !bd.invulnerable && Object.keys(bd.repair ?? {}).length > 0;
+/**
+ * Points de structure et réparation (migrations 53-54) : `repair` = combinaisons au choix, chacune { ressource: quantité d'une
+ * réparation totale } ; coût de chaque combinaison au prorata des points manquants, et ce qui manque dans le sac.
+ */
+const repairOpts = (bd: any): Record<string, number>[] => (Array.isArray(bd.repair) ? bd.repair : bd.repair && Object.keys(bd.repair).length ? [bd.repair] : []).filter((o: any) => Object.keys(o ?? {}).length);
+const repairable = (bd: any) => !bd.invulnerable && repairOpts(bd).length > 0;
 function repairState(bd: any, me: any) {
-  const max = Number(bd.structure) || 0, hp = bd.structure_current == null ? max : Number(bd.structure_current);
-  const cost = repairable(bd) ? repairCost(bd.repair, hp, max) : {}, have = me.resources ?? {};
-  const lack = Object.entries(cost).filter(([k, q]) => (Number(have[k]) || 0) < q).map(([k, q]) => `${resName(k)} ${Number(have[k]) || 0}/${q}`);
-  return { hp, hp_max: max, recovery: Number(bd.recovery) || 0, invulnerable: !!bd.invulnerable, repairable: repairable(bd),
-    repair_cost: Object.entries(cost).map(([k, q]) => ({ resource: k, name: resName(k), qty: q, have: Number(have[k]) || 0 })),
-    repair_missing: lack.length ? `Ressources insuffisantes : ${lack.join(', ')}` : null };
+  const max = Number(bd.structure) || 0, hp = bd.structure_current == null ? max : Number(bd.structure_current), have = me.resources ?? {};
+  const options = (repairable(bd) ? repairOpts(bd) : []).map((o, index) => {
+    const cost = Object.entries(repairCost(o, hp, max)).map(([k, q]) => ({ resource: k, name: resName(k), qty: q, have: Number(have[k]) || 0 }));
+    const lack = cost.filter(x => x.have < x.qty).map(x => `${x.name} ${x.have}/${x.qty}`);
+    return { index, cost, missing: lack.length ? `Ressources insuffisantes : ${lack.join(', ')}` : null };
+  });
+  return { hp, hp_max: max, recovery: Number(bd.recovery) || 0, invulnerable: !!bd.invulnerable, repairable: repairable(bd), repair_options: options };
 }
 const WORLD_DOOR = (bd: any) => bd.kind === 'door' && ['human', 'demon', 'angel'].includes(bd.realm);
 def(buildings, 'get', '/buildings/{id}/state/{characterId}', null, c => tx(async db => {
@@ -71,20 +76,21 @@ def(buildings, 'post', '/buildings/{id}/activate', z.object({ characterId: z.num
   return { ok: true, option: option + 1, results, forever: until?.forever ?? false, until: until?.until ?? null };
 }));
 /**
- * Réparer une structure (case adjacente, migration 53) : remise au maximum contre les ressources réglées en admin, au prorata des
- * points manquants ; retirées du sac. Structure intacte, invulnérable ou sans réparation réglée : refus.
+ * Réparer une structure (case adjacente, migrations 53-54) : remise au maximum avec la combinaison choisie (`option`), au prorata
+ * des points manquants ; ressources retirées du sac. Structure intacte, invulnérable ou sans réparation réglée : refus.
  */
-def(buildings, 'post', '/buildings/{id}/repair', z.object({ characterId: z.number() }), (c, b) => tx(async db => {
+def(buildings, 'post', '/buildings/{id}/repair', z.object({ characterId: z.number(), option: z.number().int().min(0).max(20).optional() }), (c, b) => tx(async db => {
   const me = await ownChar(db, c, b.characterId), { bd } = await near(db, me, P(c, 'id'));
   if (!repairable(bd)) fail(409, `${bd.name} ne se répare pas`);
   const { rows: [r] } = await db.query('SELECT resources FROM characters WHERE id=$1 FOR UPDATE', [me.id]), st = repairState(bd, { ...me, resources: r.resources });
   if (st.hp >= st.hp_max) fail(409, `${bd.name} est intacte`);
-  if (st.repair_missing) fail(403, st.repair_missing);
-  for (const x of st.repair_cost) await db.query('UPDATE characters SET resources=jsonb_set(resources, ARRAY[$2::text], to_jsonb((resources->>$2)::int - $3)) WHERE id=$1', [me.id, x.resource, x.qty]);
+  const o = st.repair_options[b.option ?? 0]; if (!o) fail(400, 'Combinaison de réparation inconnue');
+  if (o.missing) fail(403, o.missing);
+  for (const x of o.cost) await db.query('UPDATE characters SET resources=jsonb_set(resources, ARRAY[$2::text], to_jsonb((resources->>$2)::int - $3)) WHERE id=$1', [me.id, x.resource, x.qty]);
   await db.query('UPDATE buildings SET structure_current=NULL WHERE id=$1', [bd.id]);
-  await log(db, me.id, `Répare ${bd.name} (${st.repair_cost.map(x => `${x.name} ×${x.qty}`).join(', ')})`);
+  await log(db, me.id, `Répare ${bd.name} (${o.cost.map(x => `${x.name} ×${x.qty}`).join(', ')})`);
   broadcast(bd.map_id, { type: 'built' });
-  return { ok: true, hp: st.hp_max, paid: st.repair_cost };
+  return { ok: true, hp: st.hp_max, paid: o.cost };
 }));
 const BUILD_COST = 10;      // énergie de l'action (en plus du trajet) ; l'interaction avec un bâtiment coûte 0
 def(buildings, 'post', '/buildings/place', z.object({ characterId: z.number(), kind: z.enum(['wall', 'tower', 'factory', 'totem']), x: z.number().int().optional(), y: z.number().int().optional(), totem: z.object({ stat: z.string(), delta: z.number(), radius: z.number() }).optional() }), (c, b) => tx(async db => {

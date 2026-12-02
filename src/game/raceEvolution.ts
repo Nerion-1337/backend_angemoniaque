@@ -1,0 +1,48 @@
+import { fail, log } from '../lib/db.js'; import { Activation, Group, groupMissing, activate } from './activation.js'; import { applySpec } from './divine.js'; import { spawnZone, freeCell } from './spawn.js'; import { expireBuffs } from './faithPact.js';
+/**
+ * Races (migration 54) : `selectable` = proposée à la création ; `access` = combinaisons au choix (moteur des conditions
+ * d'activation : race actuelle, sort, ressources, XP totale, rang, objets, or, objets divins) pour qu'un personnage ÉVOLUE vers
+ * cette race. Sans combinaison : pas d'évolution possible vers elle (seulement la création si elle est sélectionnable).
+ */
+export const accessGroups = (r: any) => { const a = Activation.safeParse(r?.access ?? {}); return a.success ? a.data.groups : []; };
+/** Races vers lesquelles ce personnage peut évoluer : chaque combinaison avec ce qui manque. */
+export async function evolutions(db: any, ch: any) {
+  const { rows } = await db.query('SELECT * FROM races WHERE active AND key<>$1 AND EXISTS (SELECT 1 FROM specializations s WHERE s.race=races.key) ORDER BY id', [ch.race]);
+  const out = [];
+  for (const r of rows) {
+    const groups = accessGroups(r); if (!groups.length) continue;
+    const options = []; for (const g of groups) options.push({ missing: await groupMissing(db, ch, Group.parse(g)), consume: !!g.consume });
+    out.push({ key: r.key, name: r.name, color: r.color, options, ok: options.some(o => !o.missing.length) });
+  }
+  return out;
+}
+/** Évolution : 1re combinaison remplie (consommée si prévu) ; nouvelle race, 1er rang de la race (caractéristiques ajustées), apparition dans sa zone. */
+export async function evolve(db: any, ch: any, race: string) {
+  const { rows: [r] } = await db.query('SELECT * FROM races WHERE key=$1 AND active', [race]);
+  if (!r || r.key === ch.race) fail(400, 'Race inconnue');
+  const groups = accessGroups(r); if (!groups.length) fail(403, `On ne devient pas ${r.name} par évolution`);
+  await activate(db, ch, { activation: { groups } }, { err: `Conditions non remplies pour devenir ${r.name}` });
+  const { rows: [s] } = await db.query('SELECT id FROM specializations WHERE race=$1 ORDER BY current_rank LIMIT 1', [race]);
+  if (!s) fail(409, 'Cette race n’a pas encore de rang');
+  await db.query('UPDATE characters SET race=$2 WHERE id=$1', [ch.id, race]);
+  await applySpec(db, ch.id, s.id);
+  const z = await spawnZone(db, race), c = await freeCell(db, z.m, z.x, z.y, z.r);
+  await db.query('UPDATE positions SET map_id=$2, coord_x=$3, coord_y=$4 WHERE character_id=$1', [ch.id, z.m, c.x, c.y]);
+  await log(db, ch.id, `Devient ${r.name}`);
+  return { ok: true, race, name: r.name };
+}
+/**
+ * Suppression d'un personnage (par son compte) : tout ce qui lui appartient disparaît ; pactes et fidélités rompus (bonus retirés
+ * aux deux parties), objets divins rendus (sans détenteur), constructions sans propriétaire. Refus s'il dirige une guilde.
+ */
+export async function deleteCharacter(db: any, id: number) {
+  if ((await db.query('SELECT 1 FROM guilds WHERE leader_id=$1', [id])).rowCount) fail(409, 'Ce personnage dirige une guilde : transmettez-la ou dissolvez-la d’abord');
+  await expireBuffs(db, `character_id=$1 OR source IN (SELECT 'pact:' || p.id FROM pacts p WHERE $1 IN (p.human_id, p.ethereal_id, p.requested_by)) OR source IN (SELECT 'faith:' || f.id FROM faiths f WHERE $1 IN (f.follower_id, f.god_id))`, [id]);
+  for (const q of ['DELETE FROM pacts WHERE $1 IN (human_id, ethereal_id, requested_by)', 'DELETE FROM faiths WHERE $1 IN (follower_id, god_id)',
+    'UPDATE divine_items SET holder_character_id=NULL WHERE holder_character_id=$1', 'UPDATE buildings SET owner_id=NULL WHERE owner_id=$1',
+    'DELETE FROM market_listings WHERE seller_id=$1', 'DELETE FROM conversation_participants WHERE character_id=$1', 'DELETE FROM history_action WHERE character_id=$1',
+    'DELETE FROM character_monster WHERE character_id=$1', 'DELETE FROM character_items WHERE character_id=$1', 'DELETE FROM character_spells WHERE character_id=$1',
+    'DELETE FROM positions WHERE character_id=$1 OR summon_id IN (SELECT id FROM summons WHERE owner_id=$1)', 'DELETE FROM characters WHERE id=$1'])
+    await db.query(q, [id]);
+  return { ok: true };
+}

@@ -1,6 +1,6 @@
 import { OpenAPIHono } from '@hono/zod-openapi'; import { def, router, z, P } from '../lib/route.js'; import { pool, tx, ownChar, posOf, fail } from '../lib/db.js';
 import { statUpgradeCost, upgradeTier, multisOf } from '../game/rules.js'; import { applySpec } from '../game/divine.js'; import { spawn } from '../game/spawn.js'; import { Kit, startRank, grantKit } from '../game/startKit.js'; import { nextRank, rankUp, MODES } from '../game/rankUp.js'; import { activeMount, actor } from '../game/movement.js'; import { gearStats, maxSummons, statBreakdown } from '../game/stats.js'; import { weaponReach, attackRange } from '../game/reach.js'; import { chestLimits } from './market.js'; import { canUseDivineEnergy } from '../game/rules.js';
-import { dbRole } from '../middleware/auth.js'; import { gainXp, rankCombat } from '../game/xp.js'; import { log } from '../lib/db.js';
+import { dbRole } from '../middleware/auth.js'; import { evolutions, evolve, deleteCharacter } from '../game/raceEvolution.js'; import { gainXp, rankCombat } from '../game/xp.js'; import { log } from '../lib/db.js';
 export const characters = router();
 /**
  * Règles de création (vérifiées côté serveur) : race existante, active et dotée d'un premier rang ;
@@ -10,6 +10,7 @@ export const characters = router();
 export async function checkCreation(db: any, acc: any, race: string) {
   const { rows: [r] } = await db.query('SELECT * FROM races WHERE key=$1', [race]);
   if (!r || !r.active) fail(400, 'Race indisponible');
+  if (r.selectable === false && acc?.dbRole !== 'admin') fail(403, `${r.name} ne se choisit pas à la création : on le devient par évolution`);   // migration 54
   if (!(await db.query('SELECT 1 FROM specializations WHERE race=$1', [race])).rowCount) fail(409, 'Cette race n’a pas encore de rang');
   if (acc?.dbRole === 'admin') return r;   // rôle relu en base (jamais celui du jeton)
   const { rows: mine } = await db.query('SELECT race FROM characters WHERE account_id=$1', [acc.sub]);
@@ -23,12 +24,13 @@ def(characters, 'get', '/characters/races', null, async c => {
   const acc = c.get('acc'), admin = (await dbRole(c)) === 'admin';
   const { rows: mine } = await pool.query('SELECT race FROM characters WHERE account_id=$1', [acc.sub]);
   const locked = admin ? null : mine[0]?.race ?? null;
-  const { rows } = await pool.query(`SELECT r.key, r.name, r.color, r.max_per_account, r.max_total,
+  const { rows } = await pool.query(`SELECT r.key, r.name, r.color, r.max_per_account, r.max_total, r.selectable,
       (SELECT count(*)::int FROM characters ch WHERE ch.race=r.key) population,
       EXISTS (SELECT 1 FROM specializations s WHERE s.race=r.key) has_rank
     FROM races r WHERE r.active ORDER BY r.id`);
   return { admin, locked, count: mine.length, races: rows.map((r: any) => {
     const reason = !r.has_rank ? 'Pas encore de rang' : admin ? null
+      : r.selectable === false ? 'Accessible par évolution seulement'
       : locked && locked !== r.key ? 'Une seule race par compte'
       : r.max_per_account != null && mine.length >= r.max_per_account ? `${r.max_per_account} personnage(s) maximum`
       : r.max_total != null && r.population >= r.max_total ? 'Population maximale atteinte' : null;
@@ -48,6 +50,13 @@ def(characters, 'post', '/characters', z.object({ pseudo: z.string().min(3, '3 c
   await grantKit(db, ch.id, kit);
   return ch;
 }));
+/** Suppression d'un personnage du compte (confirmée côté interface). */
+def(characters, 'delete', '/characters/{id}', null, c => tx(async db => {
+  const ch = await ownChar(db, c, P(c, 'id')); return deleteCharacter(db, ch.id);
+}));
+/** Évolution de race (migration 54) : races accessibles et ce qui manque ; puis évolution. */
+def(characters, 'get', '/characters/{id}/evolutions', null, c => tx(async db => evolutions(db, await ownChar(db, c, P(c, 'id')))));
+def(characters, 'post', '/characters/{id}/evolve', z.object({ race: z.string().max(40) }), (c, b) => tx(async db => evolve(db, await ownChar(db, c, P(c, 'id')), b.race)));
 /** Passage au rang suivant par conditions (lot 3) : aperçu (conditions, ce qui manque, rang temporaire en cours) puis passage. */
 def(characters, 'get', '/characters/{id}/rank-up', null, (c) => tx(async db => {
   const ch = await ownChar(db, c, P(c, 'id')), n = await nextRank(db, ch);
