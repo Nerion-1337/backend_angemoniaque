@@ -36,7 +36,8 @@ def(mapRoutes, 'get', '/map/{mapId}/players', null, c => tx(async db => {
   if (!((await cfgAll()).map_players ?? []).includes(ch.race)) fail(403, 'Votre race ne voit pas les autres joueurs sur la carte');
   return (await db.query('SELECT ch.pseudo, ch.race, p.coord_x x, p.coord_y y FROM positions p JOIN characters ch ON ch.id=p.character_id WHERE p.map_id=$1 AND ch.id<>$2 AND NOT ch.blocked', [P(c, 'mapId'), id])).rows;
 }));
-def(mapRoutes, 'get', '/map/{mapId}/landmarks', null, async c => (await pool.query(`SELECT b.name,b.kind,p.coord_x x,p.coord_y y FROM buildings b JOIN positions p ON p.building_id=b.id WHERE p.map_id=$1 AND b.invulnerable AND b.visible`, [P(c, 'mapId')])).rows);
+/** Repères de la carte du monde : capitales (invulnérables) et portes — destructibles depuis la migration 48 —, jamais une structure invisible. */
+def(mapRoutes, 'get', '/map/{mapId}/landmarks', null, async c => (await pool.query(`SELECT b.name,b.kind,p.coord_x x,p.coord_y y FROM buildings b JOIN positions p ON p.building_id=b.id WHERE p.map_id=$1 AND (b.invulnerable OR b.kind='door') AND b.visible`, [P(c, 'mapId')])).rows);
 /** Zones de paix du monde (structures, migration 48) : le jeu grise les attaques dedans ; nom caché pour une structure invisible. */
 def(mapRoutes, 'get', '/map/{mapId}/zones', null, async c => (await pool.query(`SELECT b.id, CASE WHEN b.visible THEN b.name ELSE 'une structure' END name, p.coord_x x, p.coord_y y, b.peace_radius r
   FROM buildings b JOIN positions p ON p.building_id=b.id WHERE p.map_id=$1 AND b.peace_radius > 0`, [P(c, 'mapId')])).rows);
