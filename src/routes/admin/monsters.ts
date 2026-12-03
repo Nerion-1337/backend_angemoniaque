@@ -1,6 +1,7 @@
+import { RarityKey, assertRarity } from '../../game/rarities.js';
 import { def, router, z, P } from '../../lib/route.js'; import { pool, fail } from '../../lib/db.js';
 import { audit } from '../../lib/audit.js'; import { bumpContent } from '../../game/content.js';
-import { safeInsert, safeUpdate, requireRow, extras, RARITIES } from './common.js'; import { RespawnLimit, attachDivine } from '../../game/respawn.js';
+import { safeInsert, safeUpdate, requireRow, extras } from './common.js'; import { RespawnLimit, attachDivine } from '../../game/respawn.js';
 export const monsterRoutes = router();
 const Monster = z.object({
   name: z.string().max(80), hp_max: z.number().int().optional(), hp_current: z.number().int().optional(),
@@ -14,7 +15,7 @@ const Monster = z.object({
   respawn_limits: z.array(RespawnLimit).max(20).optional(),
   /** Rareté, déplacement (combinaison) ; `mountable` : invoqué, son propriétaire peut monter dessus (migration 43) ;
    *  `resummon_delay_h` : délai (h) avant de relancer le sort qui l'a invoqué quand l'invocation meurt. */
-  rarity: z.enum(RARITIES).optional(), locomotion: z.array(z.enum(['land', 'air', 'water'])).min(1).max(3).optional(),
+  rarity: RarityKey.optional(), locomotion: z.array(z.enum(['land', 'air', 'water'])).min(1).max(3).optional(),
   mountable: z.boolean().optional(), resummon_delay_h: z.number().min(0).max(8760).optional(),
   /** Taille 1 à 3 (migration 34) : monté, terrestre ou aquatique, élève le cavalier de `size` niveaux (+1 vision / portée par niveau). */
   size: z.number().int().min(1).max(3).optional(),
@@ -40,6 +41,7 @@ def(monsterRoutes, 'get', '/admin/content/monsters', null, async c => {
   return rows;
 });
 def(monsterRoutes, 'post', '/admin/content/monsters', Monster, async (c, b) => {
+  await assertRarity(b.rarity);
   await syncDivine(0, b);
   const row = await safeInsert('monsters', pgArr(b));
   await bumpContent(); await audit(c, 'monster.create', 'monster', row.id, null, b);
@@ -50,6 +52,7 @@ def(monsterRoutes, 'get', '/admin/content/monsters/{id}', null, async c => {
   return { ...(await requireRow('monsters', id)), ...(await extras('monster', id)) };
 });
 def(monsterRoutes, 'put', '/admin/content/monsters/{id}', Monster.partial(), async (c, b) => {
+  await assertRarity(b.rarity);
   await syncDivine(P(c, 'id'), b);
   const row = await safeUpdate('monsters', P(c, 'id'), pgArr(b));
   if (b.divine_family !== undefined && row.hp_current > 0 && (await pool.query('SELECT 1 FROM positions WHERE monsters_id=$1', [row.id])).rowCount) await attachDivine(pool, row);

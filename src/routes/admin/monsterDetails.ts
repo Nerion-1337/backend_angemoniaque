@@ -1,7 +1,8 @@
+import { RarityKey, assertRarity } from '../../game/rarities.js';
 import { def, router, z, P } from '../../lib/route.js'; import { pool, fail } from '../../lib/db.js';
 import { Effects } from '../../game/spellEffects.js';
 import { audit } from '../../lib/audit.js'; import { bumpContent } from '../../game/content.js';
-import { RARITIES, USABLE_KINDS } from './common.js'; import { GROUP, MONSTER_SLOTS } from '../inventory.js';
+import { USABLE_KINDS } from './common.js'; import { GROUP, MONSTER_SLOTS } from '../inventory.js';
 /**
  * Étape 2 — Phase 3b : catalogue global de sorts (base de sorts du jeu), capacités des
  * monstres (actives : sorts qu'ils peuvent LANCER ; passives : sorts appliqués EN CONTINU
@@ -11,7 +12,7 @@ import { RARITIES, USABLE_KINDS } from './common.js'; import { GROUP, MONSTER_SL
 export const spellRoutes = router();
 const Spell = z.object({
   name: z.string().max(80), kind: z.string().max(20).optional(),
-  rarity: z.enum(RARITIES).optional(),
+  rarity: RarityKey.optional(),
   /** Qui peut apprendre ce sort (sous-ensemble des 6 kinds ; vide = tout le monde). */
   usableBy: z.array(z.enum(USABLE_KINDS)).max(6).optional(),
   energyCost: z.number().int().min(0).optional(),
@@ -47,6 +48,7 @@ def(spellRoutes, 'get', '/admin/content/spells', null, async c => {
   return rows;
 });
 def(spellRoutes, 'post', '/admin/content/spells', Spell, async (c, b) => {
+  await assertRarity(b.rarity);
   await checkSummon(b.effects);
   const { rows: [row] } = await pool.query(
     `INSERT INTO spells(name,kind,energy_cost,damage,description,price,duration_h,rarity,usable_by,shop,shop_races,effects,xp_use,divine_energy_cost,cooldown_h)
@@ -57,6 +59,7 @@ def(spellRoutes, 'post', '/admin/content/spells', Spell, async (c, b) => {
   return row;
 });
 def(spellRoutes, 'put', '/admin/content/spells/{id}', Spell.partial(), async (c, b) => {
+  await assertRarity(b.rarity);
   await checkSummon(b.effects);
   const u = usable(b);
   const { rows: [row] } = await pool.query(

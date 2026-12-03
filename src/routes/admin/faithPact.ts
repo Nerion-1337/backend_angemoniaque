@@ -1,5 +1,6 @@
 import { def, router, z, P } from '../../lib/route.js'; import { pool, fail } from '../../lib/db.js';
 import { audit } from '../../lib/audit.js'; import { bumpContent, cfgAll } from '../../game/content.js'; import { tx } from '../../lib/db.js'; import { GateBonus, gateBonus, syncGates } from '../../game/gates.js';
+import { Rarities, rarities } from '../../game/rarities.js';
 import { FaithCfg, PactCfg, faithCfg, pactCfg, defaultMaxPacts, STATS, expireBuffs } from '../../game/faithPact.js';
 /**
  * Sections admin « Foi » et « Pacte » (migration 44) : réglages de la foi (gains du dieu, prières, bénédictions par
@@ -9,6 +10,16 @@ export const faithPactRoutes = router();
 const saveCfg = async (key: string, value: any) =>
   pool.query('INSERT INTO game_config(key,value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()', [key, JSON.stringify(value)]);
 
+/** Raretés (Règles générales) : liste complète remplacée ; les objets, sorts et monstres d'une rareté supprimée repassent en « commun ». */
+def(faithPactRoutes, 'get', '/admin/content/rarities', null, async () => rarities());
+def(faithPactRoutes, 'put', '/admin/content/rarities', Rarities, (c, b) => tx(async db => {
+  const gone = (await rarities()).map(r => r.key).filter(k => !b.some(r => r.key === k));
+  let reset = 0;
+  if (gone.length) for (const t of ['items', 'spells', 'monsters']) reset += (await db.query(`UPDATE ${t} SET rarity='commun' WHERE rarity=ANY($1)`, [gone])).rowCount ?? 0;
+  await db.query('INSERT INTO game_config(key,value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()', ['rarities', JSON.stringify(b)]);
+  await bumpContent(); await audit(c, 'config.rarities', 'config', undefined, null, { list: b, gone });
+  return { ok: true, list: b, reset };
+}));
 def(faithPactRoutes, 'get', '/admin/content/faith', null, async () => ({ ...(await faithCfg()), stats: STATS }));
 def(faithPactRoutes, 'put', '/admin/content/faith', FaithCfg, async (c, b) => {
   await saveCfg('faith', b); await bumpContent(); await audit(c, 'config.faith', 'config', undefined, null, b); return b;

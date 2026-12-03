@@ -59,7 +59,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Admin phase 1 (socle)', () => {
   test('objets & divins : CRUD items, plafond des divins, transfert propre', async () => {
     const it = await call('/admin/content/items', { name: `Épée${s}`, slot: 'weapon_main', rarity: 'unique', durability: 50, weapon_damage: 2 }, T.adm.tk);
     expect(it.status).toBe(200);
-    expect((await call(`/admin/content/items/${it.j.id}`, { rarity: 'legendary' }, T.adm.tk, 'PUT')).j.rarity).toBe('legendary');
+    expect((await call(`/admin/content/items/${it.j.id}`, { rarity: 'legendaire' }, T.adm.tk, 'PUT')).j.rarity).toBe('legendaire');   // rareté de la liste réglable (rarities.test.ts)
     // cap global des reliques atteint (seed : 4) → aucune pièce de plus
     expect((await call('/admin/content/divine', { kind: 'relique', n: 1 }, T.adm.tk)).status).toBe(409);
     const div = await call('/admin/content/divine?kind=arcane', undefined, T.adm.tk);

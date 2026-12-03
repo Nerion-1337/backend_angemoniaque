@@ -1,6 +1,7 @@
+import { assertRarity } from '../../game/rarities.js';
 import { def, router, z, P } from '../../lib/route.js'; import { pool, fail } from '../../lib/db.js';
 import { audit } from '../../lib/audit.js'; import { bumpContent, divineCap } from '../../game/content.js';
-import { safeInsert, safeUpdate, requireRow, extras, RARITIES, USABLE_KINDS } from './common.js';
+import { safeInsert, safeUpdate, requireRow, extras, USABLE_KINDS } from './common.js';
 export const itemRoutes = router();
 const Item = z.object({
   name: z.string().max(80), slot: z.string().max(30).optional(),
@@ -40,12 +41,12 @@ def(itemRoutes, 'get', '/admin/content/items', null, async c => {
   }
   // Rareté normalisée : les données historiques sont en texte libre (ex. « Épique »,
   // « Commun », « unique ») — le filtre et l'affichage passent par cette normalisation
-  // vers les 5 valeurs canoniques (les écrits récents du UI le sont déjà).
+  // vers les clés (réglables : game/rarities.ts) (les écrits récents du UI le sont déjà).
   const rarNorm = `CASE lower(i.rarity)
      WHEN 'commun' THEN 'commun' WHEN 'rare' THEN 'rare'
      WHEN 'epique' THEN 'epique' WHEN 'épique' THEN 'epique'
      WHEN 'legendaire' THEN 'legendaire' WHEN 'légendaire' THEN 'legendaire' WHEN 'legendary' THEN 'legendaire'
-     WHEN 'divin' THEN 'divin' WHEN 'unique' THEN 'divin'
+     WHEN 'divin' THEN 'divin'
      ELSE COALESCE(lower(i.rarity), 'commun') END`;
   const where: string[] = [], args: any[] = [];
   if (q) { where.push(`i.name ILIKE $${args.push(`%${q}%`)}`); }
@@ -76,6 +77,7 @@ const checkReach = (b: any, cur: any = {}) => {
   if (full != null && full > reach) fail(400, `Case de pleine puissance (${full}) : au-delà de la portée de l'arme (${reach})`);
 };
 def(itemRoutes, 'post', '/admin/content/items', Item, async (c, b) => {
+  await assertRarity(b.rarity);
   await checkFamily(b); checkReach(b);
   const row = await safeInsert('items', usable(b) as any);
   await bumpContent(); await audit(c, 'item.create', 'item', row.id, null, b);
@@ -86,6 +88,7 @@ def(itemRoutes, 'get', '/admin/content/items/{id}', null, async c => {
   return { ...(await requireRow('items', id)), ...(await extras('item', id)) };
 });
 def(itemRoutes, 'put', '/admin/content/items/{id}', Item.partial(), async (c, b) => {
+  await assertRarity(b.rarity);
   await checkFamily(b); checkReach(b, (await pool.query('SELECT reach, full_power_at FROM items WHERE id=$1', [P(c, 'id')])).rows[0]);
   const row = await safeUpdate('items', P(c, 'id'), usable(b) as any);
   await bumpContent(); await audit(c, 'item.update', 'item', P(c, 'id'), null, b);

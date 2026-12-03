@@ -1,4 +1,4 @@
-import { def, router } from '../lib/route.js'; import { tx, pool, fail } from '../lib/db.js';
+import { def, router } from '../lib/route.js'; import { rarities } from '../game/rarities.js'; import { tx, pool, fail } from '../lib/db.js';
 /**
  * Classement public (sans compte, comme le forum) : tous les personnages non bloqués, triés par rang puis XP (puis ancienneté).
  * Affiche pseudo, rang, race, guilde et la miniature de l'avatar (`has_portrait` ; image servie par `GET /ranking/portrait/{pseudo}`). Pagination `page` / `size` (25 par défaut, 100 max) ; `around=<pseudo>` ouvre la page
@@ -40,6 +40,8 @@ def(ranking, 'get', '/ranking', null, c => tx(async db => {
 /** Présentation publique d'une guilde (nom cliquable partout) : nom, tag, logo, devise, description, membres non bloqués. */
 /** Public : couleur de chaque race active (appliquée partout en jeu : pastilles, noms, carte, bordures). */
 def(ranking, 'get', '/ranking/races', null, async () => (await pool.query('SELECT key, name, color FROM races WHERE active ORDER BY id')).rows);
+/** Public : raretés (clé, libellé, couleur), dans l'ordre d'affichage — appliquées partout en jeu. */
+def(ranking, 'get', '/ranking/rarities', null, () => rarities());
 def(ranking, 'get', '/ranking/guild', null, c => tx(async db => {
   const { rows: [g] } = await db.query('SELECT id, name, tag, logo, mantra, description FROM guilds WHERE name=$1', [c.req.query('name') ?? '']);
   if (!g) fail(404, 'Guilde introuvable');
