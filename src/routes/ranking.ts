@@ -38,6 +38,8 @@ def(ranking, 'get', '/ranking', null, c => tx(async db => {
   return { total, page, pages, size, position: mine, rows, filters };
 }));
 /** Présentation publique d'une guilde (nom cliquable partout) : nom, tag, logo, devise, description, membres non bloqués. */
+/** Public : couleur de chaque race active (appliquée partout en jeu : pastilles, noms, carte, bordures). */
+def(ranking, 'get', '/ranking/races', null, async () => (await pool.query('SELECT key, name, color FROM races WHERE active ORDER BY id')).rows);
 def(ranking, 'get', '/ranking/guild', null, c => tx(async db => {
   const { rows: [g] } = await db.query('SELECT id, name, tag, logo, mantra, description FROM guilds WHERE name=$1', [c.req.query('name') ?? '']);
   if (!g) fail(404, 'Guilde introuvable');

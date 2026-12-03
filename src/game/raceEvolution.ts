@@ -5,22 +5,24 @@ import { fail, log } from '../lib/db.js'; import { Activation, Group, groupMissi
  * cette race. Sans combinaison : pas d'évolution possible vers elle (seulement la création si elle est sélectionnable).
  */
 export const accessGroups = (r: any) => { const a = Activation.safeParse(r?.access ?? {}); return a.success ? a.data.groups : []; };
-/** Races vers lesquelles ce personnage peut évoluer : chaque combinaison avec ce qui manque. */
+/** Options ouvertes à ce personnage : celles dont la condition « race actuelle » est vide ou contient sa race. */
+const forRace = (groups: any[], race: string) => groups.filter(g => !(g.races ?? []).length || g.races.includes(race));
+/** Races vers lesquelles ce personnage peut se transformer : seulement les options qui visent sa race, avec ce qui manque ; aucune → race absente. */
 export async function evolutions(db: any, ch: any) {
   const { rows } = await db.query('SELECT * FROM races WHERE active AND key<>$1 AND EXISTS (SELECT 1 FROM specializations s WHERE s.race=races.key) ORDER BY id', [ch.race]);
   const out = [];
   for (const r of rows) {
-    const groups = accessGroups(r); if (!groups.length) continue;
+    const groups = forRace(accessGroups(r), ch.race); if (!groups.length) continue;
     const options = []; for (const g of groups) options.push({ missing: await groupMissing(db, ch, Group.parse(g)), consume: !!g.consume });
     out.push({ key: r.key, name: r.name, color: r.color, options, ok: options.some(o => !o.missing.length) });
   }
   return out;
 }
-/** Évolution : 1re combinaison remplie (consommée si prévu) ; nouvelle race, 1er rang de la race (caractéristiques ajustées), apparition dans sa zone. */
+/** Transformation : 1re combinaison remplie (consommée si prévu) ; nouvelle race, 1er rang de la race (caractéristiques ajustées), apparition dans sa zone. */
 export async function evolve(db: any, ch: any, race: string) {
   const { rows: [r] } = await db.query('SELECT * FROM races WHERE key=$1 AND active', [race]);
   if (!r || r.key === ch.race) fail(400, 'Race inconnue');
-  const groups = accessGroups(r); if (!groups.length) fail(403, `On ne devient pas ${r.name} par évolution`);
+  const groups = forRace(accessGroups(r), ch.race); if (!groups.length) fail(403, `On ne devient pas ${r.name} par transformation depuis votre race`);
   await activate(db, ch, { activation: { groups } }, { err: `Conditions non remplies pour devenir ${r.name}` });
   const { rows: [s] } = await db.query('SELECT id FROM specializations WHERE race=$1 ORDER BY current_rank LIMIT 1', [race]);
   if (!s) fail(409, 'Cette race n’a pas encore de rang');

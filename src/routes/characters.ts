@@ -10,7 +10,7 @@ export const characters = router();
 export async function checkCreation(db: any, acc: any, race: string) {
   const { rows: [r] } = await db.query('SELECT * FROM races WHERE key=$1', [race]);
   if (!r || !r.active) fail(400, 'Race indisponible');
-  if (r.selectable === false && acc?.dbRole !== 'admin') fail(403, `${r.name} ne se choisit pas à la création : on le devient par évolution`);   // migration 54
+  if (r.selectable === false && acc?.dbRole !== 'admin') fail(403, `${r.name} ne se choisit pas à la création : on le devient par transformation`);   // migration 54
   if (!(await db.query('SELECT 1 FROM specializations WHERE race=$1', [race])).rowCount) fail(409, 'Cette race n’a pas encore de rang');
   if (acc?.dbRole === 'admin') return r;   // rôle relu en base (jamais celui du jeton)
   const { rows: mine } = await db.query('SELECT race FROM characters WHERE account_id=$1', [acc.sub]);
@@ -30,7 +30,7 @@ def(characters, 'get', '/characters/races', null, async c => {
     FROM races r WHERE r.active AND (r.selectable OR $1) ORDER BY r.id`, [admin]);   // race réservée à l'évolution : invisible à la création (sauf admin)
   return { admin, locked, count: mine.length, races: rows.map((r: any) => {
     const reason = !r.has_rank ? 'Pas encore de rang' : admin ? null
-      : r.selectable === false ? 'Accessible par évolution seulement'
+      : r.selectable === false ? 'Accessible par transformation seulement'
       : locked && locked !== r.key ? 'Une seule race par compte'
       : r.max_per_account != null && mine.length >= r.max_per_account ? `${r.max_per_account} personnage(s) maximum`
       : r.max_total != null && r.population >= r.max_total ? 'Population maximale atteinte' : null;

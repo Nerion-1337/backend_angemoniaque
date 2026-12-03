@@ -36,13 +36,25 @@ describe.skipIf(!process.env.DATABASE_URL)('Races : création, évolution ; supp
     const up = await call(`/admin/content/races/${T.race}`, { name: `Évolué${s}`, access }, T.adm, 'PUT'); expect(up.status, JSON.stringify(up.j)).toBe(200);
     expect((await call(`/admin/content/races/${T.race}`, { name: `Évolué${s}`, access: { groups: [{ races: ['nope'] }] } }, T.adm, 'PUT')).status).toBe(404);
     let ev = (await call(`/characters/${T.c}/evolutions`, undefined, T.tk)).j.find((r: any) => r.key === T.key);
-    expect(ev.ok).toBe(false); expect(ev.options[0].missing.join()).toMatch(/être Démon/); expect(ev.options[1].missing.join()).toMatch(/500 XP au total/);
+    // l'option réservée aux Démons n'est pas proposée à un Humain : seule reste la sienne
+    expect(ev.ok).toBe(false); expect(ev.options).toHaveLength(1); expect(ev.options[0].missing.join()).toMatch(/500 XP au total/);
     expect((await call(`/characters/${T.c}/evolve`, { race: T.key }, T.tk)).status).toBe(403);
     await pool.query(`UPDATE characters SET xp=600, resources='{"ame_cristallisee": 7}' WHERE id=$1`, [T.c]);
     ev = (await call(`/characters/${T.c}/evolutions`, undefined, T.tk)).j.find((r: any) => r.key === T.key); expect(ev.ok).toBe(true);
     const r = await call(`/characters/${T.c}/evolve`, { race: T.key }, T.tk); expect(r.status, JSON.stringify(r.j)).toBe(200);
     const { rows: [c] } = await pool.query('SELECT c.race, c.hp_max, c.resources, s.name FROM characters c JOIN specializations s ON s.id=c.specialization_id WHERE c.id=$1', [T.c]);
     expect(c).toMatchObject({ race: T.key, hp_max: 300, name: `Éveil${s}` }); expect(c.resources.ame_cristallisee).toBe(2);   // 5 consommés
+  });
+
+  test('transformation : race dont aucune option ne vise la race actuelle → pas proposée ; couleurs publiques', async () => {
+    const access = { groups: [{ races: ['demon', 'angel'], minXp: 1 }] };
+    expect((await call(`/admin/content/races/${T.race}`, { name: `Évolué${s}`, access }, T.adm, 'PUT')).status).toBe(200);
+    const tk = await login(`ev3${s}@x.fr`), c = (await call('/characters', { pseudo: `evc${s}`, race: 'human' }, tk)).j.id;
+    expect((await call(`/characters/${c}/evolutions`, undefined, tk)).j.some((r: any) => r.key === T.key)).toBe(false);
+    expect((await call(`/admin/content/races/${T.race}`, { name: `Évolué${s}`, color: 'rouge' }, T.adm, 'PUT')).status).toBe(400);
+    expect((await call(`/admin/content/races/${T.race}`, { name: `Évolué${s}`, color: '#12ab34' }, T.adm, 'PUT')).status).toBe(200);
+    const pub = (await call('/ranking/races')).j; expect(pub.find((r: any) => r.key === T.key)?.color).toBe('#12ab34');
+    expect(pub.find((r: any) => r.key === 'human')?.color).toMatch(/^#[0-9a-f]{6}$/i);
   });
 
   test('suppression : son personnage seulement ; tout ce qui lui appartient disparaît', async () => {

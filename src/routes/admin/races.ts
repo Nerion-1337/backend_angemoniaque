@@ -3,7 +3,7 @@ import { def, router, z, P } from '../../lib/route.js'; import { pool, fail } fr
 import { audit } from '../../lib/audit.js'; import { Kit, checkKit } from '../../game/startKit.js'; import { Requirements, checkReq } from '../../game/rankUp.js'; import { bumpContent } from '../../game/content.js'; import { rankTable } from '../../game/xp.js';
 export const raceRoutes = router();
 const nInt = (max: number) => z.number().int().min(0).max(max).nullable().optional();
-const Race = z.object({ key: z.string().max(40), name: z.string().max(80), base_stats: z.record(z.number()).optional(), color: z.string().max(30).optional(), active: z.boolean().optional(),
+const Race = z.object({ key: z.string().max(40), name: z.string().max(80), base_stats: z.record(z.number()).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Couleur attendue au format #rrggbb').optional(), active: z.boolean().optional(),
   /** Apparition des nouveaux personnages : monde + centre + rayon (null = capitale de la race). */
   spawn_map_id: nInt(1_000_000), spawn_x: nInt(10_000), spawn_y: nInt(10_000), spawn_radius: z.number().int().min(0).max(100).optional(),
   /** Limites : par compte (null = illimité) et population totale (null = illimité). Le compte admin est exempté. */
