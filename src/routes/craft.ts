@@ -1,9 +1,9 @@
 import { def, router, z, P } from '../lib/route.js'; import { pool, tx, ownChar, fail, log } from '../lib/db.js'; import { copyBuilding } from '../game/spellSummon.js';
 import { actor, spend, spendDivine } from '../game/movement.js'; import { terrain } from '../game/terrain.js'; import { broadcast } from '../realtime/ws.js';
-import { atCapital } from './market.js'; import { bagRoom } from '../game/bag.js';
+import { atCapital } from './market.js'; import { bagRoom } from '../game/bag.js'; import { templateOf } from '../game/structTypes.js';
 /**
  * Fabrication : un parchemin (dans le SAC) + les ressources de sa recette → objet (au sac), sort appris, ou bâtiment
- * (copie du modèle, posée sur une case adjacente libre). Recette : parchemin consommé ou non, hôtel de ville requis ou non,
+ * (réglages de son type, posé sur une case adjacente libre, ou sur la case du personnage si la structure est occupable). Recette : parchemin consommé ou non, hôtel de ville requis ou non,
  * coût en énergie (payé par le personnage).
  */
 export const craft = router();
@@ -19,7 +19,9 @@ const RECIPES = `SELECT r.*, i.name scroll_name,
 def(craft, 'get', '/craft/{characterId}', null, c => tx(async db => {
   const me = await ownChar(db, c, P(c, 'characterId'));
   const { rows } = await db.query(`${RECIPES} ORDER BY r.id`, [me.id]);
-  return rows.map((r: any) => ({ ...r, missing: missing(r.resources, me.resources) }));
+  // bâtiment : `occupiable` (réglage effectif de son type) → constructible sur la case du personnage
+  return Promise.all(rows.map(async (r: any) => ({ ...r, missing: missing(r.resources, me.resources),
+    ...(r.target_kind === 'building' ? { occupiable: !!(await templateOf(db, r.target_id).catch(() => null))?.eff.occupiable } : {}) })));
 }));
 def(craft, 'post', '/craft', z.object({ characterId: z.number(), recipeId: z.number(), x: z.number().int().optional(), y: z.number().int().optional() }), (c, b) => tx(async db => {
   const me = await ownChar(db, c, b.characterId);
@@ -34,16 +36,21 @@ def(craft, 'post', '/craft', z.object({ characterId: z.number(), recipeId: z.num
   if (r.target_kind === 'spell' && (await db.query('SELECT 1 FROM character_spells WHERE character_id=$1 AND spell_id=$2', [me.id, r.target_id])).rowCount) fail(409, 'Sort déjà appris');
   if (r.target_kind === 'building') {
     if (b.x === undefined || b.y === undefined) fail(400, 'Case cible requise');
-    if (Math.max(Math.abs(b.x - a.mp.coord_x), Math.abs(b.y - a.mp.coord_y)) !== 1) fail(409, 'Choisissez une case adjacente');
-    if (['shallow', 'deep', 'volcano'].includes(terrain(b.x, b.y, a.mp.map_id).kind) || (await db.query('SELECT 1 FROM positions WHERE map_id=$1 AND coord_x=$2 AND coord_y=$3 AND item_id IS NULL', [a.mp.map_id, b.x, b.y])).rowCount) fail(409, 'Case indisponible');
+    const d = Math.max(Math.abs(b.x - a.mp.coord_x), Math.abs(b.y - a.mp.coord_y));
+    if (d > 1) fail(409, 'Choisissez une case adjacente (ou la vôtre pour une structure occupable)');
+    if (d === 0 && !(await templateOf(db, r.target_id)).eff.occupiable) fail(409, `${r.target_name} n'est pas occupable : bâtissez-la sur une case voisine`);
+    // la case du bâtisseur (d = 0) ne compte pas comme occupée par lui-même
+    if (['shallow', 'deep', 'volcano'].includes(terrain(b.x, b.y, a.mp.map_id).kind) || (await db.query('SELECT 1 FROM positions WHERE map_id=$1 AND coord_x=$2 AND coord_y=$3 AND item_id IS NULL AND character_id IS DISTINCT FROM $4 AND summon_id IS DISTINCT FROM $5', [a.mp.map_id, b.x, b.y, me.id, a.sm?.id ?? null])).rowCount) fail(409, 'Case indisponible');
     place = { x: b.x, y: b.y };
   }
   await spendDivine(db, me, r.divine_energy_cost ?? 0); await spend(db, me, a, r.energy_cost, 'action');
   // Consommation : ressources, puis parchemin si la recette le prévoit
   for (const [k, q] of Object.entries(r.resources ?? {}))
     await db.query("UPDATE characters SET resources=jsonb_set(resources, ARRAY[$2::text], to_jsonb(COALESCE((resources->>$2)::int,0) - $3)) WHERE id=$1", [me.id, k, q]);
-  if (r.consume_scroll)
-    await db.query('DELETE FROM character_items WHERE ctid=(SELECT ctid FROM character_items WHERE character_id=$1 AND item_id=$2 AND NOT in_chest LIMIT 1)', [me.id, r.scroll_item_id]);
+  if (r.consume_scroll) {   // UN exemplaire (une pile de 2 parchemins en garde 1)
+    const { rows: [l] } = await db.query('SELECT ctid::text, qty FROM character_items WHERE character_id=$1 AND item_id=$2 AND NOT in_chest LIMIT 1', [me.id, r.scroll_item_id]);
+    if ((l.qty ?? 1) > 1) await db.query('UPDATE character_items SET qty=qty-1 WHERE ctid=$1::tid', [l.ctid]); else await db.query('DELETE FROM character_items WHERE ctid=$1::tid', [l.ctid]);
+  }
   if (r.target_kind === 'item') {
     if (await bagRoom(db, me.id) <= 0) fail(409, 'Inventaire plein');
     const up = await db.query('UPDATE character_items SET qty=qty+$3 WHERE ctid=(SELECT ctid FROM character_items WHERE character_id=$1 AND item_id=$2 AND NOT in_chest AND equipped_slot IS NULL LIMIT 1)', [me.id, r.target_id, r.qty_out]);

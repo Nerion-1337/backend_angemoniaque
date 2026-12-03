@@ -33,7 +33,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Invocations en réserve, admin des i
     expect((await pool.query('SELECT controlled_summon_id FROM characters WHERE id=$1', [T.c])).rows[0].controlled_summon_id).toBeNull();
     expect((await call('/summons/control', { characterId: T.c, summonId: T.sm }, T.tk)).status).toBe(409);   // en réserve : pas contrôlable
     const list = (await call(`/summons/${T.c}`, undefined, T.tk)).j; expect(list.find((x: any) => x.id === T.sm).reserve).toBe(true);
-    const full = await call('/spells/cast', { characterId: T.c, spellId: T.spell }, T.tk); expect(full.status).toBe(409);   // la réserve compte dans la limite
+    expect((await pool.query('SELECT count(*)::int n FROM summons WHERE owner_id=$1', [T.c])).rows[0].n).toBe(1);   // la réserve compte dans la limite (relancer la ramène : buildFromScroll.test)
     await pool.query('UPDATE summons SET hp_current=LEAST(hp_max,hp_current+recovery*2), energy_current=LEAST(energy_max,energy_current+recovery*2) WHERE id=$1', [T.sm]);   // 2 ticks
     expect((await call(`/summons/${T.sm}/return`, { characterId: T.c }, T.tk)).status).toBe(200);
     const b = await row(T.sm); expect(b.recalled_at).toBeNull(); expect(b.hp_current).toBe(30); expect(b.energy_current).toBe(20);
@@ -58,7 +58,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Invocations en réserve, admin des i
     expect((await call(`/admin/players/999999/summons/${T.sm}`, { strength: 1 }, T.adm, 'PUT')).status).toBe(404);   // pas son invocation
   });
 
-  test('libérer supprime ; règle map_players : seules les races choisies voient les autres joueurs', async () => {
+  test('règle map_players : seules les races choisies voient les autres joueurs', async () => {
     const rules = (await call('/admin/content/rules', undefined, T.adm)).j; expect(Array.isArray(rules.map_players)).toBe(true);
     expect(rules.races.map((r: any) => r.key)).toContain('human');
     const save = (mp: string[]) => call('/admin/content/rules', { death_loss_pct: rules.death_loss_pct, gate_bonus: rules.gate_bonus, map_players: mp }, T.adm, 'PUT');
@@ -73,7 +73,6 @@ describe.skipIf(!process.env.DATABASE_URL)('Invocations en réserve, admin des i
     expect(pl.j.find((v: any) => v.pseudo === `rw${s}`)).toMatchObject({ race: 'human' }); expect(pl.j.find((v: any) => v.pseudo === `rv${s}`)).toBeUndefined();
     expect((await call(`/map/3/players?characterId=${oc}`, undefined, T.tk)).status).toBe(404);   // personnage d'autrui
     await save([]);
-    expect((await call(`/summons/${T.sm}/dismiss`, { characterId: T.c }, T.tk)).status).toBe(200);
-    expect(await row(T.sm)).toBeUndefined();
+    expect((await call(`/summons/${T.sm}/dismiss`, { characterId: T.c }, T.tk)).status).toBe(404);   // plus de « libérer »
   });
 });

@@ -99,7 +99,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Bestiaire phase 2 (loot, spawns, inv
     const sm = list.j.find((x: any) => x.name === NAME);
     expect(sm).toBeTruthy(); expect(sm.x).toBeTypeOf('number');                      // placée sur une case libre
     expect((await call(`/monsters/${T.m}/summon`, { characterId: T.p.id }, T.p.tk)).status).toBe(409);   // cap per_player = 1
-    expect((await call(`/summons/${sm.id}/dismiss`, { characterId: T.p.id }, T.p.tk)).status).toBe(200);
+    { const { pool } = await import('../../src/db/pool.js'); await pool.query('DELETE FROM game_schema.summons WHERE id=$1', [sm.id]); }   // nettoyage (plus de « libérer » côté joueur)
   });
 
   test('statut bestiaire + audit des mutations', async () => {

@@ -1,4 +1,4 @@
-import { pool } from '../db/pool.js'; import { BURN_DAMAGE } from '../game/terrain.js'; import { cfgNum } from '../game/content.js'; import { hourlySpawns, reincarnateDue } from '../game/spawn.js'; import { applyTileSpells } from '../game/tileTypes.js';
+import { pool } from '../db/pool.js'; import { BURN_DAMAGE } from '../game/terrain.js'; import { cfgNum } from '../game/content.js'; import { hourlySpawns, reincarnateDue } from '../game/spawn.js'; import { applyTileSpells } from '../game/tileTypes.js'; import { forgetRested } from '../game/spellSummon.js';
 import { expireSummons } from '../game/spellSummon.js'; import { hourlySpellEffects } from '../game/spellTick.js'; import { revertTempRanks } from '../game/rankUp.js'; import { regenDeposits } from '../game/deposits.js'; import { faithCfg, expireBuffs } from '../game/faithPact.js'; import { syncGates, realmsOff, realmSql } from '../game/gates.js'; import { respawnStructures } from '../game/spawn.js'; import { regenStructures } from '../game/structRepair.js';
 /** Tick horaire : XP/or (× multiplicateur global), régénération PV/énergie, production des bâtiments, expiration des buffs. */
 export async function hourlyTick() {
@@ -19,6 +19,7 @@ export async function hourlyTick() {
     divine_energy_current=LEAST(c.divine_energy_max,c.divine_energy_current+c.recovery)
     FROM specializations s WHERE s.id=c.specialization_id AND NOT c.blocked`, [xpRate, fc.followersStep, fc.xpHour, fc.goldHour, off]);
   await pool.query('UPDATE summons SET hp_current=LEAST(hp_max,hp_current+recovery), energy_current=LEAST(energy_max,energy_current+recovery)');
+  await forgetRested(pool);   // réserve : invocation sans équipement revenue au maximum → oubliée
   // Les monstres en attente de réincarnation (mort + délai) ne régénèrent pas avant l'échéance.
   await pool.query('UPDATE monsters m SET hp_current=LEAST(m.hp_max,m.hp_current+m.recovery), energy_current=LEAST(m.energy_max,m.energy_current+m.recovery), divine_energy_current=LEAST(m.divine_energy_max,m.divine_energy_current+m.recovery) WHERE m.id NOT IN (SELECT monster_id FROM monster_respawns)');
   await regenStructures(pool);   // structures : points de structure rendus chaque heure (migration 53)

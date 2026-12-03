@@ -40,7 +40,7 @@ def(spells, 'post', '/spells/cast', z.object({ characterId: z.number(), spellId:
     const e = Effects.parse(sp.effects), from = { x: a.mp.coord_x, y: a.mp.coord_y };
     if (e.summon && !e.damage && !e.heal && !e.dot && !e.stats.length) {   // invocation seule : aucune cible à choisir
       await spend(db, me, a, sp.energy_cost, payer);
-      const what = await castSummon(db, me, a.mp, e.summon, sp.id, !!b.ride && !a.sm), xp = await gainXp(db, me.id, sp.xp_use ?? 0);
+      const what = await castSummon(db, me, a.mp, e.summon, sp.id, !!b.ride && !a.sm, { x: b.x, y: b.y }, e.range), xp = await gainXp(db, me.id, sp.xp_use ?? 0);
       await log(db, me.id, `${sp.name} : ${what}`); broadcast(a.mp.map_id, { type: 'spell' });
       return { ok: true, results: [{ target: me.pseudo, effect: what }], xp };
     }
@@ -136,6 +136,4 @@ def(spells, 'post', '/summons/{id}/return', z.object({ characterId: z.number() }
   await db.query('UPDATE summons SET recalled_at=NULL WHERE id=$1', [s.id]);
   await log(db, me.id, `Fait revenir ${s.name}`); broadcast(mp.map_id, { type: 'moved' }); return { ok: true };
 }));
-/** Libérer : l'invocation disparaît pour de bon (en réserve ou non). */
-def(spells, 'post', '/summons/{id}/dismiss', z.object({ characterId: z.number() }), (c, b) => tx(async db => { const me = await ownChar(db, c, b.characterId);
-  const r = await db.query('DELETE FROM summons WHERE id=$1 AND owner_id=$2', [P(c, 'id'), me.id]); if (!r.rowCount) fail(404, 'Invocation introuvable'); return { ok: true }; }));
+// Pas de « libérer » : une invocation se rappelle (réserve) ; elle disparaît à sa mort ou, sans équipement, reposée (spellSummon.forgetRested).

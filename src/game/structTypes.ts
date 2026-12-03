@@ -8,7 +8,7 @@ export const INHERIT = ['kind', 'invulnerable', 'visible', 'structure', 'xp_hit'
   'bonus_range', 'bonus_radius', 'occupant_attack', 'prerequisites', 'activation', 'activations', 'peace_radius', 'nobuild_radius', 'respawn', 'respawn_delay_h', 'respawn_limits',
   'realm', 'leads_to', 'model', 'icon', 'recovery', 'repair'] as const;
 const J = new Set(['occupant_attack', 'prerequisites', 'activation', 'activations', 'respawn_limits', 'repair']);
-const val = (k: string, v: any) => (J.has(k) && v != null ? JSON.stringify(v) : v);
+export const val = (k: string, v: any) => (J.has(k) && v != null ? JSON.stringify(v) : v);
 /** Clés de `data` propres à la structure posée (pur) : celles qui diffèrent du type. */
 export const ownData = (data: any, typeData: any) =>
   Object.fromEntries(Object.entries(data ?? {}).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify((typeData ?? {})[k])));
@@ -39,6 +39,26 @@ export async function placeFromType(db: any, typeId: number, mapId: number, x: n
   const own = race ? { race } : {}, cols = [...INHERIT];
   const { rows: [b] } = await db.query(`INSERT INTO buildings(name, type_id, data, own_data, ${cols.join(',')}) VALUES ($1, $2, $3, $4, ${cols.map((_, i) => `$${i + 5}`).join(',')}) RETURNING *`,
     [name || ty.name, ty.id, JSON.stringify({ ...(ty.data ?? {}), ...own }), JSON.stringify(own), ...cols.map(k => val(k, ty[k]))]);
+  await db.query('INSERT INTO positions(map_id,coord_x,coord_y,building_id) VALUES ($1,$2,$3,$4)', [mapId, x, y, b.id]);
+  return b;
+}
+/**
+ * Modèle d'une construction de joueur (parchemin, sort) : réglages EFFECTIFS. Modèle = un type (ses réglages), une structure posée
+ * d'un type (le type, sauf ses valeurs individuelles) ou une structure sans type (ses propres valeurs).
+ */
+export async function templateOf(db: any, templateId: number) {
+  const { rows: [tpl] } = await db.query('SELECT * FROM buildings WHERE id=$1', [templateId]); if (!tpl) fail(404, 'Bâtiment modèle inconnu');
+  const ty = tpl.is_type ? tpl : tpl.type_id ? (await db.query('SELECT * FROM buildings WHERE id=$1 AND is_type', [tpl.type_id])).rows[0] ?? null : null;
+  const ov: string[] = ty && !tpl.is_type ? tpl.overrides ?? [] : [], own = ty && !tpl.is_type ? tpl.own_data ?? {} : {};
+  const eff: any = Object.fromEntries(INHERIT.map(k => [k, ty && !ov.includes(k) ? ty[k] : tpl[k]]));
+  return { tpl, ty, ov, own, eff, data: ty ? { ...(ty.data ?? {}), ...own } : tpl.data ?? {} };
+}
+/** Pose une structure de joueur depuis un modèle (`templateOf`) : rattachée au type (elle suivra ses modifications), au propriétaire. */
+export async function buildFrom(db: any, templateId: number, ownerId: number, mapId: number, x: number, y: number) {
+  const { tpl, ty, ov, own, eff, data } = await templateOf(db, templateId), cols = [...INHERIT];
+  const { rows: [b] } = await db.query(`INSERT INTO buildings(name, owner_id, type_id, overrides, own_data, data, ${cols.join(',')}) VALUES ($1,$2,$3,$4,$5,$6, ${cols.map((_, i) => `$${i + 7}`).join(',')}) RETURNING id, name`,
+    [tpl.name, ownerId, ty?.id ?? null, ov, JSON.stringify(own), JSON.stringify(data), ...cols.map(k => val(k, eff[k]))]);
+  if (!tpl.is_type) await db.query("INSERT INTO entity_spells(kind,ref_id,spell_id,mode) SELECT 'building',$2,spell_id,mode FROM entity_spells WHERE kind='building' AND ref_id=$1", [tpl.id, b.id]);   // sorts propres du modèle posé ; ceux du type : SPELLS_OF
   await db.query('INSERT INTO positions(map_id,coord_x,coord_y,building_id) VALUES ($1,$2,$3,$4)', [mapId, x, y, b.id]);
   return b;
 }

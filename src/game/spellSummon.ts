@@ -1,24 +1,30 @@
 import { isAirLoco } from './layers.js';
 import { fail, log, posOf } from '../lib/db.js'; import { broadcast } from '../realtime/ws.js'; import { freeCell } from './spawn.js'; import { maxSummons } from './stats.js';
 import { bagRoom } from './bag.js'; import { Effects, applyEffects } from './spellEffects.js';
-import { loadTarget, type Target } from './combatlib.js';
+import { loadTarget, type Target } from './combatlib.js'; import { buildFrom } from './structTypes.js'; import { terrain } from './terrain.js'; import { cellTaken } from './layers.js';
 /**
  * Lot D (migration 27) — invocations par sort et sorts déclenchés par les objets portés.
  * Invocation (`effects.summon` = { kind, refId, qty, durationH }) : monstre (instance de combat contrôlable près du lanceur ; si
  * son type est montable, son propriétaire peut monter dessus : `ride`), objet (`qty` exemplaires dans le sac), bâtiment
  * (copie du modèle posée près du lanceur, à lui). durationH 0 = permanent ; sinon retiré au tick après l'échéance.
  */
-/** Copie un bâtiment modèle (toutes ses caractéristiques et ses sorts liés) sur une case, au nom du propriétaire. */
+/** Construction d'un joueur depuis un bâtiment modèle : réglages de son TYPE (rattachée à lui, structTypes.buildFrom), au propriétaire. */
 export async function copyBuilding(db: any, templateId: number, ownerId: number, mapId: number, x: number, y: number) {
   await (await import('./gates.js')).checkBuildable(db, mapId, x, y);   // zone sans construction d'une structure (migration 48)
-  const COPY = 'name,kind,data,structure,size,prerequisites,armor,occupiable,occupant_attack,bonus_armor,bonus_magic_armor,bonus_see,bonus_range,bonus_radius,xp_hit,peace_radius,nobuild_radius,respawn,respawn_delay_h,respawn_limits';
-  const { rows: [bd] } = await db.query(
-    `INSERT INTO buildings(owner_id,invulnerable,${COPY}) SELECT $2,false,${COPY} FROM buildings WHERE id=$1 RETURNING id, name`, [templateId, ownerId]);
-  if (!bd) fail(404, 'Bâtiment modèle inconnu');
-  await db.query("INSERT INTO entity_spells(kind,ref_id,spell_id,mode) SELECT 'building',$2,spell_id,mode FROM entity_spells WHERE kind='building' AND ref_id=$1", [templateId, bd.id]);
-  await db.query('INSERT INTO positions(map_id,coord_x,coord_y,building_id) VALUES ($1,$2,$3,$4)', [mapId, x, y, bd.id]);
-  return bd;
+  return buildFrom(db, templateId, ownerId, mapId, x, y);
 }
+/** Case d'arrivée d'une invocation : la case choisie (libre, à portée du sort, au moins la case voisine), sinon une case libre voisine. */
+async function summonCell(db: any, mp: any, cell: { x?: number; y?: number } | undefined, range: number, air = false) {
+  if (cell?.x === undefined || cell?.y === undefined) return freeCell(db, mp.map_id, mp.coord_x, mp.coord_y, 1, air);
+  const c = { x: cell.x, y: cell.y }, d = Math.max(Math.abs(c.x - mp.coord_x), Math.abs(c.y - mp.coord_y));
+  if (d > Math.max(1, range)) fail(409, `Case hors de portée (${Math.max(1, range)} case(s) max)`);
+  if (['deep', 'volcano'].includes(terrain(c.x, c.y, mp.map_id).kind) || await cellTaken(db, mp.map_id, c.x, c.y, air)) fail(409, 'Case occupée ou impraticable');
+  return c;
+}
+/** Tick : une invocation en réserve dont le type n'a pas d'équipement est oubliée une fois revenue au maximum de vie et d'énergie
+ *  (la réinvoquer donne la même créature) ; avec équipement, elle est gardée jusqu'à sa mort. */
+export const forgetRested = (db: any) => db.query(`DELETE FROM summons s WHERE s.recalled_at IS NOT NULL AND s.hp_current >= s.hp_max AND s.energy_current >= s.energy_max
+  AND NOT EXISTS (SELECT 1 FROM monster_equips me WHERE me.monster_id=s.monster_id)`);
 /** Monter sur son invocation : type montable, case VOISINE (même monde, Chebyshev ≤ 1), pas déjà monté, pas en contrôlant une
  *  créature. L'invocation quitte la carte (elle n'est plus une cible) et porte son cavalier : voir movement.activeMount. */
 export async function ride(db: any, me: any, summonId: number, near = true) {
@@ -37,13 +43,21 @@ export async function ride(db: any, me: any, summonId: number, near = true) {
 }
 /** Exécute l'invocation d'un sort pour le lanceur ; renvoie un libellé. Contrôles avant toute écriture. `spellId` : sort lanceur
  *  (délai après la mort de l'invocation) ; `rideIt` : monter dessus aussitôt si son type est montable. */
-export async function castSummon(db: any, me: any, mp: any, s: any, spellId: number | null = null, rideIt = false) {   // s : effects.summon déjà validé (Effects)
+export async function castSummon(db: any, me: any, mp: any, s: any, spellId: number | null = null, rideIt = false, at?: { x?: number; y?: number }, range = 1) {   // s : effects.summon déjà validé (Effects) ; at : case choisie
   let refId: number, label: string;
   if (s.kind === 'monster') {
     const { rows: [m] } = await db.query('SELECT * FROM monsters WHERE id=$1', [s.refId]); if (!m) fail(404, 'Monstre à invoquer inconnu');
+    // Même créature en réserve (rappelée) : elle revient telle quelle (vie, énergie + régénération des heures écoulées), pas une nouvelle.
+    const { rows: [kept] } = await db.query('SELECT id, name FROM summons WHERE owner_id=$1 AND monster_id=$2 AND recalled_at IS NOT NULL ORDER BY id LIMIT 1', [me.id, m.id]);
     const cap = await maxSummons(db, me), n = (await db.query('SELECT count(*)::int n FROM summons WHERE owner_id=$1', [me.id])).rows[0].n;
-    if (n >= cap) fail(409, `Limite d'invocations atteinte (${cap} max)`);
-    const cell = await freeCell(db, mp.map_id, mp.coord_x, mp.coord_y, 1, isAirLoco(m.locomotion));
+    if (!kept && n >= cap) fail(409, `Limite d'invocations atteinte (${cap} max)`);
+    const cell = await summonCell(db, mp, at, range, isAirLoco(m.locomotion));
+    if (kept) {
+      await db.query('UPDATE summons SET recalled_at=NULL WHERE id=$1', [kept.id]);
+      await db.query('INSERT INTO positions(map_id,coord_x,coord_y,summon_id) VALUES ($1,$2,$3,$4)', [mp.map_id, cell.x, cell.y, kept.id]);
+      if (rideIt && m.mountable && !me.riding_summon_id) await ride(db, me, kept.id, false);
+      return `rappelle ${kept.name}`;
+    }
     const { rows: [sm] } = await db.query(
       `INSERT INTO summons(owner_id,name,hp_current,hp_max,recovery,see,strength,agility,energy_current,energy_max,armor,magic_armor,damage,monster_id,spell_id)
        VALUES ($1,$2,$3,$3,$4,$5,$6,$7,$8,$8,$9,$10,$6,$11,$12) RETURNING id`,
@@ -57,7 +71,7 @@ export async function castSummon(db: any, me: any, mp: any, s: any, spellId: num
     await db.query('INSERT INTO character_items(character_id,item_id,qty) VALUES ($1,$2,$3)', [me.id, it.id, s.qty]);
     refId = it.id; label = `obtient ${it.name}${s.qty > 1 ? ` ×${s.qty}` : ''}`;
   } else {
-    const cell = await freeCell(db, mp.map_id, mp.coord_x, mp.coord_y, 1);
+    const cell = await summonCell(db, mp, at, range);
     const bd = await copyBuilding(db, s.refId, me.id, mp.map_id, cell.x, cell.y);
     refId = bd.id; label = `fait apparaître ${bd.name}`;
   }

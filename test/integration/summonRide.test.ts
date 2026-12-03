@@ -76,7 +76,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Monter sur une invocation, délais d
     const golem = await monster('Golem', { resummon_delay_h: 2 }), sp = await spell('Golem', { effects: { summon: { kind: 'monster', refId: golem } } });
     expect((await cast(sp)).status).toBe(200);
     let sm = await mine(golem);
-    expect((await call(`/summons/${sm.id}/dismiss`, { characterId: T.c }, T.tk)).status).toBe(200);   // renvoyé : pas mort
+    expect((await call(`/summons/${sm.id}/recall`, { characterId: T.c }, T.tk)).status).toBe(200);   // rappelée : pas morte, aucun délai (relancer la ramène)
     expect((await cast(sp)).status).toBe(200);
     sm = await mine(golem);
     const { loadTarget, applyDamage } = await import('../../src/game/combatlib');
