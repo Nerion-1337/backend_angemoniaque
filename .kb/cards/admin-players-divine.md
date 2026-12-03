@@ -2,19 +2,22 @@
 title: Admin « Joueurs » (liste paginée + fiche éditable) et objets divins à familles libres
 slug: admin-players-divine
 status: done
-updated: 2026-11-26
+updated: 2026-12-03
 files:
   - src/routes/admin/players.ts
   - src/routes/admin/items.ts
   - src/game/content.ts
+  - src/routes/admin/core.ts
 symbols:
   - src/routes/admin/players.ts:EDITABLE
   - src/routes/admin/players.ts:playerRoutes
   - src/routes/admin/items.ts:itemRoutes
   - src/game/content.ts:divineCap
+  - src/routes/admin/core.ts:SCROLL
 tests:
   - test/integration/adminPlayersDivine.test.ts
   - test/content.test.ts
+  - test/integration/adminPlayersWealth.test.ts
 ---
 ## Purpose
 Section admin « Joueurs » (liste paginée par race, fiche éditable : caractéristiques, XP, or, rang, objets équipés / sac / coffre,
@@ -33,6 +36,8 @@ sorts, bâtiments, divins ; plus de montures) et objets divins gérés comme les
 - `divineCap` lit la famille, sinon `game_config.divine_caps`.
 - Objets : `shop_races` (races qui le voient en boutique, [] = toutes) en plus de `shop` / `shop_stock` (card `craft-shop`).
 - Fiche joueur : `map_worlds` (mondes dont il a la carte des ressources ; liste dédoublonnée et triée) modifiable par PUT ; objets : champ `two_handed`.
+- Ressources & or (2026-12-03) : PUT accepte `chest_gold` (or au coffre, colonne de la migration 50) et `resources` / `chest_resources` (sac / coffre, `{ id: quantité }`) qui REMPLACENT tout le contenu de l'emplacement ; ids du catalogue `RESCATALOG` seulement (400), quantités entières ≥ 0, 0 = retirée. L'admin n'est limité ni par la place du sac ni par le plafond d'or du coffre.
+- Parchemin = objet portant une recette (`SCROLL` dans core.ts) : drapeau `scroll` sur `/admin/catalog` (items) et sur les objets de la fiche ; ils s'ajoutent / se retirent par les routes d'objets (sac ou coffre).
 
 ## Gotchas
 - Seules relique/arcane/artefact donnent des rangs par race ; une famille libre est un objet unique sans effet de rang ; `monsters.guards_item` reste limité à ces 3.

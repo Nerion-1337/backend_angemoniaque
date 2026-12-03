@@ -1,5 +1,5 @@
 import { def, router, z, P } from '../../lib/route.js'; import { pool, tx, fail } from '../../lib/db.js';
-import { audit } from '../../lib/audit.js'; import { freeCell } from '../../game/spawn.js'; import { applySpec } from '../../game/divine.js';
+import { audit } from '../../lib/audit.js'; import { freeCell } from '../../game/spawn.js'; import { applySpec } from '../../game/divine.js'; import { RESCATALOG, SCROLL } from './core.js';
 /** Endpoints hérités de l'admin historique — complétés en phase 4 (modération, rôles mod). */
 export const playerRoutes = router();
 const STATS = ['hp_max', 'energy_max', 'divine_energy_max', 'recovery', 'see', 'strength', 'agility', 'armor', 'magic_armor', 'range', 'xp', 'gold'];
@@ -37,7 +37,7 @@ def(playerRoutes, 'post', '/admin/players/{id}/grant', z.object({ kind: z.enum([
 
 // ---- Section admin « Joueurs » : liste paginée par race + fiche complète éditable ----
 /** Caractéristiques éditables en valeur absolue (fiche joueur). */
-export const EDITABLE = ['hp_current', 'hp_max', 'energy_current', 'energy_max', 'divine_energy_current', 'divine_energy_max', 'recovery', 'see', 'strength', 'agility', 'armor', 'magic_armor', 'range', 'xp', 'gold', 'chest_size', 'summon_cap'] as const;
+export const EDITABLE = ['hp_current', 'hp_max', 'energy_current', 'energy_max', 'divine_energy_current', 'divine_energy_max', 'recovery', 'see', 'strength', 'agility', 'armor', 'magic_armor', 'range', 'xp', 'gold', 'chest_gold', 'chest_size', 'summon_cap'] as const;
 const LIST_SQL = `FROM characters c JOIN accounts a ON a.id=c.account_id LEFT JOIN positions p ON p.character_id=c.id LEFT JOIN specializations s ON s.id=c.specialization_id`;
 def(playerRoutes, 'get', '/admin/players', null, async c => {
   const q = c.req.query(), per = Math.min(Math.max(Number(q.per ?? 20) || 20, 1), 100), page = Math.max(Number(q.page ?? 1) || 1, 1);
@@ -73,7 +73,7 @@ def(playerRoutes, 'get', '/admin/players/{id}', null, async c => {
   return {
     character: ch,
     ranks: (await pool.query('SELECT id,name,current_rank FROM specializations WHERE race=$1 ORDER BY current_rank', [ch.race])).rows,
-    items: await q(`SELECT ci.item_id, i.name, i.slot, COALESCE(i.rarity,'commun') rarity, ci.qty, ci.equipped_slot,
+    items: await q(`SELECT ci.item_id, i.name, i.slot, COALESCE(i.rarity,'commun') rarity, ci.qty, ci.equipped_slot, ${SCROLL} scroll,
       CASE WHEN ci.in_chest THEN 'chest' WHEN ci.equipped_slot IS NOT NULL THEN 'equipped' ELSE 'bag' END place
       FROM character_items ci JOIN items i ON i.id=ci.item_id WHERE ci.character_id=$1 ORDER BY place, i.name`),
     spells: await q('SELECT cs.spell_id, sp.name, sp.kind, sp.rarity FROM character_spells cs JOIN spells sp ON sp.id=cs.spell_id WHERE cs.character_id=$1 ORDER BY sp.name'),
@@ -82,20 +82,24 @@ def(playerRoutes, 'get', '/admin/players/{id}', null, async c => {
     divine: await q('SELECT di.id, di.kind, i.name FROM divine_items di LEFT JOIN items i ON i.id=di.item_id WHERE di.holder_character_id=$1 ORDER BY di.kind, di.id'),
   };
 });
-const Edit = z.object(Object.fromEntries(EDITABLE.map(k => [k, z.number().int().min(0).optional()]))).extend({ specialization_id: z.number().int().optional(), map_worlds: z.array(z.number().int().min(1)).max(20).optional() });
+/** Ressources du sac ou du coffre (remplacent tout le contenu) : ids du catalogue, quantités entières ≥ 0 ; 0 = retirée. */
+const Res = z.record(z.number().int().min(0).max(1e9)).refine(r => Object.keys(r).every(k => RESCATALOG.some(x => x.id === k)), 'Ressource inconnue')
+  .transform(r => Object.fromEntries(Object.entries(r).filter(([, q]) => q > 0)));
+const Edit = z.object(Object.fromEntries(EDITABLE.map(k => [k, z.number().int().min(0).optional()]))).extend({ specialization_id: z.number().int().optional(), map_worlds: z.array(z.number().int().min(1)).max(20).optional(),
+  resources: Res.optional(), chest_resources: Res.optional() });
 def(playerRoutes, 'put', '/admin/players/{id}', Edit, async (c, b) => {
   const id = P(c, 'id');
   const { rows: [before] } = await pool.query('SELECT * FROM characters WHERE id=$1', [id]);
   if (!before) fail(404, 'Joueur inconnu');
   if (b.specialization_id !== undefined && !(await pool.query('SELECT 1 FROM specializations WHERE id=$1 AND race=$2', [b.specialization_id, before.race])).rowCount) fail(400, 'Rang inconnu pour cette race');
   if (b.map_worlds) b.map_worlds = [...new Set<number>(b.map_worlds as number[])].sort((x, y) => x - y);   // cartes des ressources par monde (migration 38)
-  const cols = [...EDITABLE, 'map_worlds'].filter(k => (b as any)[k] !== undefined), spec = b.specialization_id;
+  const cols = [...EDITABLE, 'map_worlds', 'resources', 'chest_resources'].filter(k => (b as any)[k] !== undefined), spec = b.specialization_id;
   if (!cols.length && spec === undefined) fail(400, 'Aucun champ à modifier');
   // changement de rang = même règle qu'un passage de rang (base du palier ajoutée ou retirée) ; les valeurs saisies dans la même modification priment
   const row = await tx(async db => {
     if (spec !== undefined && spec !== before.specialization_id) await applySpec(db, id, spec, cols);
     const q = cols.length ? `UPDATE characters SET ${cols.map((k, i) => `${k}=$${i + 2}`).join(',')} WHERE id=$1 RETURNING *` : 'SELECT * FROM characters WHERE id=$1';
-    return (await db.query(q, [id, ...cols.map(k => (b as any)[k])])).rows[0];
+    return (await db.query(q, [id, ...cols.map(k => k.endsWith('resources') ? JSON.stringify((b as any)[k]) : (b as any)[k])])).rows[0];
   });
   await audit(c, 'player.update', 'player', id, Object.fromEntries([...cols, 'specialization_id'].map(k => [k, before[k]])), b);
   return row;

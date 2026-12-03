@@ -6,6 +6,8 @@ export const RESCATALOG = [...RESOURCES, ...RESOURCES2, ...RESOURCES3].reduce((a
   if (!acc.some(x => x.id === r.id)) acc.push({ id: r.id, name: r.name, group: r.group });
   return acc;
 }, [] as { id: string; name: string; group: string }[]);
+/** Un objet est un parchemin s'il porte une recette (admin Parchemins). */
+export const SCROLL = 'EXISTS (SELECT 1 FROM recipes r WHERE r.scroll_item_id=i.id)';
 export const coreRoutes = router();
 def(coreRoutes, 'get', '/admin/dashboard', null, async () => ({
   byRace: (await pool.query('SELECT race,count(*)::int n FROM characters GROUP BY race')).rows,
@@ -13,7 +15,7 @@ def(coreRoutes, 'get', '/admin/dashboard', null, async () => ({
   counts: (await pool.query('SELECT (SELECT count(*)::int FROM characters) characters,(SELECT count(*)::int FROM buildings) buildings,(SELECT count(*)::int FROM items) items,(SELECT count(*)::int FROM messages) messages')).rows[0] }));
 def(coreRoutes, 'post', '/admin/tick', null, async () => { await hourlyTick(); return { ok: true }; });   // simule la mise à jour horaire
 def(coreRoutes, 'get', '/admin/catalog', null, async () => ({
-  items: (await pool.query('SELECT id,name FROM items ORDER BY id')).rows,
+  items: (await pool.query(`SELECT i.id,i.name,${SCROLL} scroll FROM items i ORDER BY i.id`)).rows,   // scroll : parchemin (fiche joueur)
   spells: (await pool.query('SELECT id,name FROM spells ORDER BY id')).rows,
   maps: (await pool.query('SELECT id,name_file, width,height FROM maps ORDER BY id')).rows,
   // Rangs (toutes races) et familles divines : conditions d'activation des bâtiments (lot E).
