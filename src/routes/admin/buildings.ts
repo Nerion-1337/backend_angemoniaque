@@ -25,7 +25,7 @@ const Building = z.object({
   /** Migration 50 : type de structure (réglages globaux) ; apparence (clé du rendu 3D) ; structure posée : colonnes remises sur le type. */
   /** Migration 53 : régénération (points de structure / h) ; combinaisons de réparation au choix, chacune = ressources d'une réparation totale (de 1 point au maximum). */
   recovery: z.number().int().min(0).max(1e9).optional(), repair: z.array(z.record(z.number().int().min(1).max(1e6))).max(10).optional(),
-  is_type: z.boolean().optional(), model: z.string().regex(/^[a-z0-9_]{1,40}$/).nullable().optional(), inherit: z.array(z.string().max(40)).max(40).optional()
+  is_type: z.boolean().optional(), model: z.string().regex(/^[a-z0-9_]{1,40}$/).nullable().optional(), icon: z.string().regex(/^[a-z0-9_]{1,40}$/).nullable().optional(), inherit: z.array(z.string().max(40)).max(40).optional()
 });
 def(buildingRoutes, 'get', '/admin/content/buildings', null, async c => {
   const q = c.req.query('q');

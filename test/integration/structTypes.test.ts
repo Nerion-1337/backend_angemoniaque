@@ -36,13 +36,14 @@ describe.skipIf(!process.env.DATABASE_URL)('Types de structures, coffre en or', 
     expect((await call('/admin/structures/place', { typeId: ty.j.id, mapId: 3, ...c1 }, T.adm)).status).toBe(409);   // case occupée
     expect((await call(`/admin/content/buildings/${a.j.id}`, { armor: 9, model: 'capital_demon', data: { production: { bois: 1 }, race: 'demon' } }, T.adm, 'PUT')).status).toBe(200);
     let A = await get(a.j.id); expect(A.overrides.sort()).toEqual(['armor', 'model']); expect(A.own_data).toEqual({ race: 'demon' }); expect(A.type.id).toBe(ty.j.id);
-    expect((await call(`/admin/content/buildings/${ty.j.id}`, { armor: 5, structure: 300, data: { production: { bois: 4 } } }, T.adm, 'PUT')).status).toBe(200);
-    A = await get(a.j.id); const B = await get(b.j.id);
+    expect((await call(`/admin/content/buildings/${ty.j.id}`, { armor: 5, structure: 300, icon: 'tour', data: { production: { bois: 4 } } }, T.adm, 'PUT')).status).toBe(200);
+    expect((await call(`/admin/content/buildings/${ty.j.id}`, { icon: 'Tour !' }, T.adm, 'PUT')).status).toBe(400);   // icône : clé [a-z0-9_]
+    A = await get(a.j.id); const B = await get(b.j.id); expect([A.icon, B.icon]).toEqual(['tour', 'tour']);   // icône héritée du type
     expect([A.armor, A.structure, B.armor, B.structure]).toEqual([9, 300, 5, 300]);
     expect(A.data).toEqual({ production: { bois: 4 }, race: 'demon' }); expect(B.data).toEqual({ production: { bois: 4 } });
     expect((await call(`/admin/content/buildings/${a.j.id}`, { inherit: ['armor', 'data'] }, T.adm, 'PUT')).status).toBe(200);
     A = await get(a.j.id); expect([A.armor, A.overrides, A.own_data, A.data]).toEqual([5, ['model'], {}, { production: { bois: 4 } }]);
-    const cell = (await call(`/map/3/cell?x=${c1.x}&y=${c1.y}`, undefined, T.adm)).j; expect(cell.entity.building_model).toBe('capital_demon');
+    const cell = (await call(`/map/3/cell?x=${c1.x}&y=${c1.y}`, undefined, T.adm)).j; expect(cell.entity.building_model).toBe('capital_demon'); expect(cell.entity.building_icon).toBe('tour');
     const c3 = await spot(s + 23);
     expect((await call(`/admin/structures/${b.j.id}/position`, { mapId: 3, ...c1 }, T.adm, 'PUT')).status).toBe(409);   // case de A
     expect((await call(`/admin/structures/${b.j.id}/position`, { mapId: 3, ...c3 }, T.adm, 'PUT')).status).toBe(200);

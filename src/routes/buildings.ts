@@ -33,7 +33,7 @@ def(buildings, 'get', '/buildings/{id}/state/{characterId}', null, c => tx(async
   const list = Activations.safeParse(bd.activations ?? []), els = list.success ? list.data : [];
   const raceOk = !WORLD_DOOR(bd) || me.race === bd.realm;
   const elements = []; for (const [i, e] of els.entries()) elements.push({ index: i, kind: e.kind, consume: consumed(e), hours: e.hours, max_times: maxTimes(e), label: await describe(db, e), missing: await missing(db, me, e) });
-  const out: any = { id: bd.id, name: bd.name, kind: bd.kind, realm: bd.realm, leads_to: bd.leads_to, active: bd.active, forever: bd.forever, open_in_s: bd.active ? bd.open_in_s : 0,
+  const out: any = { id: bd.id, name: bd.name, kind: bd.kind, model: bd.model, icon: bd.icon, race: bd.data?.race ?? null, realm: bd.realm, leads_to: bd.leads_to, active: bd.active, forever: bd.forever, open_in_s: bd.active ? bd.open_in_s : 0,
     elements, can_activate: raceOk && (elements.length > 0 || hasActivation(bd)) && !bd.forever, race_note: raceOk ? null : `Seul un joueur de ce monde peut l'activer`,
     conditions: hasActivation(bd) ? await describeActivation(db, bd.activation) : null };
   Object.assign(out, await repairState(bd, me));

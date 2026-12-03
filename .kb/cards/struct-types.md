@@ -2,7 +2,7 @@
 title: Types de structures et structures posées individualisables, apparence, or du coffre de la capitale, prix de la carte des ressources, cibles nulles
 slug: struct-types
 status: done
-updated: 2026-11-28
+updated: 2026-12-03
 files:
   - src/game/structTypes.ts
   - src/routes/admin/buildings.ts
@@ -37,7 +37,8 @@ Lot du 2026-11-28 (3, migration 50) : structures gérées comme les monstres (ty
 - `POST /admin/structures/place { typeId, mapId, x, y, name?, race? }` (case libre, 409 sinon) ; `PUT /admin/structures/{id}/position` la déplace (ou repose une structure détruite) sur une case libre ; `DELETE /admin/structures/{id}` retire une structure posée (position, sorts propres, ligne).
 - Sorts d'une structure posée : les siens, sinon ceux de son type (`SPELLS_OF`).
 - Reprise : types « Capitale » et « Porte » ; ce qui différait dans chaque capitale / porte est devenu individuel. Les types n'entrent jamais dans l'état des portes ni le coffre.
-- Apparence (`model`) : clé du rendu 3D (`capital_<race>`, door, tower, wall, factory, totem), NULL = selon le type de construction ; renvoyée par la carte (`building_model`).
+- Apparence (`model`) : clé du rendu 3D (catalogue du front `lib/structureCatalog.js` : `<famille>_<race>_<n>`, `usine_<race>_<groupe>_<n>`, ou classiques `capital_<race>`, door, tower, wall, factory, totem), NULL = selon le type de construction ; renvoyée par la carte (`building_model`).
+- Icône (`icon`, migration 60) : clé [a-z0-9_] (1-40) ou NULL (= celle du design) ; héritée du type comme `model` (`INHERIT`) ; renvoyée par la carte (`building_icon`) et par l'état d'une structure (`GET /buildings/{id}/state/…` : `model`, `icon`, `race`).
 - Coffre (`data` de la capitale) : `goldPerSlot` (1000) → or stockable = emplacements × goldPerSlot ; emplacement acheté = `slotCost` (500) × multiplicateur du palier (`slotMultis`, [1]), palier = emplacements achetés (taille − départ) / `slotStep` (5), le dernier palier vaut ensuite (2026-11-29 ; avant : × emplacements actuels). `POST /chest/gold { amount }` (> 0 dépôt, < 0 retrait ; 409 si or insuffisant ou coffre plein) ; `GET /chest` renvoie `gold`, `goldCap`, `nextCost`. L'or du coffre n'est pas perdu à la mort.
 - Carte des ressources de l'Hôtel de ville : au prix du parchemin de carte des ressources du monde (items `resource_map`) ; réglage admin séparé supprimé.
 - `/combat/attack` : identifiants de cible `null` acceptés (le jeu les envoie pour les autres types de cible). Attaque en zone de paix : « Attaque annulée : vous êtes / la cible est dans la zone de non-combat de … ».
