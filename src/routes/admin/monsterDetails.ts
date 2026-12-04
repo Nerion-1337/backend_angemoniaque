@@ -201,14 +201,14 @@ def(spellRoutes, 'get', '/admin/content/element-spells', null, async c => {
   return (await pool.query('SELECT es.id, es.kind, es.ref_id, es.mode, es.spell_id, s.name spell_name, s.energy_cost FROM entity_spells es JOIN spells s ON s.id=es.spell_id WHERE es.kind=$1 AND es.ref_id=$2 ORDER BY s.name, es.mode', [kind, refId])).rows;
 });
 /** Modes : active (à activer), passive (en continu) ; objets seulement : on_hit (au coup porté), on_struck (à l'attaque reçue). */
-def(spellRoutes, 'post', '/admin/content/spells/{id}/links', z.object({ kind: z.enum(['monster', 'item', 'building']), refId: z.number().int(), mode: z.enum(['active', 'passive', 'on_hit', 'on_struck']).default('active') }), async (c, b) => {
+def(spellRoutes, 'post', '/admin/content/spells/{id}/links', z.object({ kind: z.enum(['monster', 'item', 'building']), refId: z.number().int(), mode: z.enum(['active', 'passive', 'on_hit', 'on_struck']).default('active'), affects: z.enum(['scope', 'others', 'all']).default('scope') }), async (c, b) => {
   const id = P(c, 'id');
   if ((b.mode === 'on_hit' || b.mode === 'on_struck') && b.kind !== 'item') fail(400, 'Au coup porté / à l\'attaque reçue : objets seulement');
   if (!(await pool.query('SELECT 1 FROM spells WHERE id=$1', [id])).rowCount) fail(404, 'Sort inconnu');
   if (!(await pool.query(`SELECT 1 FROM ${LINK_TBL[b.kind]} WHERE id=$1`, [b.refId])).rowCount) fail(404, 'Élément inconnu');
   const r = b.kind === 'monster'
     ? await pool.query("INSERT INTO monster_spells(monster_id,spell_id,mode,radius) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id", [b.refId, id, b.mode, b.mode === 'passive' ? 3 : null])
-    : await pool.query('INSERT INTO entity_spells(kind,ref_id,spell_id,mode) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id', [b.kind, b.refId, id, b.mode]);
+    : await pool.query('INSERT INTO entity_spells(kind,ref_id,spell_id,mode,affects) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id', [b.kind, b.refId, id, b.mode, b.affects]);   // affects : structures (qui le sort touche dans la zone)
   if (!r.rowCount) fail(409, 'Lien déjà existant');
   await bumpContent(); await audit(c, 'spell.link', 'spell', id, null, b);
   return { ok: true, id: r.rows[0].id };

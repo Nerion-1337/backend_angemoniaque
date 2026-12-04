@@ -19,7 +19,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Structures bâties depuis un parchem
     await call(`/admin/players/${T.c}/teleport`, { map: 3, x: 40 + (s % 100), y: 40 + (s % 100) }, T.adm);
     await pool.query("UPDATE characters SET energy_current=200, energy_max=200, summon_cap=1 WHERE id=$1", [T.c]);
     T.res = (await call('/admin/catalog', undefined, T.adm)).j.resources[0].id;
-    T.ty = (await call('/admin/content/buildings', { name: `Vigie${s}`, kind: 'tower', is_type: true, structure: 450, armor: 7, model: 'tour_angel_2', icon: 'tour_mage', bonus_see: 2 }, T.adm)).j.id;
+    T.ty = (await call('/admin/content/buildings', { name: `Vigie${s}`, kind: 'tower', is_type: true, structure: 450, armor: 7, model: 'tour_angel_2', icon: 'tour_mage', magic_armor: 2, rarity: 'rare' }, T.adm)).j.id;
     T.occ = (await call('/admin/content/buildings', { name: `Abri${s}`, kind: 'tower', is_type: true, structure: 50, occupiable: true }, T.adm)).j.id;
     const r1 = await call('/admin/content/recipes', { newScrollName: `Plan vigie ${s}`, targetKind: 'building', targetId: T.ty, resources: { [T.res]: 2 }, energyCost: 3 }, T.adm);
     expect(r1.status, JSON.stringify(r1.j)).toBe(200); T.r1 = r1.j;
@@ -32,7 +32,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Structures bâties depuis un parchem
     const lack = await call('/craft', { characterId: T.c, recipeId: T.r1.id, ...c }, T.tk); expect(lack.status).toBe(409); expect(lack.j.error).toMatch(/Ressources manquantes/);
     await call(`/admin/players/${T.c}`, { resources: { [T.res]: 5 } }, T.adm, 'PUT');
     const ok = await call('/craft', { characterId: T.c, recipeId: T.r1.id, ...c }, T.tk); expect(ok.status, JSON.stringify(ok.j)).toBe(200);
-    expect(await at(c.x, c.y)).toMatchObject({ type_id: T.ty, owner_id: T.c, name: `Vigie${s}`, structure: 450, armor: 7, model: 'tour_angel_2', icon: 'tour_mage', bonus_see: 2, is_type: false });
+    expect(await at(c.x, c.y)).toMatchObject({ type_id: T.ty, owner_id: T.c, name: `Vigie${s}`, structure: 450, armor: 7, model: 'tour_angel_2', icon: 'tour_mage', magic_armor: 2, rarity: 'rare', is_type: false });
     expect((await pool.query('SELECT resources FROM characters WHERE id=$1', [T.c])).rows[0].resources[T.res]).toBe(3);
     await call(`/admin/content/buildings/${T.ty}`, { armor: 9 }, T.adm, 'PUT');   // le type change : la structure bâtie suit
     expect((await at(c.x, c.y)).armor).toBe(9);

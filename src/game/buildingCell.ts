@@ -11,15 +11,11 @@ export async function occupiableAt(db: any, mapId: number, x: number, y: number)
   return b ?? null;
 }
 /**
- * Bonus de structure d'une case (2026-11-29) : ceux de la structure occupée (case occupable) + ceux de chaque structure posée dont
- * le rayon des bonus (`bonus_radius`) couvre la case ; chaque structure ne compte qu'une fois. Renvoie les sommes et le détail.
+ * Bonus de structure d'une case pour un personnage (`who`) : auras des sorts continus des structures dont la zone couvre la case,
+ * selon leur portée (migration 61, game/structZone.ts). Les anciens bonus généraux sont devenus des sorts « Aura : … ».
  */
-export async function structureBonus(db: any, mapId: number, x: number, y: number) {
-  const { rows } = await db.query(`SELECT b.name, b.bonus_armor, b.bonus_magic_armor, b.bonus_see, b.bonus_range FROM buildings b JOIN positions p ON p.building_id=b.id
-    WHERE p.map_id=$1 AND ((b.occupiable AND p.coord_x=$2 AND p.coord_y=$3) OR (b.bonus_radius > 0 AND GREATEST(abs(p.coord_x-$2), abs(p.coord_y-$3)) <= b.bonus_radius))`, [mapId, x, y]);
-  const sum = (k: string) => rows.reduce((n: number, r: any) => n + (Number(r[k]) || 0), 0);
-  return { armor: sum('bonus_armor'), magicArmor: sum('bonus_magic_armor'), see: sum('bonus_see'), range: sum('bonus_range'),
-    parts: (k: string) => rows.filter((r: any) => Number(r[k])).map((r: any) => ({ label: r.name, value: Number(r[k]), kind: 'building' })) };
+export async function structureBonus(db: any, mapId: number, x: number, y: number, who?: any) {
+  return (await import('./structZone.js')).auras(db, mapId, x, y, who);
 }
 /** Filtre SQL : position qui bloque le passage (toute entité, sauf un bâtiment occupable). */
 export const BLOCKING = `item_id IS NULL AND (building_id IS NULL OR building_id NOT IN (SELECT id FROM buildings WHERE occupiable))`;

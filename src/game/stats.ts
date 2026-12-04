@@ -42,7 +42,7 @@ export async function statBreakdown(db: any, ch: any, st: any, a: any, _mount?: 
     const parts: { label: string; value: number; kind: string }[] = [];
     for (const i of items) { const v = Number(ITEM[k] ? ITEM[k](i) : i.bonuses?.[k]) || 0; if (v) parts.push({ label: i.name, value: v, kind: 'item' }); }
     for (const b of buffs) if (b.stat === k && b.delta) parts.push({ label: b.src, value: b.delta, kind: b.kind });   // kind : pact | faith | spell | buff
-    if ((k === 'see' || k === 'range') && a.extra) parts.push(...a.extra[k]);   // hauteur, taille de la monture, capacités passives, bâtiment (actor)
+    if (a.extra?.[k]) parts.push(...a.extra[k]);   // vue / portée : hauteur, monture, capacités passives ; toutes : auras des structures (actor)
     out[k] = { final: final[k], base: final[k] - parts.reduce((s, p) => s + p.value, 0), parts };
   }
   return out;

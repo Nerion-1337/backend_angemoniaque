@@ -71,7 +71,9 @@ def(characters, 'post', '/characters/{id}/rank-up', null, (c) => tx(async db => 
 /** Allure d'une invocation (migration 41) : design, icône et déplacement de son type de monstre. */
 const summonLook = async (db: any, sm: any) => (sm.monster_id ? (await db.query('SELECT model, icon, locomotion FROM monsters WHERE id=$1', [sm.monster_id])).rows[0] : null) ?? {};
 def(characters, 'get', '/characters/{id}', null, (c) => tx(async db => {
-  const ch = await ownChar(db, c, P(c, 'id')), a = await actor(db, ch), st = await gearStats(db, ch), mount = await activeMount(db, ch.id);
+  const ch = await ownChar(db, c, P(c, 'id')), a = await actor(db, ch), mount = await activeMount(db, ch.id);
+  const g = await gearStats(db, ch); const au: any = a.aura ?? (await actor(db, { ...ch, controlled_summon_id: null })).aura ?? {};   // auras des structures où se tient le héros
+  const st = { ...g, armor: g.armor + (au.armor ?? 0), magicArmor: g.magicArmor + (au.magicArmor ?? 0), strength: g.strength + (au.strength ?? 0), agility: g.agility + (au.agility ?? 0) };
   const { rows: [s] } = await db.query('SELECT name rank_name,current_rank FROM specializations WHERE id=$1', [ch.specialization_id]);
   const rc = await rankCombat(db, ch.id); Object.assign(s, { train_energy: rc.train_energy, train_xp: rc.train_xp });   // rang, sinon valeur générale
   const { rows: [m] } = await db.query('SELECT width,height FROM maps WHERE id=$1', [a.mp.map_id]); const { rows: [hp] } = await db.query('SELECT * FROM positions WHERE character_id=$1', [ch.id]);

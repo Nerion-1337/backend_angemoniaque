@@ -1,0 +1,44 @@
+---
+title: Zone et portée des structures — effets par sorts liés (continu / après activation), portée choisie par le propriétaire, portails reliés
+slug: struct-zone
+status: done
+updated: 2026-12-04
+files:
+  - src/game/structZone.ts
+  - src/game/buildingCell.ts
+  - src/game/spellTick.ts
+  - src/routes/buildings.ts
+  - src/routes/admin/buildings.ts
+symbols:
+  - src/game/structZone.ts:inScope
+  - src/game/structZone.ts:affected
+  - src/game/structZone.ts:auras
+  - src/game/structZone.ts:hourlyZoneSpells
+  - src/game/structZone.ts:zoneCast
+  - src/game/structZone.ts:canInteract
+tests:
+  - test/structZone.test.ts
+  - test/integration/structZone.test.ts
+  - test/integration/buildings.test.ts
+---
+## Purpose
+Migration 61 (2026-12-04) : plus de bonus généraux sur les structures ; tout effet passe par des sorts liés, appliqués à tous les personnages de la zone selon la portée choisie par le propriétaire.
+
+## Business rules
+- Zone = `bonus_radius` cases autour de la structure (0 = sa case seule, donc l'occupant d'une structure occupable).
+- Portée `scope` (race | self | guild | all) = bénéficiaires ; le propriétaire et ses invocations toujours dedans, un monstre jamais. Sans propriétaire : race de `data.race` (capitale), sinon tous. `scope_choices` (admin) = choix laissés au propriétaire ; PUT /buildings/{id}/scope : propriétaire seul (403), choix permis (400) ; la portée devient individuelle sur une structure d'un type.
+- Lien d'un sort (`entity_spells.affects`) : la portée (`scope`), les autres (`others`, monstres compris), tous (`all`) ; `mode` passive = en continu, active = après activation. Réglables par PUT /admin/content/buildings/{id}/spells/{linkId}.
+- Continu : armure, armure magique, vue, portée, force, agilité = AURAS tant qu'on est dans la zone (`auras`, via structureBonus → loadTarget, actor, fiche du personnage) ; soins, dégâts, réserves, dégâts sur la durée chaque heure (`hourlyZoneSpells`) ; les caractéristiques ne s'écrivent plus chaque heure. Structure à activer : seulement pendant l'activation.
+- Après activation : tous les effets sur la zone, selon le lien (`zoneCast`) ; invocation près de l'activateur. Hostile : jamais en zone de paix ni sur un occupant protégé contre les sorts.
+- Interaction (activer, traverser) : réservée à la portée si la structure a un propriétaire (403).
+- Portail relié `portal_to` (structure posée, réciproque, jamais elle-même : 400) ; POST /buildings/{id}/cross depuis une case voisine → case libre à côté du portail relié ; s'il s'active, seulement activé ; héros seulement.
+- Structure : `magic_armor` (armure magique contre les sorts), `rarity` ; héritées du type avec `scope`, `scope_choices`.
+- GET /buildings/{id}/state : rareté, armure, armure magique, zone, zone de paix, propriétaire, portée (+ choix pour le propriétaire), `can_interact`, sorts (mode, qui ils touchent), portail.
+- Migration : chaque structure à bonus → sort « Aura : <nom> » (stats, en continu, touche tous) lié, bonus remis à 0 ; une structure posée qui suit son type hérite de l'aura du type ; une aux bonus individuels reçoit les sorts du type sauf son aura, plus la sienne.
+
+## Gotchas
+- `scope_choices` est un TEXT[] : les routes admin le passent en littéral Postgres (safeInsert / safeUpdate sérialisent les tableaux en JSON).
+- Un sort lié propre à une structure posée remplace TOUS ceux de son type (SPELLS_OF).
+
+## Tests
+`test/structZone.test.ts` (portée, lien), `test/integration/structZone.test.ts` (aura de guilde, dégâts aux autres, portée réglée, activation sur la zone, portails, armure magique).

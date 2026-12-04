@@ -71,13 +71,15 @@ describe.skipIf(!process.env.DATABASE_URL)('Types de structures, coffre en or', 
     expect((await pool.query("SELECT own_data FROM buildings WHERE id=$1", [hv.id])).rows[0].own_data).toEqual({ race: 'human' });
   });
 
-  test('rayon des bonus : vue et armure d’une structure non occupable pour tout personnage à portée, pas au-delà', async () => {
+  test('zone de la structure : vue et armure d’un sort continu de son type pour tout personnage à portée, pas au-delà', async () => {
     const tk = await login(`rb${s}@x.fr`), id = (await call('/characters', { pseudo: `rb${s}`, race: 'human' }, tk)).j.id, c = await spot(s + 41);
-    const ty = await call('/admin/content/buildings', { name: `Phare${s}`, kind: 'tower', is_type: true, bonus_see: 2, bonus_armor: 3, bonus_radius: 2 }, T.adm); T.ids.push(ty.j.id);
+    const ty = await call('/admin/content/buildings', { name: `Phare${s}`, kind: 'tower', is_type: true, bonus_radius: 2, scope: 'all' }, T.adm); T.ids.push(ty.j.id);
+    const sp = await call('/admin/content/spells', { name: `Lueur${s}`, kind: 'buff', energyCost: 0, shop: false, effects: { target: 'area', stats: [{ stat: 'see', value: 2 }, { stat: 'armor', value: 3 }] } }, T.adm);
+    expect((await call(`/admin/content/spells/${sp.j.id}/links`, { kind: 'building', refId: ty.j.id, mode: 'passive', affects: 'all' }, T.adm)).status).toBe(200);   // sort du TYPE : ses structures posées l'ont
     const st = await call('/admin/structures/place', { typeId: ty.j.id, mapId: 3, ...c }, T.adm); expect(st.status, JSON.stringify(st.j)).toBe(200); T.ids.push(st.j.id);
     const see = async (dx: number) => { await pool.query('UPDATE positions SET map_id=3, coord_x=$2, coord_y=$3 WHERE character_id=$1', [id, c.x + dx, c.y]); return (await call(`/characters/${id}`, undefined, tk)).j; };
     const near = await see(2), base = (await see(4)).breakdown.see.final;
-    expect(near.breakdown.see.final).toBe(base + 2); expect(near.breakdown.see.parts).toContainEqual({ label: `Phare${s}`, value: 2, kind: 'building' });
+    expect(near.breakdown.see.final).toBe(base + 2); expect(near.breakdown.see.parts).toContainEqual({ label: `Phare${s} (Lueur${s})`, value: 2, kind: 'building' });
     const { structureBonus } = await import('../../src/game/buildingCell');
     expect((await structureBonus(pool, 3, c.x + 2, c.y)).armor).toBe(3); expect((await structureBonus(pool, 3, c.x + 3, c.y)).armor).toBe(0);
   });

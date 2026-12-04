@@ -1,4 +1,4 @@
-import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, fail, log, dist } from '../lib/db.js'; import { buildFrom } from '../game/structTypes.js';
+import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, fail, log, dist } from '../lib/db.js'; import { buildFrom } from '../game/structTypes.js'; import { zoneCast, canInteract, SCOPES, SCOPE_LABEL, AFFECTS_LABEL } from '../game/structZone.js'; import { freeCell } from '../game/spawn.js';
 import { actor, travel } from '../game/movement.js'; import { activate, hasActivation, describeActivation } from '../game/activation.js'; import { Activations, activateWith, describe, missing, consumed, maxTimes } from '../game/structActivation.js'; import { doors, facing, syncGates } from '../game/gates.js'; import { pubDoor } from './divine.js'; import { SPELLS_OF } from '../game/structTypes.js'; import { Effects, pickTargets, applyEffects } from '../game/spellEffects.js'; import { loadTarget } from '../game/combatlib.js'; import { castSummon } from '../game/spellSummon.js'; import { terrain } from '../game/terrain.js'; import { broadcast } from '../realtime/ws.js'; import { checkBuildable } from '../game/gates.js'; import { repairCost } from '../game/structRepair.js'; import { resName } from '../game/deposits.js';
 export const buildings = router();
 /**
@@ -37,6 +37,16 @@ def(buildings, 'get', '/buildings/{id}/state/{characterId}', null, c => tx(async
     elements, can_activate: raceOk && (elements.length > 0 || hasActivation(bd)) && !bd.forever, race_note: raceOk ? null : `Seul un joueur de ce monde peut l'activer`,
     conditions: hasActivation(bd) ? await describeActivation(db, bd.activation) : null };
   Object.assign(out, await repairState(bd, me));
+  // Caractéristiques et effets (fenêtre de la structure) ; portée : réglable par le propriétaire parmi les choix de l'admin
+  const { rows: sl } = await db.query(`SELECT s.id, s.name, s.effects, es.mode, es.affects FROM entity_spells es JOIN buildings b ON ${SPELLS_OF} JOIN spells s ON s.id=es.spell_id
+    WHERE es.kind='building' AND b.id=$1 AND es.mode IN ('passive','active') ORDER BY es.mode DESC, s.name`, [bd.id]);
+  const { rows: [own] } = bd.owner_id ? await db.query('SELECT pseudo FROM characters WHERE id=$1', [bd.owner_id]) : { rows: [null] };
+  Object.assign(out, { armor: bd.armor ?? 0, magic_armor: bd.magic_armor ?? 0, rarity: bd.rarity, zone: Number(bd.bonus_radius) || 0, peace_radius: bd.peace_radius ?? 0, occupiable: !!bd.occupiable,
+    owner: own?.pseudo ?? null, is_owner: bd.owner_id === me.id, scope: bd.scope, scope_label: SCOPE_LABEL[bd.scope], scope_choices: bd.owner_id === me.id ? bd.scope_choices ?? [] : [],
+    can_interact: await canInteract(db, bd, me),
+    spells: sl.map((s: any) => ({ id: s.id, name: s.name, effects: s.effects, mode: s.mode, affects: s.affects, affects_label: AFFECTS_LABEL[s.affects] })) });
+  if (bd.portal_to) { const { rows: [t] } = await db.query('SELECT b.name, p.map_id, p.coord_x x, p.coord_y y FROM buildings b JOIN positions p ON p.building_id=b.id WHERE b.id=$1', [bd.portal_to]);
+    if (t) out.portal = { id: bd.portal_to, name: t.name, map_id: t.map_id, x: t.x, y: t.y, open: !(bd.activations ?? []).length || bd.active }; }
   if (bd.kind === 'door') {
     const all = await doors(db), d = all.find((x: any) => x.id === bd.id), face = bd.realm === 'dead' || bd.realm == null ? [] : facing(all, d);
     Object.assign(out, { door: true, facing: face.map(pubDoor), can_cross: bd.realm === 'dead' || bd.realm == null || face.some((f: any) => f.open) });
@@ -54,24 +64,15 @@ def(buildings, 'post', '/buildings/{id}/activate', z.object({ characterId: z.num
   const els = Activations.parse(bd.activations ?? []);
   if (!els.length && !hasActivation(bd)) fail(409, 'Cette structure ne s\'active pas');
   if (WORLD_DOOR(bd) && me.race !== bd.realm) fail(403, `Seul un joueur de ce monde peut activer ${bd.name}`);
+  if (!(await canInteract(db, bd, me))) fail(403, `${bd.name} est réservée (${SCOPE_LABEL[bd.scope]} de son propriétaire)`);
   const option = hasActivation(bd) ? await activate(db, me, bd) : -1;   // conditions supplémentaires (lot E)
   const until = els.length ? await activateWith(db, me, bd, b.element ?? 0, b.times ?? 1) : null;
   if (bd.kind === 'door') await syncGates(db);
   if (until) await log(db, me.id, `Active ${bd.name} ${until.forever ? 'définitivement' : `jusqu'au ${until.until!.toLocaleString('fr-FR')}`}`);
-  const { rows: sps } = await db.query(`SELECT s.id, s.name, s.effects FROM entity_spells es JOIN buildings b ON ${SPELLS_OF} JOIN spells s ON s.id=es.spell_id WHERE es.kind='building' AND b.id=$1 AND es.mode='active'`, [bd.id]);   // les siens, sinon ceux du type
-  const results: any[] = [];
-  for (const sp of sps) {
-    const e = Effects.safeParse(sp.effects ?? {}); if (!e.success || !Object.keys(sp.effects ?? {}).length) continue;
-    if (e.data.damage || e.data.heal || e.data.dot || e.data.stats.length) {
-      const r = e.data.target === 'area' ? e.data.radius : 1, center = { x: bd.coord_x, y: bd.coord_y };
-      const { rows: ps } = await db.query('SELECT * FROM positions WHERE map_id=$1 AND coord_x BETWEEN $2 AND $3 AND coord_y BETWEEN $4 AND $5 AND (character_id IS NOT NULL OR monsters_id IS NOT NULL OR summon_id IS NOT NULL)',
-        [bd.map_id, center.x - r, center.x + r, center.y - r, center.y + r]);
-      const all = (await Promise.all(ps.map((p: any) => loadTarget(db, p)))).filter(Boolean) as any[];
-      const targets = e.data.target === 'area' ? pickTargets(e.data, me, center, all) : all.filter(t => t.kind === 'character' && t.id === me.id);
-      for (const t of targets) results.push({ spell: sp.name, target: t.name, effect: await applyEffects(db, me, sp.id, e.data, t) });
-    }
-    if (e.data.summon) results.push({ spell: sp.name, target: me.pseudo, effect: await castSummon(db, me, a.mp, e.data.summon) });
-  }
+  // Sorts « après activation » (les siens, sinon ceux du type) : tous leurs effets sur la zone de la structure, selon chaque lien
+  // (portée du propriétaire / les autres / tous) ; une invocation arrive près de l'activateur.
+  const zc = await zoneCast(db, bd.id, me), results: any[] = [...zc.results];
+  for (const s of zc.summons) results.push({ spell: s.spell, target: me.pseudo, effect: await castSummon(db, me, a.mp, s.summon) });
   broadcast(bd.map_id, { type: 'spell' });
   return { ok: true, option: option + 1, results, forever: until?.forever ?? false, until: until?.until ?? null };
 }));
@@ -91,6 +92,28 @@ def(buildings, 'post', '/buildings/{id}/repair', z.object({ characterId: z.numbe
   await log(db, me.id, `Répare ${bd.name} (${o.cost.map(x => `${x.name} ×${x.qty}`).join(', ')})`);
   broadcast(bd.map_id, { type: 'built' });
   return { ok: true, hp: st.hp_max, paid: o.cost };
+}));
+/** Portée de sa structure (propriétaire) : parmi les choix laissés par l'admin (`scope_choices`) ; devient individuelle (type). */
+def(buildings, 'put', '/buildings/{id}/scope', z.object({ characterId: z.number(), scope: z.enum(SCOPES) }), (c, b) => tx(async db => {
+  const me = await ownChar(db, c, b.characterId), { rows: [bd] } = await db.query('SELECT * FROM buildings WHERE id=$1', [P(c, 'id')]);
+  if (!bd || bd.owner_id !== me.id) fail(403, 'Seul le propriétaire règle la portée de sa structure');
+  if (!(bd.scope_choices ?? []).includes(b.scope)) fail(400, `Portée non permise pour ${bd.name}`);
+  await db.query(`UPDATE buildings SET scope=$2, overrides=CASE WHEN type_id IS NULL OR 'scope'=ANY(overrides) THEN overrides ELSE array_append(overrides,'scope') END WHERE id=$1`, [bd.id, b.scope]);
+  await log(db, me.id, `${bd.name} : effets et interaction pour ${SCOPE_LABEL[b.scope]}`); return { ok: true, scope: b.scope };
+}));
+/** Portail relié (migration 61) : depuis une case voisine, vers une case libre à côté du portail lié ; activé s'il s'active ; portée. */
+def(buildings, 'post', '/buildings/{id}/cross', z.object({ characterId: z.number() }), (c, b) => tx(async db => {
+  const me = await ownChar(db, c, b.characterId), { a, bd } = await near(db, me, P(c, 'id'));
+  if (a.sm) fail(409, 'Revenez à votre personnage pour traverser');
+  if (!bd.portal_to) fail(409, `${bd.name} n'est relié à aucun portail`);
+  if ((bd.activations ?? []).length && !bd.active) fail(403, `${bd.name} doit d'abord être activé`);
+  if (!(await canInteract(db, bd, me))) fail(403, `${bd.name} est réservé (${SCOPE_LABEL[bd.scope]} de son propriétaire)`);
+  const { rows: [t] } = await db.query('SELECT b.name, p.map_id, p.coord_x x, p.coord_y y FROM buildings b JOIN positions p ON p.building_id=b.id WHERE b.id=$1 AND b.destroyed_at IS NULL', [bd.portal_to]);
+  if (!t) fail(409, 'Le portail relié n\'existe plus');
+  const cell = await freeCell(db, t.map_id, t.x, t.y, 1);
+  await db.query('UPDATE positions SET map_id=$2, coord_x=$3, coord_y=$4 WHERE character_id=$1', [me.id, t.map_id, cell.x, cell.y]);
+  await log(db, me.id, `Traverse ${bd.name} vers ${t.name}`); broadcast(bd.map_id, { type: 'moved' }); if (t.map_id !== bd.map_id) broadcast(t.map_id, { type: 'moved' });
+  return { ok: true, map_id: t.map_id, x: cell.x, y: cell.y, to: t.name };
 }));
 const BUILD_COST = 10;      // énergie de l'action (en plus du trajet) ; l'interaction avec un bâtiment coûte 0
 def(buildings, 'post', '/buildings/place', z.object({ characterId: z.number(), kind: z.enum(['wall', 'tower', 'factory', 'totem']), x: z.number().int().optional(), y: z.number().int().optional(), totem: z.object({ stat: z.string(), delta: z.number(), radius: z.number() }).optional() }), (c, b) => tx(async db => {

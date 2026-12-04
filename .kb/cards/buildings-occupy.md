@@ -2,7 +2,7 @@
 title: Bâtiments : case occupable, bonus et protections de l’occupant, armure, sorts de la structure
 slug: buildings-occupy
 status: done
-updated: 2026-11-25
+updated: 2026-12-04
 files:
   - src/game/buildingCell.ts
   - src/routes/admin/buildings.ts
@@ -20,6 +20,7 @@ Bâtiments paramétrables : armure de la structure, case occupable par un person
 d'attaque contre l'occupant), production horaire, sorts de la structure (actifs pour le propriétaire, passifs chaque heure).
 
 ## Business rules
+- (2026-12-04, migration 61) Les bonus de l'occupant ne sont plus des colonnes : ce sont des sorts continus liés (card struct-zone) ; `structureBonus(db, map, x, y, who)` = auras pour CE personnage. Les sorts passifs suivent la zone et la portée de la structure.
 - `structure` = points de vie de la structure, `armor` = son armure ; les structures ne sont pas encore attaquables (valeurs stockées).
 - Un bâtiment NON occupable bloque sa case ; un bâtiment occupable laisse UN personnage (ou une entité) s'y tenir (`BLOCKING` exclut ces bâtiments des contrôles de trajet).
 - Unicité en base : une entité au plus par case, un bâtiment au plus par case (deux index).

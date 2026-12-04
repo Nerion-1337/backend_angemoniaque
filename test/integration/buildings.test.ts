@@ -35,8 +35,11 @@ describe.skipIf(!process.env.DATABASE_URL)('Bâtiments paramétrables', () => {
     const wallAt = await freeNear(3, pa.x, pa.y); await place(`Mur ${s}`, T.a, { m: 3, ...wallAt }, {});
     expect((await call('/actions/move', { characterId: T.a, ...wallAt }, T.atk)).status).toBe(409);
     const towerAt = await freeNear(3, pa.x, pa.y);
-    const tw = await place(`Tour ${s}`, T.a, { m: 3, ...towerAt }, { armor: 4, occupiable: true, bonus_see: 3, bonus_range: 2, bonus_armor: 5, occupant_attack: { melee: false, ranged: true, spell: false } });
-    expect(tw).toMatchObject({ armor: 4, occupiable: true, bonus_see: 3 });
+    const tw = await place(`Tour ${s}`, T.a, { m: 3, ...towerAt }, { armor: 4, occupiable: true, occupant_attack: { melee: false, ranged: true, spell: false } });
+    expect(tw).toMatchObject({ armor: 4, occupiable: true });
+    // bonus de l'occupant = sort continu lié (migration 61 : plus de bonus généraux) ; zone 0 = la case de la structure
+    const aura = await call('/admin/content/spells', { name: `Vigie ${s}`, kind: 'buff', energyCost: 0, shop: false, effects: { target: 'area', stats: [{ stat: 'see', value: 3 }, { stat: 'range', value: 2 }, { stat: 'armor', value: 5 }] } }, T.adm); T.spells.push(aura.j.id);
+    expect((await call(`/admin/content/spells/${aura.j.id}/links`, { kind: 'building', refId: tw.id, mode: 'passive' }, T.adm)).status).toBe(200);
     const before = (await call(`/characters/${T.a}`, undefined, T.atk)).j;
     const mv = await call('/actions/move', { characterId: T.a, ...towerAt }, T.atk); expect(mv.status, JSON.stringify(mv.j)).toBe(200);
     const after = (await call(`/characters/${T.a}`, undefined, T.atk)).j;

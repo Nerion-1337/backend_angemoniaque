@@ -2,7 +2,7 @@
 title: Types de structures et structures posées individualisables, apparence, or du coffre de la capitale, prix de la carte des ressources, cibles nulles
 slug: struct-types
 status: done
-updated: 2026-12-03
+updated: 2026-12-04
 files:
   - src/game/structTypes.ts
   - src/routes/admin/buildings.ts
@@ -33,6 +33,7 @@ tests:
 Lot du 2026-11-28 (3, migration 50) : structures gérées comme les monstres (types + structures posées), coffre en or, corrections.
 
 ## Business rules
+- (2026-12-04) INHERIT : + magic_armor, rarity, scope, scope_choices (migration 61, card struct-zone).
 - (2026-12-04) `templateOf` (réglages effectifs d'un modèle) et `buildFrom` (structure de joueur rattachée au type) : constructions par parchemin, sort, parchemin historique (card craft-shop, spell-summon).
 - Type (`is_type`, sans position) = réglages globaux ; structure posée (`type_id`) : chaque colonne héritable (`INHERIT`) suit le type sauf si elle est dans `overrides` ; `data` = données du type + `own_data` (clés propres, ex. `race` d'une capitale). Le nom est toujours propre.
 - `PUT /admin/content/buildings/{id}` sur une structure posée : toute colonne héritable envoyée devient individuelle ; `inherit: [col | 'data']` remet la valeur du type. Sur un type : les colonnes modifiées sont recopiées sur ses structures posées (sauf individuelles) et `data` recomposée.

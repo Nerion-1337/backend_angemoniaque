@@ -14,7 +14,7 @@ const ATTACK_COST = 5;
 /** Attaquant : l'invocation contrôlée (ses stats) ou le héros (équipement). La monture peut cracher son souffle spécial. */
 async function attacker(db: any, ch: any, a: any) {
   if (a.sm) return { name: a.sm.name, agility: a.sm.agility, damage: a.sm.damage };
-  const g = await gearStats(db, ch); return { name: ch.pseudo, agility: g.agility, damage: g.damage };
+  const g = await gearStats(db, ch); return { name: ch.pseudo, agility: g.agility + (a.aura?.agility ?? 0), damage: g.damage };   // agilité : auras des structures
 }
 /** Portée de l'attaque (migration 36) : portée de l'acteur + (portée de l'arme − 1) ; distance 3D (sol + écart de hauteur). */
 async function reachOf(db: any, ch: any, a: any, t: any, tp: any) {

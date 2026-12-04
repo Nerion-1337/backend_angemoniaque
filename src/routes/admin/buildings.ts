@@ -2,6 +2,17 @@ import { def, router, z, P } from '../../lib/route.js'; import { pool, fail } fr
 import { audit } from '../../lib/audit.js'; import { bumpContent } from '../../game/content.js';
 import { safeInsert, safeUpdate, requireRow, extras } from './common.js';
 export const buildingRoutes = router();
+/** `scope_choices` (TEXT[]) en littéral Postgres : safeInsert / safeUpdate sérialisent les tableaux en JSON. */
+const pgArrays = (b: any) => (Array.isArray(b.scope_choices) ? { ...b, scope_choices: `{${[...new Set(b.scope_choices)].join(',')}}` } : b);
+/** Portails reliés (réciproque) : une structure posée, pas elle-même ; l'ancien partenaire est délié. */
+async function linkPortal(cur: any, to: number | null) {
+  if (to != null) {
+    if (to === cur.id) fail(400, 'Un portail ne se relie pas à lui-même');
+    if (!(await pool.query('SELECT 1 FROM buildings b JOIN positions p ON p.building_id=b.id WHERE b.id=$1 AND NOT b.is_type', [to])).rowCount) fail(404, 'Portail relié : structure posée introuvable');
+  }
+  if (cur.portal_to && cur.portal_to !== to) await pool.query('UPDATE buildings SET portal_to=NULL WHERE id=$1 AND portal_to=$2', [cur.portal_to, cur.id]);
+  if (to != null) { await pool.query('UPDATE buildings SET portal_to=NULL WHERE portal_to=$1 AND id<>$2', [to, cur.id]); await pool.query('UPDATE buildings SET portal_to=$2 WHERE id=$1', [to, cur.id]); }
+}
 const Building = z.object({
   name: z.string().max(80), kind: z.string().max(30).optional(), invulnerable: z.boolean().optional(), owner_id: z.number().int().optional(),
   structure: z.number().int().optional(), size: z.number().int().optional(),
@@ -25,6 +36,9 @@ const Building = z.object({
   /** Migration 50 : type de structure (réglages globaux) ; apparence (clé du rendu 3D) ; structure posée : colonnes remises sur le type. */
   /** Migration 53 : régénération (points de structure / h) ; combinaisons de réparation au choix, chacune = ressources d'une réparation totale (de 1 point au maximum). */
   recovery: z.number().int().min(0).max(1e9).optional(), repair: z.array(z.record(z.number().int().min(1).max(1e6))).max(10).optional(),
+  /** Migration 61 : armure magique, rareté, portée par défaut et choix laissés au propriétaire, portail relié (structure posée). */
+  magic_armor: z.number().int().min(0).max(1e6).optional(), rarity: z.enum(['commun', 'rare', 'epique', 'legendaire', 'divin']).optional(),
+  scope: z.enum(['race', 'self', 'guild', 'all']).optional(), scope_choices: z.array(z.enum(['race', 'self', 'guild', 'all'])).max(4).optional(), portal_to: z.number().int().nullable().optional(),
   is_type: z.boolean().optional(), model: z.string().regex(/^[a-z0-9_]{1,40}$/).nullable().optional(), icon: z.string().regex(/^[a-z0-9_]{1,40}$/).nullable().optional(), inherit: z.array(z.string().max(40)).max(40).optional()
 });
 def(buildingRoutes, 'get', '/admin/content/buildings', null, async c => {
@@ -37,7 +51,7 @@ def(buildingRoutes, 'get', '/admin/content/buildings', null, async c => {
 def(buildingRoutes, 'post', '/admin/content/buildings', Building, async (c, b) => {
   if (b.activation) await checkActivation(pool, b.activation);
   if (b.activations) await checkActivations(pool, b.activations);
-  const row = await safeInsert('buildings', b as any);
+  const row = await safeInsert('buildings', pgArrays(b));
   await bumpContent(); await audit(c, 'building.create', 'building', row.id, null, b);
   return row;
 });
@@ -53,7 +67,8 @@ def(buildingRoutes, 'put', '/admin/content/buildings/{id}', Building.partial(), 
   if (b.activations) await checkActivations(pool, b.activations);
   const cur = await requireRow('buildings', P(c, 'id'));
   const body = cur.type_id && !cur.is_type ? await instanceBody(pool, cur, b) : (({ inherit, ...o }) => o)(b as any);
-  const row = await safeUpdate('buildings', P(c, 'id'), body);
+  if (b.portal_to !== undefined) await linkPortal(cur, b.portal_to);
+  const row = await safeUpdate('buildings', P(c, 'id'), pgArrays(body));
   if (row.is_type) await propagate(pool, row.id, Object.keys(b));   // le type change : ses structures posées suivent (sauf valeurs individuelles)
   if (row?.kind === 'door') await syncGates(pool);   // monde / destination d'une porte changés
   await bumpContent(); await audit(c, 'building.update', 'building', P(c, 'id'), null, b);
@@ -96,5 +111,13 @@ def(buildingRoutes, 'delete', '/admin/structures/{id}', null, async c => {
   await bumpContent(); await audit(c, 'building.remove', 'building', id, null, null); return { ok: true };
 });
 /** Sorts liés à un bâtiment (entity_spells, lot 4) : actifs = lançables par le propriétaire à côté, passifs = appliqués chaque heure. */
+/** Sorts liés : les siens (`own`) et, pour une structure posée, ceux de son type (`own` faux : valent tant qu'elle n'a aucun sort propre). */
 def(buildingRoutes, 'get', '/admin/content/buildings/{id}/spells', null, async c => (await pool.query(
-  "SELECT es.id, es.spell_id, es.mode, s.name, s.effects FROM entity_spells es JOIN spells s ON s.id=es.spell_id WHERE es.kind='building' AND es.ref_id=$1 ORDER BY s.name", [P(c, 'id')])).rows);
+  `SELECT es.id, es.spell_id, es.mode, es.affects, s.name, s.effects, (es.ref_id=$1) own FROM entity_spells es JOIN spells s ON s.id=es.spell_id
+   WHERE es.kind='building' AND (es.ref_id=$1 OR es.ref_id=(SELECT type_id FROM buildings WHERE id=$1)) ORDER BY (es.ref_id=$1) DESC, s.name`, [P(c, 'id')])).rows);
+/** Lien d'un sort à la structure : en continu / après activation, et qui il touche dans la zone (portée, les autres, tous). */
+def(buildingRoutes, 'put', '/admin/content/buildings/{id}/spells/{linkId}', z.object({ mode: z.enum(['passive', 'active']).optional(), affects: z.enum(['scope', 'others', 'all']).optional() }), async (c, b) => {
+  const r = await pool.query("UPDATE entity_spells SET mode=COALESCE($3,mode), affects=COALESCE($4,affects) WHERE id=$1 AND kind='building' AND ref_id=$2 RETURNING *", [P(c, 'linkId'), P(c, 'id'), b.mode ?? null, b.affects ?? null]);
+  if (!r.rowCount) fail(404, 'Lien inconnu');
+  await bumpContent(); await audit(c, 'building.spell.update', 'building', P(c, 'id'), null, b); return r.rows[0];
+});
