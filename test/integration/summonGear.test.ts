@@ -41,7 +41,16 @@ describe.skipIf(!process.env.DATABASE_URL)('Équipement des invocations, objets 
     expect(g.worn.map((w: any) => w.slot).sort()).toEqual(['head', 'weapon_main']);
     const { loadTarget } = await import('../../src/game/combatlib'); const { rows: [p] } = await pool.query('SELECT * FROM positions WHERE summon_id=$1', [T.sm]);
     expect((await loadTarget(pool, p))!.armor).toBe(4);
+    // verrou (règles générales, délai « monstre ») : 2 h → refus ; 0 → retrait permis ; délai « personnage » distinct
+    const rules = (await call('/admin/content/rules', undefined, T.adm)).j, put = (v: any) => call('/admin/content/rules', { death_loss_pct: rules.death_loss_pct, gate_bonus: rules.gate_bonus, ...v }, T.adm, 'PUT');
+    expect(rules).toMatchObject({ equip_lock_h: expect.any(Number), summon_equip_lock_h: expect.any(Number) });
+    expect((await put({ summon_equip_lock_h: 2 })).status).toBe(200);
+    expect((await call(`/summons/${T.sm}/gear/${T.c}`, undefined, T.tk)).j.worn.find((w: any) => w.slot === 'weapon_main').lock_seconds).toBeGreaterThan(7000);
+    const lk = await call(`/summons/${T.sm}/unequip`, { characterId: T.c, slot: 'weapon_main' }, T.tk); expect(lk.status).toBe(409); expect(lk.j.error).toMatch(/verrouillé/);
+    expect((await call(`/inventory/${T.c}`, undefined, T.tk)).j.lockHours).toBe(rules.equip_lock_h);
+    expect((await put({ summon_equip_lock_h: 0 })).status).toBe(200);
     expect((await call(`/summons/${T.sm}/unequip`, { characterId: T.c, slot: 'weapon_main' }, T.tk)).status).toBe(200);
+    await put({ summon_equip_lock_h: rules.summon_equip_lock_h });
     expect((await bag()).some((r: any) => r.item_id === T.axe)).toBe(true);
     // trop loin : refus
     await pool.query('UPDATE positions SET coord_x=coord_x+4 WHERE summon_id=$1', [T.sm]);

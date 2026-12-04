@@ -1,4 +1,4 @@
-import { fail, log } from '../lib/db.js'; import { computeCharacterDamage } from './rules.js'; import { bagRoom } from './bag.js';
+import { fail, log } from '../lib/db.js'; import { equipLockH } from './content.js'; import { computeCharacterDamage } from './rules.js'; import { bagRoom } from './bag.js';
 /**
  * Équipement propre à une invocation (migration 61, `summon_items`) : pris dans le SAC de son propriétaire, sur les parties
  * équipables de son type (`monster_slots`), avec les mêmes règles d'emplacement que le personnage (GROUP, arme à deux mains).
@@ -44,8 +44,10 @@ export async function equipSummon(db: any, me: any, sm: any, itemId: number, slo
 }
 export async function unequipSummon(db: any, me: any, sm: any, slot: string) {
   await reachable(db, me, sm);
-  const { rows: [w] } = await db.query('SELECT si.item_id, i.name FROM summon_items si JOIN items i ON i.id=si.item_id WHERE si.summon_id=$1 AND si.slot=$2', [sm.id, slot]);
+  const { rows: [w] } = await db.query(`SELECT si.item_id, i.name, GREATEST(0, EXTRACT(EPOCH FROM (si.equipped_at + make_interval(secs => $3::numeric * 3600) - now())))::int lock_s
+    FROM summon_items si JOIN items i ON i.id=si.item_id WHERE si.summon_id=$1 AND si.slot=$2`, [sm.id, slot, await equipLockH('summon')]);
   if (!w) fail(404, 'Rien à cet emplacement');
+  if (w.lock_s > 0) fail(409, `Équipement verrouillé : encore ${Math.floor(w.lock_s / 3600)} h ${String(Math.ceil((w.lock_s % 3600) / 60)).padStart(2, '0')} min`);   // même règle que le personnage (délai « monstre » des règles générales)
   if (await bagRoom(db, me.id) <= 0) fail(409, 'Sac plein');
   await db.query('DELETE FROM summon_items WHERE summon_id=$1 AND slot=$2', [sm.id, slot]);
   await db.query('INSERT INTO character_items(character_id,item_id,qty) VALUES ($1,$2,1)', [me.id, w.item_id]);
@@ -58,3 +60,5 @@ export async function dropSummonGear(db: any, summonId: number) {
     JOIN positions p ON p.summon_id=si.summon_id OR (NOT EXISTS (SELECT 1 FROM positions q WHERE q.summon_id=si.summon_id) AND p.character_id=(SELECT id FROM characters WHERE riding_summon_id=si.summon_id LIMIT 1))
     WHERE si.summon_id=$1`, [summonId]);
 }
+
+export const summonLockH = () => equipLockH('summon');

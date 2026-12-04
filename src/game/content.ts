@@ -12,6 +12,8 @@ export const cfgAll = async (): Promise<Record<string, any>> => {
   return cfg;
 };
 export const cfgNum = async (key: string, def: number) => (await cfgAll())[key] ?? def;
+/** Délai avant de retirer / remplacer une pièce posée (admin Règles générales) : personnage `equip_lock_h`, monstre `summon_equip_lock_h` ; défaut 12 h, 0 = aucun. */
+export const equipLockH = async (who: 'character' | 'summon') => Math.max(0, Number(await cfgNum(who === 'summon' ? 'summon_equip_lock_h' : 'equip_lock_h', 12)) || 0);
 /** Appelé par les routes admin après toute mutation de contenu/config. */
 export const bumpContent = () => { cfg = null; };
 /** Plafond global des objets divins d'une famille (table divine_families, migration 16) : null = illimité.

@@ -140,12 +140,12 @@ def(spells, 'post', '/summons/{id}/return', z.object({ characterId: z.number() }
 def(spells, 'get', '/summons/{id}/gear/{characterId}', null, c => tx(async db => { const me = await ownChar(db, c, P(c, 'characterId'));
   const { rows: [sm] } = await db.query('SELECT s.*, t.name type_name, t.model, t.icon, t.locomotion FROM summons s LEFT JOIN monsters t ON t.id=s.monster_id WHERE s.id=$1 AND s.owner_id=$2', [P(c, 'id'), me.id]); if (!sm) fail(404, 'Invocation introuvable');
   const G = await import('../game/summonGear.js'), slots = await G.summonSlots(db, sm), st = await G.summonStats(db, sm);
-  const worn = (await db.query(`SELECT si.slot, i.id, i.name, i.slot item_slot, i.rarity, i.armor, i.magic_armor, i.strength_bonus, i.agility_bonus, i.weapon_damage, i.two_handed, true own FROM summon_items si JOIN items i ON i.id=si.item_id WHERE si.summon_id=$1
-    UNION ALL SELECT me.slot, i.id, i.name, i.slot, i.rarity, i.armor, i.magic_armor, i.strength_bonus, i.agility_bonus, i.weapon_damage, i.two_handed, false FROM monster_equips me JOIN items i ON i.id=me.item_id WHERE me.monster_id=$2`, [sm.id, sm.monster_id ?? -1])).rows;
+  const worn = (await db.query(`SELECT si.slot, i.id, i.name, i.slot item_slot, i.rarity, i.armor, i.magic_armor, i.strength_bonus, i.agility_bonus, i.weapon_damage, i.two_handed, true own, GREATEST(0, EXTRACT(EPOCH FROM (si.equipped_at + make_interval(secs => $3::numeric * 3600) - now())))::int lock_seconds FROM summon_items si JOIN items i ON i.id=si.item_id WHERE si.summon_id=$1
+    UNION ALL SELECT me.slot, i.id, i.name, i.slot, i.rarity, i.armor, i.magic_armor, i.strength_bonus, i.agility_bonus, i.weapon_damage, i.two_handed, false, 0 FROM monster_equips me JOIN items i ON i.id=me.item_id WHERE me.monster_id=$2`, [sm.id, sm.monster_id ?? -1, await G.summonLockH()])).rows;
   const bag = (await db.query(`SELECT i.id, i.name, i.slot, i.two_handed, i.rarity, i.armor, i.magic_armor, i.strength_bonus, i.agility_bonus, i.weapon_damage, sum(ci.qty)::int qty FROM character_items ci JOIN items i ON i.id=ci.item_id
     WHERE ci.character_id=$1 AND NOT ci.in_chest AND ci.equipped_slot IS NULL GROUP BY i.id ORDER BY i.name`, [me.id])).rows.map((i: any) => ({ ...i, fits: G.fitSlots(i, slots) }));
   return { summon: { id: sm.id, name: sm.name, type_name: sm.type_name, model: sm.model, icon: sm.icon, reserve: !!sm.recalled_at, hp_current: sm.hp_current, hp_max: sm.hp_max, energy_current: sm.energy_current, energy_max: sm.energy_max, recovery: sm.recovery, ...st, weapon: st.weapon?.name ?? null },
-    slots, worn, bag };
+    slots, worn, bag, lockHours: await G.summonLockH() };
 }));
 def(spells, 'post', '/summons/{id}/equip', z.object({ characterId: z.number(), itemId: z.number().int(), slot: z.string().max(20) }), (c, b) => tx(async db => { const me = await ownChar(db, c, b.characterId);
   const { rows: [sm] } = await db.query('SELECT * FROM summons WHERE id=$1 AND owner_id=$2', [P(c, 'id'), me.id]); if (!sm) fail(404, 'Invocation introuvable');
