@@ -13,7 +13,8 @@ def(coreRoutes, 'get', '/admin/dashboard', null, async () => ({
   byRace: (await pool.query('SELECT race,count(*)::int n FROM characters GROUP BY race')).rows,
   clock: (await pool.query('SELECT last_tick_at FROM game_clock WHERE id=1').catch(() => ({ rows: [] }))).rows[0] ?? null,
   counts: (await pool.query('SELECT (SELECT count(*)::int FROM characters) characters,(SELECT count(*)::int FROM buildings) buildings,(SELECT count(*)::int FROM items) items,(SELECT count(*)::int FROM messages) messages')).rows[0] }));
-def(coreRoutes, 'post', '/admin/tick', null, async () => { await hourlyTick(); return { ok: true }; });   // simule la mise à jour horaire
+// simule une heure : les échéances reculent d'une heure (comme si elle s'était écoulée), puis la mise à jour horaire
+def(coreRoutes, 'post', '/admin/tick', null, async () => { await (await import('../../game/timeShift.js')).shiftTime(pool, 1); await hourlyTick(); return { ok: true }; });
 def(coreRoutes, 'get', '/admin/catalog', null, async () => ({
   items: (await pool.query(`SELECT i.id,i.name,${SCROLL} scroll FROM items i ORDER BY i.id`)).rows,   // scroll : parchemin (fiche joueur)
   spells: (await pool.query('SELECT id,name FROM spells ORDER BY id')).rows,

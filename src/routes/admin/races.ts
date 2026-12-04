@@ -3,7 +3,9 @@ import { def, router, z, P } from '../../lib/route.js'; import { pool, fail } fr
 import { audit } from '../../lib/audit.js'; import { Kit, checkKit } from '../../game/startKit.js'; import { Requirements, checkReq } from '../../game/rankUp.js'; import { bumpContent } from '../../game/content.js'; import { rankTable } from '../../game/xp.js';
 export const raceRoutes = router();
 const nInt = (max: number) => z.number().int().min(0).max(max).nullable().optional();
-const Race = z.object({ key: z.string().max(40), name: z.string().max(80), base_stats: z.record(z.number()).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Couleur attendue au format #rrggbb').optional(), active: z.boolean().optional(),
+const Race = z.object({ key: z.string().max(40), name: z.string().max(80),
+  /** Avatar par défaut de la race (image data URL, 200 Ko max ; null = avatar dessiné du jeu). */
+  default_portrait: z.string().max(200_000).regex(/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/, 'Image attendue').nullable().optional(), base_stats: z.record(z.number()).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Couleur attendue au format #rrggbb').optional(), active: z.boolean().optional(),
   /** Apparition des nouveaux personnages : monde + centre + rayon (null = capitale de la race). */
   spawn_map_id: nInt(1_000_000), spawn_x: nInt(10_000), spawn_y: nInt(10_000), spawn_radius: z.number().int().min(0).max(100).optional(),
   /** Limites : par compte (null = illimité) et population totale (null = illimité). Le compte admin est exempté. */
@@ -45,6 +47,7 @@ def(raceRoutes, 'put', '/admin/content/races/{id}', Race.partial(), async (c, b)
     [b.name, b.base_stats ? JSON.stringify(b.base_stats) : null, b.color, b.active, P(c, 'id')]);
   if (!row) fail(404, 'Race inconnue');
   await setSpawn(P(c, 'id'), b);
+  if (b.default_portrait !== undefined) await pool.query('UPDATE races SET default_portrait=$2 WHERE id=$1', [P(c, 'id'), b.default_portrait]);
   await bumpContent(); await audit(c, 'race.update', 'race', P(c, 'id'), null, b);
   return (await pool.query('SELECT * FROM races WHERE id=$1', [P(c, 'id')])).rows[0];
 });

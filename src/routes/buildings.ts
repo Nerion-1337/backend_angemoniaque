@@ -136,7 +136,11 @@ def(buildings, 'post', '/buildings/place', z.object({ characterId: z.number(), k
   const { rows: [sc] } = await db.query("SELECT ci.ctid::text, ci.qty, i.name FROM character_items ci JOIN items i ON i.id=ci.item_id WHERE ci.character_id=$1 AND i.slot='scroll' AND i.data->>'kind'=$2 AND NOT ci.in_chest LIMIT 1", [me.id, b.kind]);
   if (!sc) fail(403, 'Parchemin de construction requis');
   if (b.x === undefined || b.y === undefined) fail(400, 'Case cible requise');
-  if (['shallow', 'deep', 'volcano'].includes(terrain(b.x, b.y, a.mp.map_id).kind) || (await db.query('SELECT 1 FROM positions WHERE map_id=$1 AND coord_x=$2 AND coord_y=$3 AND item_id IS NULL', [a.mp.map_id, b.x, b.y])).rowCount) fail(409, 'Case indisponible');
+  // sa propre case : seulement si le type de ce genre est occupable (on peut s'y tenir)
+  const { rows: [ty0] } = await db.query('SELECT id, occupiable FROM buildings WHERE is_type AND kind=$1 ORDER BY id LIMIT 1', [b.kind]);
+  const own = b.x === a.mp.coord_x && b.y === a.mp.coord_y;
+  if (own && !ty0?.occupiable) fail(409, 'Cette structure n\'est pas occupable : bâtissez-la sur une case voisine');
+  if (['shallow', 'deep', 'volcano'].includes(terrain(b.x, b.y, a.mp.map_id).kind) || (await db.query('SELECT 1 FROM positions WHERE map_id=$1 AND coord_x=$2 AND coord_y=$3 AND item_id IS NULL AND character_id IS DISTINCT FROM $4', [a.mp.map_id, b.x, b.y, me.id])).rowCount) fail(409, 'Case indisponible');
   await checkBuildable(db, a.mp.map_id, b.x, b.y);   // zone sans construction d'une structure (migration 48)
   const t = await travel(db, me, a, b, 1, BUILD_COST);
   if ((sc.qty ?? 1) > 1) await db.query('UPDATE character_items SET qty=qty-1 WHERE ctid=$1::tid', [sc.ctid]); else await db.query('DELETE FROM character_items WHERE ctid=$1::tid', [sc.ctid]);   // un exemplaire

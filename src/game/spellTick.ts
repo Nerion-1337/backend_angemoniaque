@@ -6,6 +6,7 @@ import { pool } from '../lib/db.js'; import { Effects, POOLS, applyEffects, pick
  */
 export async function hourlySpellEffects() {
   await hourlyBuildingSpells();
+  await (await import('./shields.js')).shieldTick(pool);   // boucliers : régénération, échéance
   const TBL: Record<string, string> = { character: 'characters', monster: 'monsters', summon: 'summons' };
   const { rows: dots } = await pool.query('SELECT * FROM spell_dots WHERE until > now()');
   // dégâts (jamais mortels, PV min 1) et soin par heure (sorts à durée, conditions payées)

@@ -42,7 +42,15 @@ def(guilds, 'post', '/guilds/invitations/{id}/accept', z.object({ characterId: z
 }));
 def(guilds, 'post', '/guilds/leave', z.object({ characterId: z.number() }), (c, b) => tx(async db => { const m = await member(db, c, b.characterId);
   if (m.leader && await lastChef(db, m.me.guild_id, m.me.id)) fail(409, 'Le dernier Chef ne peut pas quitter la guilde');
+  await (await import('../game/guildCapital.js')).onLeaveGuild(db, m.me.id, m.me.guild_id);   // ses capitales de guilde → le Chef (avec son coffre)
   await db.query('UPDATE characters SET guild_id=NULL, guild_rank_id=NULL WHERE id=$1', [m.me.id]); return { ok: true }; }));
+/** Exclure un membre (Chef, ou rang qui attribue les rangs) ; jamais un Chef ; ses capitales de guilde reviennent au Chef. */
+def(guilds, 'post', '/guilds/members/{id}/kick', z.object({ characterId: z.number() }), (c, b) => tx(async db => { const m = await member(db, c, b.characterId); need(m, 'assign_ranks');
+  const { rows: [t] } = await db.query('SELECT c.id, c.pseudo, r.is_leader FROM characters c LEFT JOIN guild_ranks r ON r.id=c.guild_rank_id WHERE c.id=$1 AND c.guild_id=$2', [P(c, 'id'), m.me.guild_id]);
+  if (!t) fail(404, 'Membre introuvable'); if (t.is_leader) fail(403, 'Un Chef ne peut pas être exclu'); if (t.id === m.me.id) fail(400, 'Utilisez « Quitter la guilde »');
+  await (await import('../game/guildCapital.js')).onLeaveGuild(db, t.id, m.me.guild_id);
+  await db.query('UPDATE characters SET guild_id=NULL, guild_rank_id=NULL WHERE id=$1', [t.id]);
+  await log(db, t.id, 'Exclu de la guilde'); return { ok: true }; }));
 /** Lecture effective d'un sujet : sa propre liste (non vide) ou, sinon, celle de sa catégorie (héritage). */
 const effRead = (t: any, f: any) => (t.visible_ranks ?? []).length ? t.visible_ranks : (f.visible_ranks ?? []);
 def(guilds, 'get', '/guilds/{characterId}', null, c => tx(async db => {

@@ -21,7 +21,8 @@ export async function targetAt(db: any, mapId: number, x: number, y: number, air
   return p ? loadTarget(db, p) : null;
 }
 /** Applique des dégâts ; gère la mort (joueur → Monde des Morts + objets divins, boss → butin au vainqueur, invocation → disparaît). */
-export async function applyDamage(db: any, t: Target, dmg: number, killerCharId: number) {
+export async function applyDamage(db: any, t: Target, dmg0: number, killerCharId: number) {
+  const { left: dmg } = await (await import('./shields.js')).absorb(db, t.kind, t.id, dmg0);   // boucliers d'abord (migration 66)
   const hp = Math.max(0, t.row.hp_current - dmg);
   if (t.kind === 'building') {   // structure détruite : retirée de la carte, points de structure remis à neuf (la ligne sert de modèle)
     if (hp > 0) { await db.query('UPDATE buildings SET structure_current=$2 WHERE id=$1', [t.id, hp]); return { hp, killed: false }; }

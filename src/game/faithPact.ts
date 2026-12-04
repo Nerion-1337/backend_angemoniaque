@@ -44,10 +44,13 @@ export async function applyBuff(db: any, charId: number, stat: string, delta: nu
 /** Retire tout de suite les bonus temporaires choisis (`where` sur temp_buffs) : caractéristique rétablie, réserve ramenée sous son maximum. */
 export async function expireBuffs(db: any, where: string, params: any[] = []) {
   const { rows } = await db.query(`DELETE FROM temp_buffs WHERE ${where} RETURNING character_id, stat, delta`, params);
+  const capped = new Set<number>();   // invocations / pactes max qui baissent : les derniers au-delà disparaissent (game/caps.ts)
   for (const r of rows) if ((CAPS as readonly string[]).includes(r.stat)) {
+    if ((r.stat === 'summon_cap' || r.stat === 'pact_cap') && r.delta > 0) capped.add(r.character_id);
     await db.query(`UPDATE characters SET ${r.stat}=GREATEST(0, ${r.stat}-$2) WHERE id=$1`, [r.character_id, r.delta]);
     for (const [cur, max] of Object.values(POOLS)) if (max === r.stat) await db.query(`UPDATE characters SET ${cur}=LEAST(${cur}, ${max}) WHERE id=$1`, [r.character_id]);
   }
+  for (const id of capped) await (await import('./caps.js')).enforceCaps(db, id);
   return rows.length;
 }
 /** Fiche publique d'un personnage (classement, demandes de pacte / de foi) : pseudo, rang, race, guilde. */

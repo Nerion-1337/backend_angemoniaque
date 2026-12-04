@@ -18,7 +18,7 @@ export const slotPrice = (lim: { slotCost: number; slotStep: number; slotMultis:
   Math.round(lim.slotCost * lim.slotMultis[Math.min(Math.floor(Math.max(0, size - lim.start) / lim.slotStep), lim.slotMultis.length - 1)]);
 export const goldCap = (goldPerSlot: number, size: number) => goldPerSlot * size;
 export async function atCapital(db: any, ch: any) {
-  const mp = await posOf(db, ch.id); const { rows } = await db.query(`SELECT p.coord_x,p.coord_y,p.map_id FROM buildings b JOIN positions p ON p.building_id=b.id WHERE b.kind='capital' AND b.data->>'race'=$1`, [ch.race]);
+  const mp = await posOf(db, ch.id); const { rows } = await db.query(`SELECT p.coord_x,p.coord_y,p.map_id FROM buildings b JOIN positions p ON p.building_id=b.id WHERE b.kind='capital' AND (b.data->>'race'=$1 OR ((b.data->>'guildCapital')::boolean AND (b.data->>'guild_id')::int=$2))`, [ch.race, ch.guild_id ?? -1]);   // capitale de race ou de sa guilde
   if (!rows.some((r: any) => r.map_id === mp.map_id && dist(mp, r) <= 2)) fail(409, 'Rendez-vous à la capitale de votre faction');
 }
 /** Boutique de l'hôtel de ville : objets en vente (shop) pour la race du personnage (shop_races vide = toutes). Un sort ne se vend

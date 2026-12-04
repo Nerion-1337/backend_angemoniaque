@@ -141,5 +141,8 @@ export async function zoneCast(db: any, buildingId: number, activator: any) {
 }
 /** Interagir avec une structure (fenêtre, activer, traverser, réparer) : son PROPRIÉTAIRE seul ; sans propriétaire (capitales, portes) : tous.
  *  La portée ne règle que les effets de ses sorts. */
-export async function canInteract(_db: any, bd: any, me: any) { return !bd.owner_id || bd.owner_id === me.id; }
+export async function canInteract(_db: any, bd: any, me: any) {
+  if (bd.kind === 'capital' && bd.data?.guildCapital) return !!me.guild_id && Number(bd.data.guild_id) === Number(me.guild_id);   // capitale de guilde : ses membres
+  return !bd.owner_id || bd.owner_id === me.id;
+}
 export const ownerOnly = async (db: any, bd: any, me: any) => { if (!(await canInteract(db, bd, me))) fail(403, `Seul son propriétaire peut interagir avec ${bd.name}`); };

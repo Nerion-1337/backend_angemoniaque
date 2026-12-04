@@ -43,7 +43,9 @@ const Base = z.object({
   durationH: z.number().min(0).max(8760).default(0),
   stats: z.array(z.object({ stat: z.enum(STAT_KEYS), value: z.number().int().min(-1e6).max(1e6) })).max(16).default([]),
   /** Invocation : monstre (instance de combat ; montable : on peut monter dessus), objet (`qty` exemplaires), bâtiment (réglages de son type). */
-  summon: z.object({ kind: z.enum(['monster', 'item', 'building']), refId: z.number().int(), qty: z.number().int().min(1).max(99).default(1) }).nullable().optional()
+  summon: z.object({ kind: z.enum(['monster', 'item', 'building']), refId: z.number().int(), qty: z.number().int().min(1).max(99).default(1) }).nullable().optional(),
+  /** Bouclier (migration 66) : énergie max encaissée à la place de la cible, régénération par heure ; disparaît à la fin de la durée. */
+  shield: z.object({ max: z.number().int().min(1).max(1e6), regen: z.number().int().min(0).max(1e6).default(0) }).nullable().optional()
 });
 export const Effects = z.preprocess(normalizeFx, Base);
 export type EffectsT = z.infer<typeof Base>;
@@ -56,7 +58,7 @@ export const timed = (e: EffectsT) => e.durationH > 0;
 /** Hostile : il blesse (instantané ou par heure) ou retire quelque chose. */
 export const isHarmful = (e: EffectsT) => e.damage > 0 || e.instantDamage > 0 || e.stats.some(s => s.value < 0);
 /** Ce que fait le sort à une cible (hors invocation). */
-export const affectsTargets = (e: EffectsT) => e.damage > 0 || e.heal > 0 || e.instantDamage > 0 || e.instantHeal > 0 || e.stats.length > 0;
+export const affectsTargets = (e: EffectsT) => e.damage > 0 || e.heal > 0 || e.instantDamage > 0 || e.instantHeal > 0 || e.stats.length > 0 || !!e.shield;
 /** Alliés d'une race (règles générales, migration 63) : races alliées et / ou même guilde. Défaut : sa race. */
 export type AllyCfg = { races: string[]; guild: boolean };
 export const isAlly = (caster: { id: number; race?: string; guild_id?: number | null }, t: { kind: string; id?: number; row: any }, cfg?: AllyCfg) => {
@@ -82,6 +84,7 @@ export async function applyEffects(db: any, caster: any, spellId: number, e: Eff
   const tbl = { character: 'characters', monster: 'monsters', summon: 'summons' }[t.kind];
   if (!tbl) return out.join(', ') || 'aucun effet';
   if (now.heal > 0) { await db.query(`UPDATE ${tbl} SET hp_current=LEAST(hp_max, hp_current+$2) WHERE id=$1`, [t.id, now.heal]); out.push(`+${now.heal} PV`); }
+  if (e.shield) { await (await import('./shields.js')).putShield(db, t.kind, t.id, spellId || null, e.shield.max, e.shield.regen, e.durationH); out.push(`bouclier ${e.shield.max}${e.shield.regen ? ` (+${e.shield.regen}/h)` : ''}`); }
   if (dur && (e.damage > 0 || e.heal > 0)) {   // par heure pendant la durée : dégâts réduits par l'armure magique au lancer (minimum 1/h)
     const dph = e.damage > 0 ? applyArmor(e.damage, t.magicArmor) : 0;
     await db.query("INSERT INTO spell_dots(target_kind,target_id,spell_id,caster_id,damage_per_h,heal_per_h,until) VALUES ($1,$2,$3,$4,$5,$6,now()+make_interval(secs => $7::numeric * 3600)) ON CONFLICT (target_kind, target_id, spell_id) WHERE spell_id IS NOT NULL DO UPDATE SET damage_per_h=EXCLUDED.damage_per_h, heal_per_h=EXCLUDED.heal_per_h, caster_id=EXCLUDED.caster_id, until=EXCLUDED.until",   // même sort : délai renouvelé, jamais additionné

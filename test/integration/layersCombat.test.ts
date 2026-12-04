@@ -110,12 +110,13 @@ describe.skipIf(!process.env.DATABASE_URL)('Couches, portée, XP de combat, entr
     expect((await call(`/characters/${T.a.id}`, undefined, T.a.tk)).j.rank).toMatchObject({ train_energy: 6, train_xp: 3 });
   });
 
-  test('classement : miniature de l’avatar servie publiquement (image), 404 sans avatar', async () => {
+  test('classement : miniature de l’avatar servie publiquement (image) ; sans image : avatar de la race (SVG) ; 404 pour un inconnu', async () => {
     const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
     await pool.query('UPDATE characters SET portrait=$2 WHERE id=$1', [T.a.id, `data:image/png;base64,${png}`]);
     const r = await app.request(`/ranking/portrait/lca${s}`); expect(r.status).toBe(200); expect(r.headers.get('content-type')).toBe('image/png');
     expect(Buffer.from(await r.arrayBuffer()).subarray(1, 4).toString()).toBe('PNG');
-    expect((await app.request(`/ranking/portrait/lcb${s}`)).status).toBe(404);
+    const def = await app.request(`/ranking/portrait/lcb${s}`); expect(def.status).toBe(200); expect(def.headers.get('content-type') ?? '').toMatch(/svg|image/);
+    expect((await app.request('/ranking/portrait/zz-inconnu-zz')).status).toBe(404);
     const row = (await call(`/ranking?around=lca${s}`)).j.rows.find((x: any) => x.pseudo === `lca${s}`); expect(row.has_portrait).toBe(true);
   });
 

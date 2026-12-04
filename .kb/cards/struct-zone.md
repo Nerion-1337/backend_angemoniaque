@@ -4,6 +4,9 @@ slug: struct-zone
 status: done
 updated: 2026-12-04
 files:
+  - src/routes/market.ts
+  - src/routes/guilds.ts
+  - src/game/guildCapital.ts
   - src/routes/tick.ts
   - src/game/factory.ts
   - src/routes/map.ts
@@ -21,6 +24,7 @@ symbols:
   - src/game/structZone.ts:zoneCast
   - src/game/structZone.ts:canInteract
 tests:
+  - test/integration/batchDec4.test.ts
   - test/integration/factory.test.ts
   - test/integration/mapDetails.test.ts
   - test/integration/zoneEntry.test.ts
@@ -32,6 +36,8 @@ tests:
 Migration 61 (2026-12-04) : plus de bonus généraux sur les structures ; tout effet passe par des sorts liés, appliqués à tous les personnages de la zone selon la portée choisie par le propriétaire.
 
 ## Business rules
+- (2026-12-04) Capitale de guilde (`kind = capital`, `data.guildCapital`, `data.guild_id` = guilde du bâtisseur / du propriétaire attribué ; refus sans guilde) : même interface que la capitale de race (atCapital), interaction pour les membres de cette guilde. Le propriétaire quitte la guilde ou en est exclu (POST /guilds/members/{id}/kick, rang « attribuer des rangs », jamais un Chef) → la capitale passe au Chef, qui reçoit son coffre (objets, ressources, or) dans la limite de ses emplacements et de son plafond d'or ; l'excédent est supprimé (game/guildCapital.ts).
+- Trajet déjà à portée (`travel`, stopAt) : aucun pas (avant : le personnage marchait sur la case de la structure qu'il bâtissait). Parchemin historique sur sa propre case : seulement si le type de ce genre est occupable. /map/area : `building_occupiable` (l'occupant s'affiche au sommet), `building_guild`.
 - (migration 65) Usines (`game/factory.ts`) : chaque heure, une structure posée à propriétaire récolte dans sa zone chaque ressource de `data.production` (quantité PAR CASE où elle se trouve : gisement — stock baissé — sinon terrain, illimité) vers SON stockage `stock`, limité à `storage_cap` unités (0 = rien) ; plein = arrêt. POST /buildings/{id}/collect (propriétaire, case voisine) : tout ou une ressource vers le sac, ce qui ne tient pas reste ; vide → 409. /state → `factory` (capacité, stock, récolte par ressource : par case, cases, par heure). L'ancienne production directe vers le propriétaire n'existe plus (`legacyBuildingProduction` gardée, inutilisée).
 - (2026-12-04) Interaction (fenêtre /state, /interact, activer, traverser, réparer) : PROPRIÉTAIRE SEUL (`ownerOnly`, 403) ; sans propriétaire : tous. La portée ne règle plus que les effets des sorts.
 - /map/{m}/area : `zone` (rayon) pour une structure à sorts liés (siens ou de son type) et `building_owner_race` (couleur du contour).

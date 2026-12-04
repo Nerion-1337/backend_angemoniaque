@@ -4,6 +4,10 @@ slug: spell-engine
 status: done
 updated: 2026-12-04
 files:
+  - src/routes/admin/core.ts
+  - src/game/timeShift.ts
+  - src/game/caps.ts
+  - src/game/shields.ts
   - src/routes/characters.ts
   - src/routes/admin/monsterDetails.ts
   - src/game/conditions.ts
@@ -15,6 +19,7 @@ symbols:
   - src/game/spellEffects.ts:pickTargets
   - src/game/spellTick.ts:hourlySpellEffects
 tests:
+  - test/integration/batchDec4.test.ts
   - test/integration/zoneEntry.test.ts
   - test/integration/spellsV2.test.ts
   - test/spellEffects.test.ts
@@ -25,6 +30,9 @@ Moteur de sorts paramétrable (`spells.effects`) : cible, portée, zone, camp vi
 modifications de caractéristiques ; et liens d'un sort avec des objets, bâtiments (et monstres) qui le rendent lançable ou passif.
 
 ## Business rules
+- (migration 66) Bouclier (`effects.shield = { max, regen }`, game/shields.ts) : posé sur la cible (renouvelé par le même sort) ; `applyDamage` fait encaisser les boucliers d'abord (le plus proche de l'échéance), le reste va aux PV ; régénération par heure, disparu à l'échéance du sort ; état public (`shield` : Intact / Entamé / Fissuré / Presque brisé, `shield_pct`) sur /map/area et /map/cell.
+- Fin d'un bonus « invocations max » / « pactes max » (expireBuffs) : les DERNIÈRES invocations / pactes au-delà du maximum disparaissent (game/caps.ts `enforceCaps`).
+- Admin « +1 h » (/admin/tick) : `shiftTime` recule d'une heure toutes les échéances (bonus, effets par heure, boucliers, invocations à durée, délais, activations, réapparitions, brûlure, pactes, rang temporaire, verrous) puis lance le tick ; `shiftTimeFor` : un seul personnage (tests).
 - (migration 64) Un même sort ne s'additionne pas sur une cible : une ligne spell_dots par (cible, sort), un nouveau coup RENOUVELLE le délai (et le montant). Lanceur sans personnage (structure sans propriétaire) : caster_id NULL. Effets v2 : avec une durée, `damage` / `heal` sont PAR HEURE (plus de conversion implicite en instantané).
 - GET /characters/{id} → `dots` : effets par heure en cours sur l'acteur (héros ou créature contrôlée) : nom du sort (prix d'un sort : son sort ; objet : « Prix d'un sort ou d'un objet »), damage_per_h, heal_per_h, left_s.
 - (2026-12-04, migration 63) Sorts v2 : plus de genre / dégâts / prix / « qui peut l'apprendre » (anciens sorts convertis en effets ; Golem d'Éther = type de monstre). Un sort sans effets n'a aucun effet (coûts payés).

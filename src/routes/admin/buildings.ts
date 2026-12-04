@@ -69,6 +69,10 @@ def(buildingRoutes, 'put', '/admin/content/buildings/{id}', Building.partial(), 
   const body = cur.type_id && !cur.is_type ? await instanceBody(pool, cur, b) : (({ inherit, ...o }) => o)(b as any);
   if (b.portal_to !== undefined) await linkPortal(cur, b.portal_to);
   const row = await safeUpdate('buildings', P(c, 'id'), pgArrays(body));
+  if (!row.is_type && row.kind === 'capital' && row.data?.guildCapital && row.owner_id && (b.owner_id !== undefined || b.data !== undefined)) {   // capitale de guilde : guilde de son propriétaire
+    const gid = await (await import('../../game/guildCapital.js')).guildOf(pool, row.owner_id);
+    await pool.query("UPDATE buildings SET data=jsonb_set(data,'{guild_id}',to_jsonb($2::int)), own_data=jsonb_set(own_data,'{guild_id}',to_jsonb($2::int)) WHERE id=$1", [row.id, gid]); row.data = { ...row.data, guild_id: gid };
+  }
   if (row.is_type) await propagate(pool, row.id, Object.keys(b));   // le type change : ses structures posées suivent (sauf valeurs individuelles)
   if (row?.kind === 'door') await syncGates(pool);   // monde / destination d'une porte changés
   await bumpContent(); await audit(c, 'building.update', 'building', P(c, 'id'), null, b);

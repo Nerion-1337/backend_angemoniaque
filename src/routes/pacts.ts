@@ -20,6 +20,8 @@ type Role = 'human_id' | 'ethereal_id';
 const roleOf = (ch: any): Role => (ch.race === 'human' ? 'human_id' : 'ethereal_id');
 async function specOf(db: any, ch: any) { return (await db.query('SELECT current_rank, max_pacts, pact_patron FROM specializations WHERE id=$1', [ch.specialization_id])).rows[0]; }
 /** Pactes simultanés : réglage du rang, sinon règle par défaut (demi-dieu qui propose : comme un Ange / Démon de son palier). */
+/** Maximum de pactes du personnage (rôle selon sa race) : utilisé par game/caps.ts. */
+export const maxPactsFor = (db: any, ch: any) => maxPactsOf(db, ch);
 async function maxPactsOf(db: any, ch: any, role: Role = roleOf(ch)) {
   const s = await specOf(db, ch);
   return (s.max_pacts ?? defaultMaxPacts(role === 'ethereal_id' && ch.race === 'human' ? 'angel' : ch.race, s.current_rank)) + (Number(ch.pact_cap) || 0);   // + bonus de sorts

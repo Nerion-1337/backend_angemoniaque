@@ -1,4 +1,4 @@
-import { def, router } from '../lib/route.js'; import { rarities } from '../game/rarities.js'; import { tx, pool, fail } from '../lib/db.js';
+import { def, router } from '../lib/route.js'; import { rarities } from '../game/rarities.js'; import { tx, pool, fail } from '../lib/db.js'; import { raceSvg, DATA_URL } from '../game/avatars.js';
 /**
  * Classement public (sans compte, comme le forum) : tous les personnages non bloqués, triés par rang puis XP (puis ancienneté).
  * Affiche pseudo, rang, race, guilde et la miniature de l'avatar (`has_portrait` ; image servie par `GET /ranking/portrait/{pseudo}`). Pagination `page` / `size` (25 par défaut, 100 max) ; `around=<pseudo>` ouvre la page
@@ -50,10 +50,18 @@ def(ranking, 'get', '/ranking/guild', null, c => tx(async db => {
     WHERE c.guild_id=$1 AND NOT c.blocked ORDER BY COALESCE(r.is_leader, false) DESC, r.sort_order NULLS LAST, c.pseudo`, [g.id])).rows;
   const { id, ...pub } = g; return { ...pub, members };
 }));
-/** Avatar d'un joueur (image publique du classement) : décodé de l'image enregistrée (data URL), mis en cache 5 min ; sinon 404. */
+/** Avatar d'un joueur (public) : son image, sinon l'avatar par défaut de sa race (admin), sinon l'avatar dessiné de la race ; 404 si inconnu. */
+const img = (c: any, m: RegExpExecArray) => c.body(Buffer.from(m[2], 'base64'), 200, { 'content-type': m[1], 'cache-control': 'public, max-age=300', 'x-content-type-options': 'nosniff' });
+const svg = (c: any, s: string) => c.body(s, 200, { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=300', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" });
 ranking.get('/ranking/portrait/:pseudo', async c => {
-  const { rows: [r] } = await pool.query('SELECT portrait FROM characters WHERE pseudo=$1 AND NOT blocked', [c.req.param('pseudo')]);
-  const m = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(r?.portrait ?? '');
-  if (!m) return c.body(null, 404);
-  return c.body(Buffer.from(m[2], 'base64'), 200, { 'content-type': m[1], 'cache-control': 'public, max-age=300', 'x-content-type-options': 'nosniff' });
+  const { rows: [r] } = await pool.query('SELECT c.portrait, c.race, rc.default_portrait, rc.color FROM characters c LEFT JOIN races rc ON rc.key=c.race WHERE c.pseudo=$1 AND NOT c.blocked', [c.req.param('pseudo')]);
+  if (!r) return c.body(null, 404);
+  const m = DATA_URL.exec(r.portrait ?? '') ?? DATA_URL.exec(r.default_portrait ?? '');
+  return m ? img(c, m) : svg(c, raceSvg(r.race, r.color));
+});
+/** Avatar par défaut d'une race (admin, aperçu ; personnages sans image). */
+ranking.get('/ranking/race-avatar/:race', async c => {
+  const { rows: [r] } = await pool.query('SELECT key, default_portrait, color FROM races WHERE key=$1', [c.req.param('race')]);
+  if (!r) return c.body(null, 404);
+  const m = DATA_URL.exec(r.default_portrait ?? ''); return m ? img(c, m) : svg(c, raceSvg(r.key, r.color));
 });

@@ -56,6 +56,7 @@ export async function templateOf(db: any, templateId: number) {
 /** Pose une structure de joueur depuis un modèle (`templateOf`) : rattachée au type (elle suivra ses modifications), au propriétaire. */
 export async function buildFrom(db: any, templateId: number, ownerId: number, mapId: number, x: number, y: number) {
   const { tpl, ty, ov, own, eff, data } = await templateOf(db, templateId), cols = [...INHERIT];
+  if (eff.kind === 'capital' && data?.guildCapital) { const gid = await (await import('./guildCapital.js')).guildOf(db, ownerId); data.guild_id = gid; (own as any).guild_id = gid; }   // capitale de guilde : la guilde du bâtisseur
   const { rows: [b] } = await db.query(`INSERT INTO buildings(name, owner_id, type_id, overrides, own_data, data, ${cols.join(',')}) VALUES ($1,$2,$3,$4,$5,$6, ${cols.map((_, i) => `$${i + 7}`).join(',')}) RETURNING id, name`,
     [tpl.name, ownerId, ty?.id ?? null, ov, JSON.stringify(own), JSON.stringify(data), ...cols.map(k => val(k, eff[k]))]);
   if (!tpl.is_type) await db.query("INSERT INTO entity_spells(kind,ref_id,spell_id,mode) SELECT 'building',$2,spell_id,mode FROM entity_spells WHERE kind='building' AND ref_id=$1", [tpl.id, b.id]);   // sorts propres du modèle posé ; ceux du type : SPELLS_OF

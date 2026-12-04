@@ -73,7 +73,8 @@ export async function travel(db: any, ch: any, a: any, target: { x: number; y: n
   const mp = a.mp, { rows: [m] } = await db.query('SELECT width w,height h FROM maps WHERE id=$1', [mp.map_id]);
   if (target.x < 0 || target.y < 0 || target.x >= m.w || target.y >= m.h) fail(409, 'Hors de la carte');
   const cells: { x: number; y: number }[] = []; let cost = 0, divine = 0, lava = false;
-  for (const c of walk({ x: mp.coord_x, y: mp.coord_y }, target)) { const t = terrain(c.x, c.y, mp.map_id), s = stepCost(t, a); if (!isFinite(s)) fail(409, blockedMsg(t.kind, a)); cells.push(c); cost += s; divine += tileOf(mp.map_id, t.kind)?.divine_energy_cost ?? 0; if (t.burn) lava = true;
+  const already = Math.max(Math.abs(mp.coord_x - target.x), Math.abs(mp.coord_y - target.y)) <= stopAt;   // déjà à portée : on ne bouge pas (avant : un pas sur la case visée)
+  if (!already) for (const c of walk({ x: mp.coord_x, y: mp.coord_y }, target)) { const t = terrain(c.x, c.y, mp.map_id), s = stepCost(t, a); if (!isFinite(s)) fail(409, blockedMsg(t.kind, a)); cells.push(c); cost += s; divine += tileOf(mp.map_id, t.kind)?.divine_energy_cost ?? 0; if (t.burn) lava = true;
     if (Math.max(Math.abs(c.x - target.x), Math.abs(c.y - target.y)) <= stopAt) break; }
   // couches (migration 46) : un volant passe au-dessus de ce qui est au sol et inversement ; les bâtiments bloquent les deux
   if (cells.length && (await db.query(`SELECT 1 FROM positions WHERE map_id=$1 AND ${BLOCKING} AND (building_id IS NOT NULL OR air=$3) AND (coord_x||','||coord_y)=ANY($2)`, [mp.map_id, cells.map(c => `${c.x},${c.y}`), actorAir(a)])).rowCount) fail(409, 'Chemin bloqué');
