@@ -38,7 +38,7 @@ const Building = z.object({
   recovery: z.number().int().min(0).max(1e9).optional(), repair: z.array(z.record(z.number().int().min(1).max(1e6))).max(10).optional(),
   /** Migration 61 : armure magique, rareté, portée par défaut et choix laissés au propriétaire, portail relié (structure posée). */
   magic_armor: z.number().int().min(0).max(1e6).optional(), rarity: z.enum(['commun', 'rare', 'epique', 'legendaire', 'divin']).optional(),
-  scope: z.enum(['race', 'self', 'guild', 'all']).optional(), scope_choices: z.array(z.enum(['race', 'self', 'guild', 'all'])).max(4).optional(), portal_to: z.number().int().nullable().optional(),
+  scope: z.enum(['race', 'guild', 'race_guild', 'self', 'all']).optional(), scope_choices: z.array(z.enum(['race', 'guild', 'race_guild', 'self', 'all'])).max(5).optional(), portal_to: z.number().int().nullable().optional(),
   is_type: z.boolean().optional(), model: z.string().regex(/^[a-z0-9_]{1,40}$/).nullable().optional(), icon: z.string().regex(/^[a-z0-9_]{1,40}$/).nullable().optional(), inherit: z.array(z.string().max(40)).max(40).optional()
 });
 def(buildingRoutes, 'get', '/admin/content/buildings', null, async c => {
@@ -116,7 +116,7 @@ def(buildingRoutes, 'get', '/admin/content/buildings/{id}/spells', null, async c
   `SELECT es.id, es.spell_id, es.mode, es.affects, s.name, s.effects, (es.ref_id=$1) own FROM entity_spells es JOIN spells s ON s.id=es.spell_id
    WHERE es.kind='building' AND (es.ref_id=$1 OR es.ref_id=(SELECT type_id FROM buildings WHERE id=$1)) ORDER BY (es.ref_id=$1) DESC, s.name`, [P(c, 'id')])).rows);
 /** Lien d'un sort à la structure : en continu / après activation, et qui il touche dans la zone (portée, les autres, tous). */
-def(buildingRoutes, 'put', '/admin/content/buildings/{id}/spells/{linkId}', z.object({ mode: z.enum(['passive', 'active']).optional(), affects: z.enum(['scope', 'others', 'all']).optional() }), async (c, b) => {
+def(buildingRoutes, 'put', '/admin/content/buildings/{id}/spells/{linkId}', z.object({ mode: z.enum(['passive', 'active']).optional(), affects: z.enum(['scope', 'others']).optional() }), async (c, b) => {
   const r = await pool.query("UPDATE entity_spells SET mode=COALESCE($3,mode), affects=COALESCE($4,affects) WHERE id=$1 AND kind='building' AND ref_id=$2 RETURNING *", [P(c, 'linkId'), P(c, 'id'), b.mode ?? null, b.affects ?? null]);
   if (!r.rowCount) fail(404, 'Lien inconnu');
   await bumpContent(); await audit(c, 'building.spell.update', 'building', P(c, 'id'), null, b); return r.rows[0];

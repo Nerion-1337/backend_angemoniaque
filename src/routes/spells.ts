@@ -1,5 +1,5 @@
 import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, fail, log, dist, posOf } from '../lib/db.js'; import { freeCell } from '../game/spawn.js'; import { castSummon, ride } from '../game/spellSummon.js'; import { bagRoom } from '../game/bag.js';
-import { actor, spend, spendDivine } from '../game/movement.js'; import { maxSummons } from '../game/stats.js'; import { terrain } from '../game/terrain.js'; import { targetAt, applyDamage } from '../game/combatlib.js'; import { applyArmor } from '../game/rules.js'; import { broadcast } from '../realtime/ws.js'; import { combatEvent } from '../lib/events.js'; import { Effects, hasEffects, pickTargets, applyEffects } from '../game/spellEffects.js'; import { loadTarget } from '../game/combatlib.js'; import { checkOccupantAttack, occupiableAt, attackAllowed } from '../game/buildingCell.js'; import { isHarmful } from '../game/spellEffects.js'; import { gainXp } from '../game/xp.js'; import { SPELLS_OF } from '../game/structTypes.js'; import { checkPeace, zoneAt, peaceMsg } from '../game/gates.js';
+import { actor, spend, spendDivine } from '../game/movement.js'; import { maxSummons } from '../game/stats.js'; import { terrain } from '../game/terrain.js'; import { targetAt, applyDamage } from '../game/combatlib.js'; import { applyArmor } from '../game/rules.js'; import { broadcast } from '../realtime/ws.js'; import { combatEvent } from '../lib/events.js'; import { Effects, pickTargets, applyEffects, isSelf, affectsTargets, allyCfgs } from '../game/spellEffects.js'; import { payCond } from '../game/conditions.js'; import { loadTarget } from '../game/combatlib.js'; import { checkOccupantAttack, occupiableAt, attackAllowed } from '../game/buildingCell.js'; import { isHarmful } from '../game/spellEffects.js'; import { gainXp } from '../game/xp.js'; import { SPELLS_OF } from '../game/structTypes.js'; import { checkPeace, zoneAt, peaceMsg } from '../game/gates.js';
 /** Sorts lançables : appris, liés (mode actif) à un objet ÉQUIPÉ ou à un bâtiment à soi (entity_spells), et capacités actives du
  *  type de monstre de l'invocation MONTÉE ou contrôlée (monster_spells, payées par elle). */
 const CASTABLE = `SELECT s.*, src.source FROM spells s JOIN (
@@ -29,68 +29,48 @@ async function useCooldown(db: any, me: any, sp: any) {
   if (Number(sp.cooldown_h) > 0) await db.query(`INSERT INTO spell_cooldowns(character_id,spell_id,ready_at) VALUES ($1,$2,now()+make_interval(secs => $3::numeric * 3600))
     ON CONFLICT (character_id,spell_id) DO UPDATE SET ready_at=EXCLUDED.ready_at`, [me.id, sp.id, sp.cooldown_h]);
 }
+/**
+ * Lancer un sort (moteur v2, migration 63) : délai de relance, conditions (prix du lanceur), énergie (et énergie divine), puis effets
+ * sur la case visée (portée ; portée 0 = soi-même), camp selon les alliés de la race du lanceur ; invocation sur la case choisie.
+ */
 def(spells, 'post', '/spells/cast', z.object({ characterId: z.number(), spellId: z.number(), x: z.number().int().optional(), y: z.number().int().optional(), ride: z.boolean().optional() }), (c, b) => tx(async db => {
   const me = await ownChar(db, c, b.characterId), a = await actor(db, me);
   const { rows: [sp] } = await db.query(`${CASTABLE} WHERE s.id=$2 ORDER BY (src.source LIKE 'capacité%') DESC LIMIT 1`, [me.id, b.spellId]); if (!sp) fail(404, 'Sort inconnu');
   await useCooldown(db, me, sp);   // annulé avec la transaction si le sort échoue
   // Capacité de l'invocation montée : payée par elle ; créature contrôlée : elle paie déjà tout (spend).
   const payer = String(sp.source).startsWith('capacité') && a.mount && !a.sm ? 'mount' : 'action';
-  await spendDivine(db, me, sp.divine_energy_cost ?? 0);   // énergie divine (admin, 0 par défaut) : toujours le personnage ; annulée avec la transaction si le sort échoue
-  if (hasEffects(sp.effects)) {   // moteur paramétrable (spells.effects) : cible, portée, zone, camp, dégâts, soin, durée, caractéristiques
-    const e = Effects.parse(sp.effects), from = { x: a.mp.coord_x, y: a.mp.coord_y };
-    if (e.summon && !e.damage && !e.heal && !e.dot && !e.stats.length) {   // invocation seule : aucune cible à choisir
-      await spend(db, me, a, sp.energy_cost, payer);
-      const what = await castSummon(db, me, a.mp, e.summon, sp.id, !!b.ride && !a.sm, { x: b.x, y: b.y }, e.range), xp = await gainXp(db, me.id, sp.xp_use ?? 0);
-      await log(db, me.id, `${sp.name} : ${what}`); broadcast(a.mp.map_id, { type: 'spell' });
-      return { ok: true, results: [{ target: me.pseudo, effect: what }], xp };
-    }
-    const center = e.target === 'self' ? from : { x: b.x ?? from.x, y: b.y ?? from.y };
-    if (e.target !== 'self' && Math.max(Math.abs(center.x - from.x), Math.abs(center.y - from.y)) > e.range) fail(409, `Cible hors de portée (${e.range} case(s) max)`);
+  const e = Effects.parse(sp.effects ?? {}), from = { x: a.mp.coord_x, y: a.mp.coord_y };
+  const self = isSelf(e), center = self ? from : { x: b.x ?? from.x, y: b.y ?? from.y };
+  if (!self && Math.max(Math.abs(center.x - from.x), Math.abs(center.y - from.y)) > Math.max(e.range, e.summon && !affectsTargets(e) ? 1 : 0)) fail(409, `Cible hors de portée (${e.range} case(s) max)`);
+  let targets: any[] = [];
+  if (affectsTargets(e)) {
     const r = e.target === 'area' ? e.radius : 0;
     const { rows: ps } = await db.query('SELECT * FROM positions WHERE map_id=$1 AND coord_x BETWEEN $2 AND $3 AND coord_y BETWEEN $4 AND $5 AND item_id IS NULL AND (character_id IS NOT NULL OR monsters_id IS NOT NULL OR summon_id IS NOT NULL)',
       [a.mp.map_id, center.x - r, center.x + r, center.y - r, center.y + r]);
     const all = (await Promise.all(ps.map((p: any) => loadTarget(db, p)))).filter(Boolean) as any[];
-    let targets = pickTargets(e, me, center, all, a.sm?.id);
-    if (isHarmful(e)) {   // personnages protégés par le bâtiment qu'ils occupent (occupant_attack.spell = faux)
+    targets = pickTargets(e, me, center, all, a.sm?.id, (await allyCfgs(db))[me.race]);
+    if (isHarmful(e)) {   // personnages protégés par le bâtiment qu'ils occupent ; zones de paix des structures
       const ok = []; for (const t of targets) { const bc = t.kind === 'character' && t.id !== me.id ? await occupiableAt(db, t.pos.map_id, t.pos.coord_x, t.pos.coord_y) : null; if (attackAllowed(bc, 'spell')) ok.push(t); }
       if (targets.length && !ok.length) fail(403, 'Cible protégée par un bâtiment contre les sorts');
-      targets = ok;
-    }
-    if (isHarmful(e)) {   // zones de paix des structures (migration 48) : lanceur dedans → refus ; cibles dedans épargnées
       const pz = await zoneAt(db, 'peace_radius', a.mp.map_id, a.mp.coord_x, a.mp.coord_y); if (pz) fail(403, peaceMsg('vous êtes', pz));
-      const ok = []; for (const t of targets) if ((t.kind === 'character' && t.id === me.id) || !(await zoneAt(db, 'peace_radius', a.mp.map_id, t.pos.coord_x, t.pos.coord_y, t.kind === 'building' ? t.id : 0))) ok.push(t);
-      if (targets.length && !ok.length) fail(403, 'Attaque annulée : la cible est dans une zone de non-combat');
-      targets = ok;
+      targets = []; for (const t of ok) if ((t.kind === 'character' && t.id === me.id) || !(await zoneAt(db, 'peace_radius', a.mp.map_id, t.pos.coord_x, t.pos.coord_y, t.kind === 'building' ? t.id : 0))) targets.push(t);
+      if (ok.length && !targets.length) fail(403, 'Attaque annulée : la cible est dans une zone de non-combat');
     }
-    if (!targets.length) fail(409, 'Aucune cible valable');
-    await spend(db, me, a, sp.energy_cost, payer);
-    const results = [];
-    for (const t of targets) results.push({ target: t.name, effect: await applyEffects(db, me, sp.id, e, t) });
-    if (e.summon) results.push({ target: me.pseudo, effect: await castSummon(db, me, a.mp, e.summon, sp.id, !!b.ride && !a.sm) });
-    // XP du sort (spells.xp_use) : une fois par lancer, pondérée par l'écart de rang avec la première cible autre que soi.
-    const xp = await gainXp(db, me.id, sp.xp_use ?? 0, targets.find(t => !(t.kind === 'character' && t.id === me.id)));
-    await log(db, me.id, `${sp.name} : ${results.map(x => `${x.target} ${x.effect}`).join(' ; ')}`.slice(0, 300));
-    for (const t of targets) broadcast(a.mp.map_id, combatEvent(t.id, false));
-    return { ok: true, results, xp };
+    if (!targets.length && !e.summon) fail(409, 'Aucune cible valable');
   }
-  const tx_ = b.x ?? a.mp.coord_x, ty = b.y ?? a.mp.coord_y, d = Math.max(Math.abs(tx_ - a.mp.coord_x), Math.abs(ty - a.mp.coord_y));
-  if (sp.kind === 'summon') {
-    if (d !== 1) fail(409, 'Choisissez une case adjacente'); const cap = await maxSummons(db, me), n = (await db.query('SELECT count(*)::int n FROM summons WHERE owner_id=$1', [me.id])).rows[0].n;
-    if (n >= cap) fail(409, `Limite d'invocations atteinte (${cap} max)`);
-    if (terrain(tx_, ty, a.mp.map_id).kind === 'deep' || await cellTaken(db, a.mp.map_id, tx_, ty, false)) fail(409, 'Case occupée');
-    await spend(db, me, a, sp.energy_cost, payer);
-    const { rows: [s] } = await db.query(`INSERT INTO summons(owner_id,name,hp_current,hp_max,energy_current,energy_max,recovery,see,strength,agility,armor,damage) VALUES ($1,'Golem d’Éther',280,280,75,75,5,4,14,8,10,14) RETURNING id`, [me.id]);
-    await db.query('INSERT INTO positions(map_id,coord_x,coord_y,summon_id) VALUES ($1,$2,$3,$4)', [a.mp.map_id, tx_, ty, s.id]);
-  } else if (sp.kind === 'summon_cap') { await spend(db, me, a, sp.energy_cost, payer); await db.query('UPDATE characters SET summon_cap=summon_cap+1 WHERE id=$1', [me.id]); }
-  else if (sp.kind === 'buff') { await spend(db, me, a, sp.energy_cost, payer);
-    for (const stat of ['strength', 'agility']) { await db.query(`UPDATE characters SET ${stat}=${stat}+4 WHERE id=$1`, [me.id]); await db.query("INSERT INTO temp_buffs(character_id,stat,delta,source,expires_at) VALUES ($1,$2,4,$3,now()+interval '1 hour')", [me.id, stat, `spell:${sp.id}`]); } }
-  else if (sp.kind === 'attack') {
-    if (d > 4) fail(409, 'Cible hors de portée (4 cases max)'); const t = await targetAt(db, a.mp.map_id, tx_, ty); if (!t) fail(409, 'Aucune cible sur cette case'); if (t.kind === 'character' && t.id === me.id) fail(400, 'Cible invalide'); await checkOccupantAttack(db, t, 'spell');
-    await checkPeace(db, a.mp.map_id, { x: a.mp.coord_x, y: a.mp.coord_y }, { x: tx_, y: ty });
-    await spend(db, me, a, sp.energy_cost, payer); const dmg = applyArmor(sp.damage, t.magicArmor), r = await applyDamage(db, t, dmg, me.id); const xp = await gainXp(db, me.id, sp.xp_use ?? 0, t); await log(db, me.id, `${sp.name} sur ${t.name} : -${dmg} PV`); broadcast(a.mp.map_id, combatEvent(t.id, r.killed)); return { ok: true, dmg, killed: r.killed, xp };
-  }
-  const xp = await gainXp(db, me.id, sp.xp_use ?? 0);
-  await log(db, me.id, `Sort lancé : ${sp.name}`); broadcast(a.mp.map_id, { type: 'spell' }); return { ok: true, xp };
+  const paid = await payCond(db, me, sp.conditions, `spell:${sp.id}`, sp.name);   // conditions : prix du lanceur (ressources, objets, PV, caractéristiques)
+  await spendDivine(db, me, sp.divine_energy_cost ?? 0);   // énergie divine : toujours le personnage
+  await spend(db, me, a, sp.energy_cost, payer);
+  const results: any[] = [];
+  for (const t of targets) results.push({ target: t.name, effect: await applyEffects(db, me, sp.id, e, t) });
+  if (e.summon) results.push({ target: me.pseudo, effect: await castSummon(db, me, a.mp, { ...e.summon, durationH: e.durationH }, sp.id, !!b.ride && !a.sm, affectsTargets(e) ? undefined : { x: b.x, y: b.y }, e.range) });
+  if (!affectsTargets(e) && !e.summon) results.push({ target: me.pseudo, effect: 'aucun effet' });
+  // XP du sort (spells.xp_use) : une fois par lancer, pondérée par l'écart de rang avec la première cible autre que soi.
+  const xp = await gainXp(db, me.id, sp.xp_use ?? 0, targets.find(t => !(t.kind === 'character' && t.id === me.id)));
+  await log(db, me.id, `${sp.name} : ${results.map(x => `${x.target} ${x.effect}`).join(' ; ')}${paid ? ` (prix : ${paid})` : ''}`.slice(0, 300));
+  for (const t of targets) broadcast(a.mp.map_id, combatEvent(t.id, false));
+  if (e.summon || !targets.length) broadcast(a.mp.map_id, { type: 'spell' });
+  return { ok: true, results, xp, paid: paid || undefined };
 }));
 def(spells, 'get', '/summons/{characterId}', null, c => tx(async db => { const me = await ownChar(db, c, P(c, 'characterId'));
   return (await db.query(`SELECT s.*, p.coord_x x, p.coord_y y, (s.id=$2) controlled, (s.id=$3) ridden, (s.recalled_at IS NOT NULL) reserve, COALESCE(t.mountable, false) mountable

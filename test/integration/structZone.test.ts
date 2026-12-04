@@ -55,16 +55,17 @@ describe.skipIf(!process.env.DATABASE_URL)('Zone et portée des structures, port
     await call(`/buildings/${T.b}/scope`, { characterId: T.o, scope: 'guild' }, T.otk, 'PUT');
   });
 
-  test('activation : réservée à la portée ; ses sorts « après activation » touchent toute la zone', async () => {
+  test('activation : réservée à la portée ; ses sorts « après activation » touchent les alliés dans la zone', async () => {
     const heal = await call('/admin/content/spells', { name: `Source${s}`, kind: 'engine', energyCost: 0, shop: false, effects: { target: 'single', heal: 40 } }, T.adm);
-    await call(`/admin/content/spells/${heal.j.id}/links`, { kind: 'building', refId: T.b, mode: 'active', affects: 'all' }, T.adm);
+    await call(`/admin/content/spells/${heal.j.id}/links`, { kind: 'building', refId: T.b, mode: 'active', affects: 'scope' }, T.adm);
     await call(`/admin/content/buildings/${T.b}`, { activations: [{ kind: 'gold', qty: 1, hours: 1 }] }, T.adm, 'PUT');
     await pool.query('UPDATE characters SET gold=10, hp_current=50 WHERE id = ANY($1)', [[T.o, T.g, T.r, T.d]]);
     await put(T.r, T.c.x + 1, T.c.y + 1);
     expect((await call(`/buildings/${T.b}/activate`, { characterId: T.r, element: 0 }, T.rtk)).status).toBe(403);   // hors portée (guilde)
     const r = await call(`/buildings/${T.b}/activate`, { characterId: T.g, element: 0 }, T.gtk); expect(r.status, JSON.stringify(r.j)).toBe(200);
     const hp = Object.fromEntries((await pool.query('SELECT id, hp_current FROM characters WHERE id = ANY($1)', [[T.o, T.g, T.r, T.d]])).rows.map((x: any) => [x.id, x.hp_current]));
-    for (const k of ['o', 'g', 'r', 'd']) expect(hp[T[k]], k).toBe(90);   // tous dans la zone (sort lié « tous »)
+    for (const k of ['o', 'g']) expect(hp[T[k]], k).toBe(90);   // alliés du propriétaire (sa guilde) dans la zone
+    for (const k of ['r', 'd']) expect(hp[T[k]], k).toBe(50);   // les autres : non (sort lié aux alliés)
   });
 
   test('portails reliés (réciproque) : on traverse vers une case à côté de l\'autre ; structure : armure magique', async () => {

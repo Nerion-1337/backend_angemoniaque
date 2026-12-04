@@ -1,10 +1,13 @@
-import { assertRarity } from '../../game/rarities.js';
+import { assertRarity } from '../../game/rarities.js'; import { Cond } from '../../game/conditions.js';
 import { def, router, z, P } from '../../lib/route.js'; import { pool, fail } from '../../lib/db.js';
 import { audit } from '../../lib/audit.js'; import { bumpContent, divineCap } from '../../game/content.js';
 import { safeInsert, safeUpdate, requireRow, extras, USABLE_KINDS } from './common.js';
 export const itemRoutes = router();
 const Item = z.object({
   name: z.string().max(80), slot: z.string().max(30).optional(),
+  /** Migration 63 : plafond (nombre ou % des personnages qui le détiennent) ; conditions d'utilisation / d'équipement (prix payé). */
+  cap_mode: z.enum(['none', 'count', 'percent']).optional(), cap_value: z.number().min(0).max(1e9).nullable().optional(),
+  conditions: z.union([z.object({}).strict(), Cond]).optional(),
   /** Libre : les anciennes données conservent leurs valeurs (l'UI admin propose les 5
    *  RARITIES) ; les nouveaux sorts (colonne fraîche) sont bornés par l'enum. */
   rarity: z.string().max(20).optional(),

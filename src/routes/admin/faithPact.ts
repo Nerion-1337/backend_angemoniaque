@@ -68,12 +68,17 @@ def(faithPactRoutes, 'put', '/admin/content/pact-limits/{id}', z.object({ maxPac
 
 /** Règles générales (migration 48) : perte à la mort (% de l'XP non dépensée et de l'or porté) et bonus des portes ouvertes par camp. */
 const Rules = z.object({ death_loss_pct: z.number().min(0).max(100), gate_bonus: GateBonus, map_players: z.array(z.string().max(40)).max(20).optional(),
-  equip_lock_h: z.number().min(0).max(720).optional(), summon_equip_lock_h: z.number().min(0).max(720).optional() });   // délais de changement d'équipement (h)
+  equip_lock_h: z.number().min(0).max(720).optional(), summon_equip_lock_h: z.number().min(0).max(720).optional(),
+  /** Alliés par race (migration 63) : races alliées (elle-même comprise si cochée) et membres de la même guilde. */
+  allies: z.record(z.object({ races: z.array(z.string().max(40)).max(20), guild: z.boolean() })).optional() });   // délais de changement d'équipement (h)
 def(faithPactRoutes, 'get', '/admin/content/rules', null, async () => ({ death_loss_pct: Number((await cfgAll()).death_loss_pct ?? 25), gate_bonus: await gateBonus(), stats: STATS,
-  map_players: (await cfgAll()).map_players ?? [], equip_lock_h: await equipLockH('character'), summon_equip_lock_h: await equipLockH('summon'), races: (await pool.query('SELECT key, name FROM races ORDER BY id')).rows }));
+  map_players: (await cfgAll()).map_players ?? [], equip_lock_h: await equipLockH('character'), summon_equip_lock_h: await equipLockH('summon'), races: (await pool.query('SELECT key, name, allies FROM races ORDER BY id')).rows }));
 def(faithPactRoutes, 'put', '/admin/content/rules', Rules, async (c, b) => {
   await saveCfg('death_loss_pct', b.death_loss_pct); await saveCfg('gate_bonus', b.gate_bonus); if (b.map_players) await saveCfg('map_players', [...new Set(b.map_players)]);
   for (const k of ['equip_lock_h', 'summon_equip_lock_h'] as const) if (b[k] !== undefined) await saveCfg(k, b[k]);
+  if (b.allies) { const keys = (await pool.query('SELECT key FROM races')).rows.map((r: any) => r.key);
+    for (const [k, v] of Object.entries(b.allies) as [string, { races: string[]; guild: boolean }][]) { if (!keys.includes(k) || v.races.some(r => !keys.includes(r))) fail(400, `Race inconnue : ${k}`);
+      await pool.query('UPDATE races SET allies=$2 WHERE key=$1', [k, JSON.stringify({ races: [...new Set(v.races)], guild: v.guild })]); } }
   await bumpContent();
   await tx(async db => { await expireBuffs(db, "source LIKE 'gate:%'"); await syncGates(db); });   // nouveaux bonus appliqués aussitôt
   await audit(c, 'config.rules', 'config', undefined, null, b); return b;

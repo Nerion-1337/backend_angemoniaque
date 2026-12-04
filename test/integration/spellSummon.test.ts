@@ -49,7 +49,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Invocations et sorts déclenchés pa
     expect((await learnCast(await spell('Bâtir', { target: 'self', summon: { kind: 'building', refId: T.bld } }))).status).toBe(200);
     expect((await pool.query('SELECT 1 FROM buildings b JOIN positions p ON p.building_id=b.id WHERE b.owner_id=$1 AND b.name=$2', [T.c, `Autel${s}`])).rowCount).toBe(1);
     await expire();
-    expect((await pool.query('SELECT 1 FROM summons WHERE id=$1', [sm[0].id])).rowCount).toBe(0);   // monstre temporaire parti
+    expect((await pool.query('SELECT 1 FROM summons s WHERE s.id=$1 AND s.recalled_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM positions p WHERE p.summon_id=s.id)', [sm[0].id])).rowCount).toBe(1);   // monstre temporaire : rappelé (en réserve), pas supprimé (migration 63)
     expect((await pool.query('SELECT 1 FROM buildings WHERE owner_id=$1', [T.c])).rowCount).toBe(1);  // bâtiment permanent resté
   });
 

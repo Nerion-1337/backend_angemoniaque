@@ -1,4 +1,4 @@
-import { OpenAPIHono } from '@hono/zod-openapi'; import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, posOf, fail, log, dist } from '../lib/db.js';
+import { OpenAPIHono } from '@hono/zod-openapi'; import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, posOf, fail, log, dist } from '../lib/db.js'; import { checkCap } from '../game/conditions.js';
 import { cfgNum } from '../game/content.js'; import { bagRoom, bagState, chestState, resStacks, extraSlots } from '../game/bag.js'; import { resName } from '../game/deposits.js';
 import { ITEM_CAT } from '../game/bag.js';
 export const market = router();
@@ -45,6 +45,7 @@ def(market, 'post', '/shop/map-upgrade', z.object({ characterId: z.number() }), 
 def(market, 'post', '/shop/buy', z.object({ characterId: z.number(), itemId: z.number() }), (c, b) => tx(async db => {
   const me = await ownChar(db, c, b.characterId); await atCapital(db, me);
   const { rows: [it] } = await db.query(`SELECT * FROM items WHERE id=$2 AND ${FOR_RACE}`, [me.race, b.itemId]); if (!it) fail(404, 'Article introuvable');
+  await checkCap(db, 'item', it.id, me.id);   // plafond de détenteurs (migration 63)
   if (it.shop_stock <= 0) fail(409, 'Réserve de la faction épuisée'); if (me.gold < it.price) fail(409, 'Or insuffisant'); if (await bagRoom(db, me.id) <= 0) fail(409, 'Inventaire plein');
   await db.query('UPDATE items SET shop_stock=shop_stock-1 WHERE id=$1', [it.id]); await db.query('UPDATE characters SET gold=gold-$2 WHERE id=$1', [me.id, it.price]); await db.query('INSERT INTO character_items(character_id,item_id) VALUES ($1,$2)', [me.id, it.id]); return { ok: true };
 }));
@@ -75,7 +76,7 @@ def(market, 'post', '/market/{id}/buy', z.object({ characterId: z.number() }), (
   if (l.kind === 'resource') {   // place dans le sac : piles de la ressource
     const bag = await bagState(db, me.id); if (bag.used + extraSlots(bag.resources, l.res_key, l.qty, bag.st) > bag.size) fail(409, 'Sac plein');
     await db.query('UPDATE characters SET resources=jsonb_set(COALESCE(resources, \'{}\'), ARRAY[$2::text], to_jsonb(COALESCE((resources->>$2)::int,0) + $3)) WHERE id=$1', [me.id, l.res_key, l.qty]);
-  } else if (l.kind === 'item') { if (await bagRoom(db, me.id) <= 0) fail(409, 'Sac plein'); await db.query('INSERT INTO character_items(character_id,item_id) VALUES ($1,$2)', [me.id, l.ref_id]); }
+  } else if (l.kind === 'item') { await checkCap(db, 'item', l.ref_id, me.id); if (await bagRoom(db, me.id) <= 0) fail(409, 'Sac plein'); await db.query('INSERT INTO character_items(character_id,item_id) VALUES ($1,$2)', [me.id, l.ref_id]); }
   else fail(409, 'Annonce invalide');
   await db.query('UPDATE characters SET gold=gold-$2 WHERE id=$1', [me.id, l.price]); await db.query('UPDATE characters SET gold=gold+$2 WHERE id=$1', [l.seller_id, l.price]);
   await db.query('UPDATE market_listings SET sold=true WHERE id=$1', [l.id]); await log(db, me.id, `Achat marketplace #${l.id}`); return { ok: true };

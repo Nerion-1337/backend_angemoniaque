@@ -22,7 +22,7 @@ async function specOf(db: any, ch: any) { return (await db.query('SELECT current
 /** Pactes simultanés : réglage du rang, sinon règle par défaut (demi-dieu qui propose : comme un Ange / Démon de son palier). */
 async function maxPactsOf(db: any, ch: any, role: Role = roleOf(ch)) {
   const s = await specOf(db, ch);
-  return s.max_pacts ?? defaultMaxPacts(role === 'ethereal_id' && ch.race === 'human' ? 'angel' : ch.race, s.current_rank);
+  return (s.max_pacts ?? defaultMaxPacts(role === 'ethereal_id' && ch.race === 'human' ? 'angel' : ch.race, s.current_rank)) + (Number(ch.pact_cap) || 0);   // + bonus de sorts
 }
 /** Compositions encore attribuables par cet Ange / Démon (hors pacte `except`), dans l'ordre. */
 async function freeTiers(db: any, etherealId: number, except = 0) {

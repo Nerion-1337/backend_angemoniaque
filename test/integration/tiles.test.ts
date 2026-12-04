@@ -54,7 +54,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Admin « Cases » (types de case)', 
   });
 
   test('sort passif : malus retire ses dégâts en PV à chaque tick (min. 1), bonus les rend (max. PV max)', async () => {
-    const sp = await call('/admin/content/spells', { name: `Givre ${s}`, kind: 'malus', damage: 7, rarity: 'commun' }, T.adm); expect(sp.status, JSON.stringify(sp.j)).toBe(200); T.spell = sp.j.id;
+    const sp = await call('/admin/content/spells', { name: `Givre ${s}`, rarity: 'commun', effects: { damage: 7 } }, T.adm); expect(sp.status, JSON.stringify(sp.j)).toBe(200); T.spell = sp.j.id;
     const { rows: [p] } = await pool.query('SELECT coord_x x, coord_y y FROM positions WHERE character_id=$1', [T.cid]);
     const kind = terrain(p.x, p.y, 1).kind, before = tile(1, kind); T.touched = [...(T.touched ?? []), before];
     await pool.query('UPDATE characters SET hp_current=50, hp_max=GREATEST(hp_max,100) WHERE id=$1', [T.cid]);

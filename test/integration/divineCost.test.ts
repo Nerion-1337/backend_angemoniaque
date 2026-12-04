@@ -18,9 +18,9 @@ describe.skipIf(!process.env.DATABASE_URL)('Coût en énergie divine', () => {
   });
 
   test('sort : 0 par défaut ; coût fixé → refusé sans énergie divine, sinon débité', async () => {
-    const free = await call('/admin/content/spells', { name: `Ferveur ${s}`, kind: 'summon_cap', energyCost: 0 }, T.adm);
+    const free = await call('/admin/content/spells', { name: `Ferveur ${s}`, energyCost: 0, effects: { target: 'single', range: 0, stats: [{ stat: 'summon_cap', value: 1 }] } }, T.adm);
     expect(free.j.divine_energy_cost).toBe(0);
-    const sp = await call('/admin/content/spells', { name: `Grâce ${s}`, kind: 'summon_cap', energyCost: 0, divineEnergyCost: 5 }, T.adm);
+    const sp = await call('/admin/content/spells', { name: `Grâce ${s}`, energyCost: 0, divineEnergyCost: 5, effects: { target: 'single', range: 0, stats: [{ stat: 'summon_cap', value: 1 }] } }, T.adm);
     expect(sp.status, JSON.stringify(sp.j)).toBe(200); expect(sp.j.divine_energy_cost).toBe(5);
     await call(`/admin/players/${T.c}/grant`, { kind: 'spell', refId: sp.j.id }, T.adm);
     await pool.query('UPDATE characters SET divine_energy_current=3 WHERE id=$1', [T.c]);

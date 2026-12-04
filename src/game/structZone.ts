@@ -1,4 +1,4 @@
-import { Effects, POOLS, applyEffects, isHarmful } from './spellEffects.js'; import { attackAllowed, occupiableAt } from './buildingCell.js';
+import { Effects, POOLS, applyEffects, isHarmful, affectsTargets } from './spellEffects.js'; import { attackAllowed, occupiableAt } from './buildingCell.js';
 import { loadTarget, type Target } from './combatlib.js'; import { zoneAt } from './gates.js'; import { SPELLS_OF } from './structTypes.js';
 /**
  * Zone d'une structure (2026-12-04, migration 61) : tout effet d'une structure passe par ses sorts liés (plus de bonus généraux).
@@ -12,8 +12,8 @@ import { loadTarget, type Target } from './combatlib.js'; import { zoneAt } from
  * - Sort APRÈS ACTIVATION (`active`) : tous ses effets, à l'activation, sur la zone (au moins les cases voisines, où se tient
  *   l'activateur) (`zoneCast`).
  */
-export const SCOPES = ['race', 'self', 'guild', 'all'] as const;
-export const AFFECTS = ['scope', 'others', 'all'] as const;
+export const SCOPES = ['race', 'guild', 'race_guild', 'self', 'all'] as const;
+export const AFFECTS = ['scope', 'others'] as const;
 export type Aud = { ownerId: number | null; race: string | null; guild: number | null; scope: string };
 export const AURA_STATS = ['armor', 'magic_armor', 'see', 'range', 'strength', 'agility'] as const;
 /** Bénéficiaires d'une structure (pure) : la cible fait-elle partie de sa portée ? */
@@ -23,16 +23,18 @@ export function inScope(aud: Aud, t: { kind: string; id: number; row: any }) {
   if (aud.ownerId != null && t.id === aud.ownerId) return true;
   if (aud.scope === 'all') return true;
   if (aud.scope === 'self') return false;
-  if (aud.scope === 'guild') return aud.guild != null && t.row.guild_id === aud.guild;
+  const guild = aud.guild != null && t.row.guild_id === aud.guild;
+  if (aud.scope === 'guild') return guild;
+  if (aud.scope === 'race_guild') return guild || aud.race == null || t.row.race === aud.race;
   return aud.race == null || t.row.race === aud.race;   // race (structure sans propriétaire ni race : tous)
 }
 /** Le sort lié touche-t-il cette cible ? (pure) */
-export const affected = (affects: string, scoped: boolean) => affects === 'all' || (affects === 'others' ? !scoped : scoped);
+export const affected = (affects: string, scoped: boolean) => (affects === 'others' ? !scoped : scoped);
 /** Bénéficiaires d'une ligne (structure + propriétaire joint : orace, oguild). */
 export const audOf = (r: any): Aud => ({ ownerId: r.owner_id ?? null, race: r.owner_id ? r.orace ?? null : r.data?.race ?? r.brace ?? null, guild: r.oguild ?? null, scope: r.owner_id ? r.scope ?? 'race' : r.data?.race || r.brace ? 'race' : 'all' });
 /** Libellés (interface, journal). */
-export const SCOPE_LABEL: Record<string, string> = { race: 'sa race', self: 'lui seul', guild: 'sa guilde', all: 'tout le monde' };
-export const AFFECTS_LABEL: Record<string, string> = { scope: 'la portée choisie', others: 'les autres', all: 'tout le monde' };
+export const SCOPE_LABEL: Record<string, string> = { race: 'sa race', guild: 'sa guilde', race_guild: 'sa race et sa guilde', self: 'lui seul', all: 'tout le monde' };
+export const AFFECTS_LABEL: Record<string, string> = { scope: 'les alliés du propriétaire', others: 'tous les autres' };
 
 const LINKS = (mode: string, where: string) => `SELECT b.id, b.name, b.owner_id, b.scope, b.data->>'race' brace, b.bonus_radius, oc.race orace, oc.guild_id oguild,
     p.map_id, p.coord_x x, p.coord_y y, es.affects, s.id spell_id, s.name spell_name, s.effects
@@ -48,7 +50,8 @@ export async function auras(db: any, mapId: number, x: number, y: number, who?: 
   const sums: Record<string, number> = Object.fromEntries(AURA_STATS.map(k => [k, 0])), parts: Record<string, { label: string; value: number; kind: string }[]> = {};
   for (const r of rows) {
     const e = Effects.safeParse(r.effects ?? {}); if (!e.success) continue;
-    const scoped = who ? inScope(audOf(r), { kind: 'character', id: who.id, row: who }) : false;
+    const w = who ?? { id: -1, race: null, guild_id: null };   // sans personnage : un inconnu (dans la portée seulement si elle couvre tout le monde)
+    const scoped = inScope(audOf(r), { kind: 'character', id: w.id, row: w });
     if (!affected(r.affects, scoped)) continue;
     for (const s of e.data.stats) if ((AURA_STATS as readonly string[]).includes(s.stat) && s.value) {
       sums[s.stat] += s.value; (parts[s.stat] ??= []).push({ label: `${r.name} (${r.spell_name})`, value: s.value, kind: 'building' });
@@ -77,8 +80,9 @@ export async function hourlyZoneSpells(db: any) {
   let n = 0;
   for (const r of rows) {
     const p = Effects.safeParse(r.effects ?? {}); if (!p.success) continue;
-    const e = { ...p.data, stats: p.data.stats.filter(s => POOLS[s.stat]), durationH: 0, summon: null };
-    if (!e.damage && !e.heal && !e.dot && !e.stats.length) continue;
+    // chaque heure : dégâts / soin de base (par heure) et réserves ; les caractéristiques sont des auras, l'instantané vaut à l'activation
+    const e = { ...p.data, stats: p.data.stats.filter(s => POOLS[s.stat]), durationH: 0, instantDamage: 0, instantHeal: 0, summon: null };
+    if (!e.damage && !e.heal && !e.stats.length) continue;
     const caster = { id: r.owner_id ?? 0, race: r.orace ?? r.brace ?? '' };
     for (const t of await zoneTargets(db, r)) {
       if (await spared(db, e, t)) continue;
@@ -93,10 +97,10 @@ export async function zoneCast(db: any, buildingId: number, activator: any) {
   const results: { spell: string; target: string; effect: string }[] = [], summons: { spell: string; summon: any }[] = [];
   for (const r of rows) {
     const p = Effects.safeParse(r.effects ?? {}); if (!p.success || !Object.keys(r.effects ?? {}).length) continue;
-    if (p.data.damage || p.data.heal || p.data.dot || p.data.stats.length)
+    if (affectsTargets(p.data))
       // au moins les cases voisines : l'activateur y est
       for (const t of await zoneTargets(db, r, 1)) if (!(await spared(db, p.data, t))) results.push({ spell: r.spell_name, target: t.name, effect: await applyEffects(db, activator, r.spell_id, p.data, t) });
-    if (p.data.summon) summons.push({ spell: r.spell_name, summon: p.data.summon });
+    if (p.data.summon) summons.push({ spell: r.spell_name, summon: { ...p.data.summon, durationH: p.data.durationH } });   // durée du sort : rappelée à l'échéance
   }
   return { results, summons };
 }

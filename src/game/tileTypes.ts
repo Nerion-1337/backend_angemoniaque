@@ -14,7 +14,7 @@ const key = (mapId: number, kind: string) => `${mapId}:${kind}`;
 export async function loadTiles(force = false): Promise<Map<string, TileType>> {
   if (!force && cache && Date.now() - at < TTL) return cache;
   try {
-    const { rows } = await pool.query(`SELECT t.*, s.name spell_name, s.damage spell_damage FROM tile_types t LEFT JOIN spells s ON s.id=t.spell_id`);
+    const { rows } = await pool.query(`SELECT t.*, s.name spell_name, COALESCE(NULLIF((s.effects->>'damage')::int, 0), NULLIF((s.effects->>'instantDamage')::int, 0), s.damage) spell_damage FROM tile_types t LEFT JOIN spells s ON s.id=t.spell_id`);
     cache = new Map(rows.map((r: TileType) => [key(r.map_id, r.kind), r]));
   } catch (e: any) {
     if (!warned) { console.warn('tile_types indisponible, coûts par défaut :', e.message); warned = true; }

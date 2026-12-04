@@ -1,6 +1,6 @@
 import { RarityKey, assertRarity } from '../../game/rarities.js';
 import { def, router, z, P } from '../../lib/route.js'; import { pool, fail } from '../../lib/db.js';
-import { Effects } from '../../game/spellEffects.js';
+import { Effects } from '../../game/spellEffects.js'; import { Cond } from '../../game/conditions.js';
 import { audit } from '../../lib/audit.js'; import { bumpContent } from '../../game/content.js';
 import { USABLE_KINDS } from './common.js'; import { GROUP, MONSTER_SLOTS } from '../inventory.js';
 /**
@@ -10,22 +10,22 @@ import { USABLE_KINDS } from './common.js'; import { GROUP, MONSTER_SLOTS } from
  * fusionnées ici), et parties du corps équipables par type (7 slots, style personnage).
  */
 export const spellRoutes = router();
+/**
+ * Sort v2 (migration 63) : nom, description, rareté, plafond (nombre ou % des personnages qui le maîtrisent), XP par lancer, coûts
+ * (énergie, énergie divine), délai de relance, effets (moteur v2) et conditions (prix du lanceur). Plus de genre, dégâts, prix ni
+ * « qui peut l'apprendre » (réglé sur le parchemin) ; ces anciens champs sont ignorés.
+ */
 const Spell = z.object({
-  name: z.string().max(80), kind: z.string().max(20).optional(),
+  name: z.string().max(80), description: z.string().max(400).optional(),
   rarity: RarityKey.optional(),
-  /** Qui peut apprendre ce sort (sous-ensemble des 6 kinds ; vide = tout le monde). */
-  usableBy: z.array(z.enum(USABLE_KINDS)).max(6).optional(),
+  capMode: z.enum(['none', 'count', 'percent']).optional(), capValue: z.number().min(0).max(1e9).nullable().optional(),
   energyCost: z.number().int().min(0).optional(),
   /** Énergie divine exigée en plus (0 par défaut), payée par le personnage (migration 42). */
   divineEnergyCost: z.number().int().min(0).max(1e6).optional(),
   /** Délai avant de pouvoir relancer le sort, en heures (décimales permises ; 0 = aucun), par lanceur (migration 43). */
   cooldownH: z.number().min(0).max(8760).optional(),
-  damage: z.number().int().optional(), description: z.string().max(400).optional(),
-  price: z.number().int().min(0).optional(), durationH: z.number().int().min(0).optional(),
-  /** Boutique de l'hôtel de ville : en vente ou non, et pour quelles races ([] = toutes). */
-  shop: z.boolean().optional(), shopRaces: z.array(z.string().max(40)).max(20).optional(),
-  /** Moteur de sorts (lot 2) : cible, portée, zone, camp, dégâts, soin, durée, caractéristiques. {} = sort historique. */
-  effects: z.union([Effects, z.object({}).strict()]).optional(),
+  /** Effets ({} = aucun) ; conditions (prix du lanceur). */
+  effects: z.union([z.object({}).strict(), Effects]).optional(), conditions: z.union([z.object({}).strict(), Cond]).optional(),
   /** XP gagnée par le lanceur à chaque lancer réussi (migration 35), pondérée par l'écart de rang avec la cible. */
   xpUse: z.number().int().min(0).max(1e6).optional()
 });
@@ -34,7 +34,7 @@ const SUMMON_SQL: Record<string, string> = { monster: 'SELECT 1 FROM monsters WH
 async function checkSummon(e: any) {
   if (e?.summon && !(await pool.query(SUMMON_SQL[e.summon.kind], [e.summon.refId])).rowCount) fail(404, 'Élément à invoquer inconnu');
 }
-const usable = (b: any) => b.usableBy !== undefined ? { ...b, usable_by: JSON.stringify(b.usableBy) } : b;
+const capOf = (b: any) => (b.capMode === 'none' ? null : b.capValue ?? null);
 def(spellRoutes, 'get', '/admin/content/spells', null, async c => {
   const q = c.req.query('q'), rarity = c.req.query('rarity');
   const where: string[] = [], args: any[] = [];
@@ -51,27 +51,23 @@ def(spellRoutes, 'post', '/admin/content/spells', Spell, async (c, b) => {
   await assertRarity(b.rarity);
   await checkSummon(b.effects);
   const { rows: [row] } = await pool.query(
-    `INSERT INTO spells(name,kind,energy_cost,damage,description,price,duration_h,rarity,usable_by,shop,shop_races,effects,xp_use,divine_energy_cost,cooldown_h)
-     VALUES ($1,$2,COALESCE($3,10),$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`,
-    [b.name, b.kind ?? null, b.energyCost ?? null, b.damage ?? null, b.description ?? null, b.price ?? null,
-     b.durationH ?? null, b.rarity ?? 'commun', JSON.stringify(b.usableBy ?? []), b.shop ?? true, JSON.stringify(b.shopRaces ?? []), JSON.stringify(b.effects ?? {}), b.xpUse ?? 0, b.divineEnergyCost ?? 0, b.cooldownH ?? 0]);
+    `INSERT INTO spells(name,energy_cost,description,rarity,effects,conditions,xp_use,divine_energy_cost,cooldown_h,cap_mode,cap_value,shop)
+     VALUES ($1,COALESCE($2,10),$3,$4,$5,$6,$7,$8,$9,$10,$11,false) RETURNING *`,
+    [b.name, b.energyCost ?? null, b.description ?? null, b.rarity ?? 'commun', JSON.stringify(b.effects ?? {}), JSON.stringify(b.conditions ?? {}), b.xpUse ?? 0, b.divineEnergyCost ?? 0, b.cooldownH ?? 0, b.capMode ?? 'none', capOf(b)]);
   await audit(c, 'spell.create', 'spell', row.id, null, b);
   return row;
 });
 def(spellRoutes, 'put', '/admin/content/spells/{id}', Spell.partial(), async (c, b) => {
   await assertRarity(b.rarity);
   await checkSummon(b.effects);
-  const u = usable(b);
   const { rows: [row] } = await pool.query(
-    `UPDATE spells SET name=COALESCE($2,name), kind=COALESCE($3,kind), energy_cost=COALESCE($4,energy_cost),
-      damage=COALESCE($5,damage), description=COALESCE($6,description), price=COALESCE($7,price),
-      duration_h=COALESCE($8,duration_h), rarity=COALESCE($9,rarity),
-      usable_by=CASE WHEN $10::jsonb IS NULL THEN usable_by ELSE $10::jsonb END,
-      shop=COALESCE($11,shop), shop_races=CASE WHEN $12::jsonb IS NULL THEN shop_races ELSE $12::jsonb END,
-      effects=CASE WHEN $13::jsonb IS NULL THEN effects ELSE $13::jsonb END, xp_use=COALESCE($14,xp_use), divine_energy_cost=COALESCE($15,divine_energy_cost), cooldown_h=COALESCE($16,cooldown_h)
+    `UPDATE spells SET name=COALESCE($2,name), energy_cost=COALESCE($3,energy_cost), description=COALESCE($4,description), rarity=COALESCE($5,rarity),
+      effects=CASE WHEN $6::jsonb IS NULL THEN effects ELSE $6::jsonb END, conditions=CASE WHEN $7::jsonb IS NULL THEN conditions ELSE $7::jsonb END,
+      xp_use=COALESCE($8,xp_use), divine_energy_cost=COALESCE($9,divine_energy_cost), cooldown_h=COALESCE($10,cooldown_h),
+      cap_mode=COALESCE($11,cap_mode), cap_value=CASE WHEN $11::text IS NULL THEN cap_value ELSE $12 END
      WHERE id=$1 RETURNING *`,
-    [P(c, 'id'), b.name, b.kind ?? null, b.energyCost ?? null, b.damage ?? null, b.description ?? null, b.price ?? null, b.durationH ?? null, b.rarity ?? null, u.usable_by ?? null,
-     b.shop ?? null, b.shopRaces !== undefined ? JSON.stringify(b.shopRaces) : null, b.effects !== undefined ? JSON.stringify(b.effects) : null, b.xpUse ?? null, b.divineEnergyCost ?? null, b.cooldownH ?? null]);
+    [P(c, 'id'), b.name, b.energyCost ?? null, b.description ?? null, b.rarity ?? null, b.effects !== undefined ? JSON.stringify(b.effects) : null, b.conditions !== undefined ? JSON.stringify(b.conditions) : null,
+     b.xpUse ?? null, b.divineEnergyCost ?? null, b.cooldownH ?? null, b.capMode ?? null, b.capMode ? capOf(b) : null]);
   if (!row) fail(404, 'Sort inconnu');
   await audit(c, 'spell.update', 'spell', P(c, 'id'), null, b);
   return row;
@@ -201,7 +197,7 @@ def(spellRoutes, 'get', '/admin/content/element-spells', null, async c => {
   return (await pool.query('SELECT es.id, es.kind, es.ref_id, es.mode, es.spell_id, s.name spell_name, s.energy_cost FROM entity_spells es JOIN spells s ON s.id=es.spell_id WHERE es.kind=$1 AND es.ref_id=$2 ORDER BY s.name, es.mode', [kind, refId])).rows;
 });
 /** Modes : active (à activer), passive (en continu) ; objets seulement : on_hit (au coup porté), on_struck (à l'attaque reçue). */
-def(spellRoutes, 'post', '/admin/content/spells/{id}/links', z.object({ kind: z.enum(['monster', 'item', 'building']), refId: z.number().int(), mode: z.enum(['active', 'passive', 'on_hit', 'on_struck']).default('active'), affects: z.enum(['scope', 'others', 'all']).default('scope') }), async (c, b) => {
+def(spellRoutes, 'post', '/admin/content/spells/{id}/links', z.object({ kind: z.enum(['monster', 'item', 'building']), refId: z.number().int(), mode: z.enum(['active', 'passive', 'on_hit', 'on_struck']).default('active'), affects: z.enum(['scope', 'others']).default('scope') }), async (c, b) => {
   const id = P(c, 'id');
   if ((b.mode === 'on_hit' || b.mode === 'on_struck') && b.kind !== 'item') fail(400, 'Au coup porté / à l\'attaque reçue : objets seulement');
   if (!(await pool.query('SELECT 1 FROM spells WHERE id=$1', [id])).rowCount) fail(404, 'Sort inconnu');

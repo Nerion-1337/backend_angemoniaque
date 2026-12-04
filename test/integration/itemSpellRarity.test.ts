@@ -70,25 +70,18 @@ describe.skipIf(!process.env.DATABASE_URL)('Admin phase 4 (rareté & acquisition
     expect(ub((await call('/admin/content/items', undefined, tk)).j.find((x: any) => x.id === r1.j.id).usable_by)).toEqual(['humain', 'ange']);
   });
 
-  test('sorts : rareté + usableBy + filtre + décompte apprenants + édition', async () => {
-    const r = await call('/admin/content/spells', { name: `Nova ${s}`, kind: 'blessure', rarity: 'legendaire', usableBy: ['demon', 'monstre'], energyCost: 40, damage: 90 }, tk);
-    expect(r.status).toBe(200);
+  test('sorts : rareté, plafond, filtre, décompte apprenants, édition (plus de genre / dégâts / « qui peut l\'apprendre »)', async () => {
+    const r = await call('/admin/content/spells', { name: `Nova ${s}`, rarity: 'legendaire', capMode: 'percent', capValue: 5, energyCost: 40, effects: { target: 'area', range: 3, radius: 1, damage: 90 } }, tk);
+    expect(r.status, JSON.stringify(r.j)).toBe(200);
     spellIds = [r.j.id];
-    expect(r.j.rarity).toBe('legendaire');
-    expect(ub(r.j.usable_by)).toEqual(['demon', 'monstre']);
-
+    expect(r.j).toMatchObject({ rarity: 'legendaire', cap_mode: 'percent' }); expect(Number(r.j.cap_value)).toBe(5);
+    expect(r.j.effects).toMatchObject({ target: 'area', damage: 90 });
     expect((await call('/admin/content/spells?rarity=legendaire', undefined, tk)).j.find((x: any) => x.id === r.j.id)).toBeTruthy();
     expect((await call('/admin/content/spells?rarity=commun', undefined, tk)).j.find((x: any) => x.id === r.j.id)).toBeUndefined();
-
-    // « appris par » : le personnage apprend le sort → learners = 1.
     await pool.query('INSERT INTO character_spells(character_id,spell_id) VALUES ($1,$2)', [cId, r.j.id]);
     expect((await call('/admin/content/spells', undefined, tk)).j.find((x: any) => x.id === r.j.id).learners).toBe(1);
-
-    // Édition : rareté + usable_by (UPDATE CASE $10::jsonb).
-    const up = await call(`/admin/content/spells/${r.j.id}`, { rarity: 'divin', usableBy: ['humain'] }, tk, 'PUT');
-    expect(up.status).toBe(200);
-    expect(up.j.rarity).toBe('divin');
-    expect(ub(up.j.usable_by)).toEqual(['humain']);
+    const up = await call(`/admin/content/spells/${r.j.id}`, { rarity: 'divin', capMode: 'none' }, tk, 'PUT');
+    expect(up.status).toBe(200); expect(up.j).toMatchObject({ rarity: 'divin', cap_mode: 'none', cap_value: null });
   });
 
   test('validation : rareté libre sur items (legacy) mais bornée sur sorts ; usable_by hors kinds refusée', async () => {

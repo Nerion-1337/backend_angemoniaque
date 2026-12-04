@@ -2,8 +2,10 @@
 title: Moteur de sorts paramétrable (zone, cible, dégâts, durée, caractéristiques) et liens sort ↔ objet / bâtiment / monstre
 slug: spell-engine
 status: done
-updated: 2026-11-26
+updated: 2026-12-04
 files:
+  - src/routes/admin/monsterDetails.ts
+  - src/game/conditions.ts
   - src/game/spellEffects.ts
   - src/game/spellTick.ts
   - src/routes/spells.ts
@@ -12,6 +14,7 @@ symbols:
   - src/game/spellEffects.ts:pickTargets
   - src/game/spellTick.ts:hourlySpellEffects
 tests:
+  - test/integration/spellsV2.test.ts
   - test/spellEffects.test.ts
   - test/integration/spellEngine.test.ts
 ---
@@ -20,6 +23,11 @@ Moteur de sorts paramétrable (`spells.effects`) : cible, portée, zone, camp vi
 modifications de caractéristiques ; et liens d'un sort avec des objets, bâtiments (et monstres) qui le rendent lançable ou passif.
 
 ## Business rules
+- (2026-12-04, migration 63) Sorts v2 : plus de genre / dégâts / prix / « qui peut l'apprendre » (anciens sorts convertis en effets ; Golem d'Éther = type de monstre). Un sort sans effets n'a aucun effet (coûts payés).
+- Effets v2 : cible unique (portée 0 = soi-même) ou zone ; durée 0 → dégâts / régénération instantanés et caractéristiques DÉFINITIVES ; durée > 0 → dégâts / régénération PAR HEURE (spell_dots damage_per_h / heal_per_h) + `instantDamage` / `instantHeal` au lancer, caractéristiques TEMPORAIRES, invocation RAPPELÉE (réserve) à l'échéance. Caractéristiques : + `summon_cap`, `pact_cap` (characters.pact_cap s'ajoute au maximum de pactes). `normalizeFx` lit encore les effets v1 (self, dot, durée d'invocation).
+- Camps : alliés selon `races.allies` de la race du lanceur ({ races, guild }, règles générales ; défaut : sa race) ; lanceur et ses invocations toujours alliés (`isAlly`, `allyCfgs`).
+- Conditions (`game/conditions.ts`, `spells.conditions`, aussi `items.conditions`) : ressources (consommées ou à posséder), objets (possédés ou portés, consommés ou non), dégâts subis (instantanés sans durée ; par heure + instantané avec), caractéristiques perdues (temporaires avec durée, définitives sans) ; 403 « il manque … » ; payées avant les effets ; jamais mortelles.
+- Plafond (`cap_mode` none|count|percent, `cap_value`) des sorts et objets : personnages qui le maîtrisent / détiennent ; % de tous les personnages (arrondi inférieur) ; un détenteur n'est jamais bloqué (`checkCap`) ; vérifié à la fabrication (sort / objet), à l'achat en boutique et au marché.
 - `effects = {}` → comportement historique selon `kind` (summon, summon_cap, buff, attack) ; sinon le moteur s'applique.
 - Cible : `self` (lanceur), `single` (entité de la case visée), `area` (toutes les entités à `radius` de la case visée) ; la case visée doit être à `range` cases au plus du lanceur (409).
 - Camp : alliés = même race que le lanceur + ses invocations ; ennemis = le reste (monstres compris) ; `all` = tous. Aucune cible valable → 409.

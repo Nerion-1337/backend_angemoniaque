@@ -1,6 +1,6 @@
 import { isAirLoco } from './layers.js';
 import { fail, log, posOf } from '../lib/db.js'; import { broadcast } from '../realtime/ws.js'; import { freeCell } from './spawn.js'; import { maxSummons } from './stats.js';
-import { bagRoom } from './bag.js'; import { Effects, applyEffects } from './spellEffects.js';
+import { bagRoom } from './bag.js'; import { Effects, applyEffects, isSelf } from './spellEffects.js';
 import { loadTarget, type Target } from './combatlib.js'; import { buildFrom } from './structTypes.js'; import { terrain } from './terrain.js'; import { cellTaken } from './layers.js';
 /**
  * Lot D (migration 27) — invocations par sort et sorts déclenchés par les objets portés.
@@ -56,7 +56,8 @@ export async function castSummon(db: any, me: any, mp: any, s: any, spellId: num
       await db.query('UPDATE summons SET recalled_at=NULL WHERE id=$1', [kept.id]);
       await db.query('INSERT INTO positions(map_id,coord_x,coord_y,summon_id) VALUES ($1,$2,$3,$4)', [mp.map_id, cell.x, cell.y, kept.id]);
       if (rideIt && m.mountable && !me.riding_summon_id) await ride(db, me, kept.id, false);
-      return `rappelle ${kept.name}`;
+      if (s.durationH > 0) await db.query("INSERT INTO spell_summons(caster_id,kind,ref_id,qty,until) VALUES ($1,'monster',$2,1,now()+make_interval(secs => $3::numeric * 3600))", [me.id, kept.id, s.durationH]);
+      return `rappelle ${kept.name}${s.durationH > 0 ? ` pour ${s.durationH} h` : ''}`;
     }
     const { rows: [sm] } = await db.query(
       `INSERT INTO summons(owner_id,name,hp_current,hp_max,recovery,see,strength,agility,energy_current,energy_max,armor,magic_armor,damage,monster_id,spell_id)
@@ -75,14 +76,16 @@ export async function castSummon(db: any, me: any, mp: any, s: any, spellId: num
     const bd = await copyBuilding(db, s.refId, me.id, mp.map_id, cell.x, cell.y);
     refId = bd.id; label = `fait apparaître ${bd.name}`;
   }
-  if (s.durationH > 0) await db.query("INSERT INTO spell_summons(caster_id,kind,ref_id,qty,until) VALUES ($1,$2,$3,$4,now()+make_interval(hours=>$5))", [me.id, s.kind, refId, s.qty, s.durationH]);
+  if (s.durationH > 0) await db.query("INSERT INTO spell_summons(caster_id,kind,ref_id,qty,until) VALUES ($1,$2,$3,$4,now()+make_interval(secs => $5::numeric * 3600))", [me.id, s.kind, refId, s.qty, s.durationH]);
   return `${label}${s.durationH > 0 ? ` pour ${s.durationH} h` : ''}`;
 }
 /** Tick : retire les invocations temporaires échues (objets : sac, puis coffre, puis portés — bonus d'équipement rendus par le trigger). */
 export async function expireSummons(db: any) {
   const { rows } = await db.query('DELETE FROM spell_summons WHERE until <= now() RETURNING *');
   for (const r of rows) {
-    if (r.kind === 'monster') { await (await import('./summonGear.js')).dropSummonGear(db, r.ref_id); await db.query('DELETE FROM summons WHERE id=$1', [r.ref_id]); }
+    if (r.kind === 'monster') {   // durée du sort écoulée : l'invocation est RAPPELÉE (en réserve, son état gardé), pas supprimée
+      await db.query('UPDATE characters SET controlled_summon_id=NULL WHERE controlled_summon_id=$1', [r.ref_id]); await db.query('UPDATE characters SET riding_summon_id=NULL WHERE riding_summon_id=$1', [r.ref_id]);
+      await db.query('DELETE FROM positions WHERE summon_id=$1', [r.ref_id]); await db.query('UPDATE summons SET recalled_at=now() WHERE id=$1', [r.ref_id]); }
     else if (r.kind === 'building') {
       await db.query("DELETE FROM entity_spells WHERE kind='building' AND ref_id=$1", [r.ref_id]);
       await db.query('DELETE FROM positions WHERE building_id=$1', [r.ref_id]);
@@ -108,7 +111,7 @@ export async function triggerItemSpells(db: any, wearer: any, other: Target, mod
   for (const s of rows) {
     const e = Effects.safeParse(s.effects ?? {}); if (!e.success || !Object.keys(s.effects ?? {}).length) continue;
     let t: Target | null = other;
-    if (e.data.target === 'self') { const { rows: [p] } = await db.query('SELECT * FROM positions WHERE character_id=$1', [wearer.id]); t = p ? await loadTarget(db, p) : null; }
+    if (isSelf(e.data)) { const { rows: [p] } = await db.query('SELECT * FROM positions WHERE character_id=$1', [wearer.id]); t = p ? await loadTarget(db, p) : null; }
     if (!t || (t.kind !== 'character' && (t.row.hp_current ?? 0) <= 0)) continue;
     out.push(`${s.name} : ${await applyEffects(db, wearer, s.id, e.data, t)}`);
   }

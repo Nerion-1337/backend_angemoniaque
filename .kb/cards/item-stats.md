@@ -26,6 +26,7 @@ Un objet porté peut offrir ou retirer chacune des caractéristiques du joueur ;
 pour toutes les cibles (personnages, monstres, invocations), y compris les dégâts sur la durée.
 
 ## Business rules
+- (2026-12-04) `cap_mode` / `cap_value` (remplacent « Plafond (quantité) », jamais appliqué) et `conditions` (payées à l'utilisation et à l'équipement) — card spell-engine.
 - (2026-12-04) `items.energy_cost` : coût de l'utilisation ; arme : remplace le coût d'attaque (card summon-gear).
 - Force, agilité, armure, armure magique : comptées à la volée (`gearStats`) = base du personnage (`characters.armor`, `characters.magic_armor`, que les sorts peuvent modifier) + colonnes des objets portés.
 - PV max, régénération, énergie max, énergie divine max, vue, portée : `items.bonuses` (entiers, négatif = malus ; clé inconnue → 400), reportés sur la fiche à l'équipement par le trigger SQL (migration 26) et retirés exactement au déséquipement ou à la disparition de l'objet porté.

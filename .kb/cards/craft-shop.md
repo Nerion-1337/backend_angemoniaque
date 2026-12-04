@@ -2,7 +2,7 @@
 title: Boutique par race et parchemins de fabrication (objet, sort, bâtiment)
 slug: craft-shop
 status: done
-updated: 2026-12-03
+updated: 2026-12-04
 files:
   - src/routes/buildings.ts
   - src/routes/craft.ts
@@ -17,6 +17,7 @@ symbols:
   - src/game/bag.ts:resStacks
   - src/routes/market.ts:chestLimits
 tests:
+  - test/integration/spellsV2.test.ts
   - test/integration/buildFromScroll.test.ts
   - test/integration/craftShop.test.ts
   - test/integration/equipMap.test.ts
@@ -28,6 +29,7 @@ Boutique de l'hôtel de ville filtrée par race (objets et sorts) et fabrication
 ressources de sa recette donnent un objet, un sort appris ou un bâtiment (copie d'un modèle).
 
 ## Business rules
+- (2026-12-04) Parchemin réservé : `recipes.races` ([] = toutes ; repris de l'ancien « qui peut l'apprendre » du sort) et `min_rank` (palier) → 403 « Parchemin réservé » ; GET /craft → `blocked`. Plafond du sort / de l'objet fabriqué (card spell-engine).
 - (2026-12-04) Bâtiment : case voisine, ou la case du personnage seulement si la structure (réglage effectif de son type) est occupable (409 sinon) ; GET /craft → `occupiable` par recette de bâtiment. Parchemin consommé : UN exemplaire de la pile (avant : toute la pile).
 - (2026-12-04) /buildings/place (parchemins historiques mur / tour / usine / totem) : réglages du premier TYPE de ce genre s'il existe (buildFrom), sinon structure minimale historique ; un exemplaire du parchemin consommé.
 - Un objet ou un sort est en boutique si `shop` ; `shop_races` limite aux races listées ([] = toutes). Hors boutique, il ne s'obtient qu'en jeu ou par fabrication.

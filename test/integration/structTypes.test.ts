@@ -75,7 +75,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Types de structures, coffre en or', 
     const tk = await login(`rb${s}@x.fr`), id = (await call('/characters', { pseudo: `rb${s}`, race: 'human' }, tk)).j.id, c = await spot(s + 41);
     const ty = await call('/admin/content/buildings', { name: `Phare${s}`, kind: 'tower', is_type: true, bonus_radius: 2, scope: 'all' }, T.adm); T.ids.push(ty.j.id);
     const sp = await call('/admin/content/spells', { name: `Lueur${s}`, kind: 'buff', energyCost: 0, shop: false, effects: { target: 'area', stats: [{ stat: 'see', value: 2 }, { stat: 'armor', value: 3 }] } }, T.adm);
-    expect((await call(`/admin/content/spells/${sp.j.id}/links`, { kind: 'building', refId: ty.j.id, mode: 'passive', affects: 'all' }, T.adm)).status).toBe(200);   // sort du TYPE : ses structures posées l'ont
+    expect((await call(`/admin/content/spells/${sp.j.id}/links`, { kind: 'building', refId: ty.j.id, mode: 'passive', affects: 'scope' }, T.adm)).status).toBe(200);   // sort du TYPE : ses structures posées l'ont
     const st = await call('/admin/structures/place', { typeId: ty.j.id, mapId: 3, ...c }, T.adm); expect(st.status, JSON.stringify(st.j)).toBe(200); T.ids.push(st.j.id);
     const see = async (dx: number) => { await pool.query('UPDATE positions SET map_id=3, coord_x=$2, coord_y=$3 WHERE character_id=$1', [id, c.x + dx, c.y]); return (await call(`/characters/${id}`, undefined, tk)).j; };
     const near = await see(2), base = (await see(4)).breakdown.see.final;

@@ -25,6 +25,7 @@ tests:
 Migration 61 (2026-12-04) : plus de bonus généraux sur les structures ; tout effet passe par des sorts liés, appliqués à tous les personnages de la zone selon la portée choisie par le propriétaire.
 
 ## Business rules
+- (2026-12-04, migration 63) Un sort lié touche les alliés du propriétaire (`scope`) ou tous les autres (`others`) ; « tous » supprimé (anciens liens → `scope`). Portée : + `race_guild` (sa race et sa guilde). Continu : chaque heure les dégâts / soin de base ; l'instantané vaut à l'activation (zoneCast : effets complets, durée comprise).
 - Zone = `bonus_radius` cases autour de la structure (0 = sa case seule, donc l'occupant d'une structure occupable).
 - Portée `scope` (race | self | guild | all) = bénéficiaires ; le propriétaire et ses invocations toujours dedans, un monstre jamais. Sans propriétaire : race de `data.race` (capitale), sinon tous. `scope_choices` (admin) = choix laissés au propriétaire ; PUT /buildings/{id}/scope : propriétaire seul (403), choix permis (400) ; la portée devient individuelle sur une structure d'un type.
 - Lien d'un sort (`entity_spells.affects`) : la portée (`scope`), les autres (`others`, monstres compris), tous (`all`) ; `mode` passive = en continu, active = après activation. Réglables par PUT /admin/content/buildings/{id}/spells/{linkId}.

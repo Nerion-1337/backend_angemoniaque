@@ -26,9 +26,10 @@ describe.skipIf(!process.env.DATABASE_URL)('Fonctionnalités du dépôt', () => 
   });
   test('sorts : invocation, limite, prise de contrôle, retour au héros', async () => {
     expect((await call(`/spells/${T.a.id}`, undefined, T.a.tk)).j.spells).toHaveLength(0);                                    // aucun sort appris au départ : catégorie vide
-    await pool.query('INSERT INTO character_spells(character_id,spell_id) SELECT $1,id FROM spells', [T.a.id]);                // (apprentissage à la capitale simulé)
+    // les 4 sorts d'origine (convertis en effets précis, migration 63) ; d'autres fichiers de test en créent en parallèle
+    await pool.query("INSERT INTO character_spells(character_id,spell_id) SELECT $1,id FROM spells WHERE name IN ('Invocation : Golem d’Éther','Lien d’Invocateur','Fureur Céleste','Trait de Lumière')", [T.a.id]);
     const me = (await call(`/characters/${T.a.id}`, undefined, T.a.tk)).j, sp = (await call(`/spells/${T.a.id}`, undefined, T.a.tk)).j; expect(sp.spells).toHaveLength(4);
-    const golem = sp.spells.find((x: any) => x.kind === 'summon'), cast = (x: number, y: number) => call('/spells/cast', { characterId: T.a.id, spellId: golem.id, x, y }, T.a.tk);
+    const golem = sp.spells.find((x: any) => x.effects?.summon?.kind === 'monster'), cast = (x: number, y: number) => call('/spells/cast', { characterId: T.a.id, spellId: golem.id, x, y }, T.a.tk);
     let r = { status: 0 }; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1]]) { r = await cast(me.pos.x + dx, me.pos.y + dy); if (r.status === 200) break; } expect(r.status).toBe(200);
     expect((await cast(me.pos.x, me.pos.y)).status).toBe(409);                                    // case adjacente obligatoire / limite d'invocations
     const sm = (await call(`/summons/${T.a.id}`, undefined, T.a.tk)).j[0]; expect(sm.name).toContain('Golem');

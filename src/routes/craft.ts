@@ -1,4 +1,4 @@
-import { def, router, z, P } from '../lib/route.js'; import { pool, tx, ownChar, fail, log } from '../lib/db.js'; import { copyBuilding } from '../game/spellSummon.js';
+import { def, router, z, P } from '../lib/route.js'; import { pool, tx, ownChar, fail, log } from '../lib/db.js'; import { copyBuilding } from '../game/spellSummon.js'; import { checkCap } from '../game/conditions.js';
 import { actor, spend, spendDivine } from '../game/movement.js'; import { terrain } from '../game/terrain.js'; import { broadcast } from '../realtime/ws.js';
 import { atCapital } from './market.js'; import { bagRoom } from '../game/bag.js'; import { templateOf } from '../game/structTypes.js';
 /**
@@ -7,6 +7,15 @@ import { atCapital } from './market.js'; import { bagRoom } from '../game/bag.js
  * coût en énergie (payé par le personnage).
  */
 export const craft = router();
+const RACE_FR: Record<string, string> = { human: 'Humains', angel: 'Anges', demon: 'Démons', nephilim: 'Néphilims' };
+const rankOf = async (db: any, me: any) => Number((await db.query('SELECT current_rank FROM specializations WHERE id=$1', [me.specialization_id])).rows[0]?.current_rank ?? 0);
+/** Parchemin réservé (pure) : races permises ([] = toutes) et rang minimum ; renvoie la raison du refus ou null. */
+export const blockedFor = (r: any, me: any, rank: number) => {
+  const races: string[] = Array.isArray(r.races) ? r.races : [];
+  if (races.length && !races.includes(me.race)) return `Parchemin réservé : ${races.map(x => RACE_FR[x] ?? x).join(', ')}`;
+  if (r.min_rank != null && rank < Number(r.min_rank)) return `Parchemin réservé : rang ${r.min_rank} au moins`;
+  return null;
+};
 /** Ressources manquantes pour une recette (clé = id du catalogue). Pure. */
 export const missing = (need: Record<string, number>, have: Record<string, number>) =>
   Object.fromEntries(Object.entries(need ?? {}).filter(([k, q]) => (have?.[k] ?? 0) < q).map(([k, q]) => [k, q - (have?.[k] ?? 0)]));
@@ -20,13 +29,16 @@ def(craft, 'get', '/craft/{characterId}', null, c => tx(async db => {
   const me = await ownChar(db, c, P(c, 'characterId'));
   const { rows } = await db.query(`${RECIPES} ORDER BY r.id`, [me.id]);
   // bâtiment : `occupiable` (réglage effectif de son type) → constructible sur la case du personnage
-  return Promise.all(rows.map(async (r: any) => ({ ...r, missing: missing(r.resources, me.resources),
+  const rank = await rankOf(db, me);
+  return Promise.all(rows.map(async (r: any) => ({ ...r, missing: missing(r.resources, me.resources), blocked: blockedFor(r, me, rank),
     ...(r.target_kind === 'building' ? { occupiable: !!(await templateOf(db, r.target_id).catch(() => null))?.eff.occupiable } : {}) })));
 }));
 def(craft, 'post', '/craft', z.object({ characterId: z.number(), recipeId: z.number(), x: z.number().int().optional(), y: z.number().int().optional() }), (c, b) => tx(async db => {
   const me = await ownChar(db, c, b.characterId);
   const { rows: [r] } = await db.query(`${RECIPES} AND r.id=$2`, [me.id, b.recipeId]);
   if (!r) fail(403, 'Parchemin requis dans le sac');
+  const no = blockedFor(r, me, await rankOf(db, me)); if (no) fail(403, no);   // parchemin réservé (races, rang ; migration 63)
+  if (r.target_kind === 'item' || r.target_kind === 'spell') await checkCap(db, r.target_kind, r.target_id, me.id);   // plafond de l'objet / du sort
   if (r.at_capital) await atCapital(db, me);
   const lack = missing(r.resources, me.resources);
   if (Object.keys(lack).length) fail(409, `Ressources manquantes : ${Object.entries(lack).map(([k, q]) => `${k} ×${q}`).join(', ')}`);
