@@ -2,7 +2,7 @@
 title: Couches sol / airs, portée mêlée / distance, XP de combat et entraînement, avatar du classement
 slug: layers-combat-xp
 status: done
-updated: 2026-11-27
+updated: 2026-12-04
 files:
   - src/game/layers.ts
   - src/game/reach.ts
@@ -17,6 +17,7 @@ files:
 symbols:
   - 
 tests:
+  - test/integration/meleeHeight.test.ts
   - test/integration/layersCombat.test.ts
   - test/rules.test.ts
 ---
@@ -24,6 +25,7 @@ tests:
 Lot du 2026-11-27 (migration 46) : deux entités par case (une au sol, une dans les airs), deux portées (mêlée / distance), XP au coup porté, à l'esquive et par entraînement, avatar public du classement.
 
 ## Business rules
+- (2026-12-04) Corps à corps impossible depuis une hauteur (`meleeBlocked`, game/reach.ts) : attaquant sur une structure occupable (tour…) ou en vol au-dessus d'une cible au sol → 409 ; sort et arme à distance permis ; /combat/preview → `melee_blocked` (raison).
 - Couche : `positions.air` (trigger) = monstre / invocation dont le type vole (locomotion avec 'air', même s'il marche aussi), personnage monté sur une invocation volante. Unicité (carte, x, y, couche) ; un bâtiment occupe les deux couches (`cellTaken`).
 - Trajet (`travel`) : seuls les éléments de SA couche et les bâtiments non occupables bloquent ; placements (admin, apparitions, invocations) sur la couche de l'entité ; les copies de monstres (posés / apparus) reprennent `locomotion` et `xp_hit` du type.
 - `GET /map/{id}/cell` : `entities` (sol d'abord) et `entity` (celle de `?air=0|1`, sinon la première) ; `/combat/preview/...?air=` et `targetAt(…, air)` choisissent la couche.
