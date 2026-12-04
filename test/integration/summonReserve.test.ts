@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeAll } from 'vitest';
+beforeAll(async () => { (await import('../../src/game/rules')).rng.roll = () => 0; });   // sorts offensifs : jamais esquivés ici
 // Migration 56 : rappeler une invocation la met en réserve (vie, énergie, sorts gardés ; régénérée au tick) ; elle revient à côté du
 // héros. Admin : invocations d'un joueur (caractéristiques, sorts individuels, équipement du type). Règle « map_players ».
 describe.skipIf(!process.env.DATABASE_URL)('Invocations en réserve, admin des invocations, joueurs sur la carte', () => {

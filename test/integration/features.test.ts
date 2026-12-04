@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeAll } from 'vitest'; import { summonAndRide } from './_ride';
+beforeAll(async () => { (await import('../../src/game/rules')).rng.roll = () => 0; });   // sorts offensifs : jamais esquivés ici
 describe.skipIf(!process.env.DATABASE_URL)('Fonctionnalités du dépôt', () => {
   let app: any, pool: any; const s = Date.now(); const T: any = {};
   beforeAll(async () => { app = (await import('../../src/app')).app; pool = (await import('../../src/lib/db')).pool; });

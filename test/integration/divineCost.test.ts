@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeAll } from 'vitest';
+beforeAll(async () => { (await import('../../src/game/rules')).rng.roll = () => 0; });   // sorts offensifs : jamais esquivés ici
 // Coût en énergie divine réglable en admin (migration 42) : 0 par défaut, exigé et débité au personnage quand il est fixé.
 describe.skipIf(!process.env.DATABASE_URL)('Coût en énergie divine', () => {
   let app: any, pool: any; const s = Date.now() % 1e7; const T: any = {};

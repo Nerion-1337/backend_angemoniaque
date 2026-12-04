@@ -1,5 +1,5 @@
 import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, fail, log, dist } from '../lib/db.js'; import { buildFrom } from '../game/structTypes.js'; import { zoneCast, zoneEntry, canInteract, ownerOnly, SCOPES, SCOPE_LABEL, AFFECTS_LABEL } from '../game/structZone.js'; import { freeCell } from '../game/spawn.js';
-import { actor, travel } from '../game/movement.js'; import { activate, hasActivation, describeActivation } from '../game/activation.js'; import { Activations, activateWith, describe, missing, consumed, maxTimes } from '../game/structActivation.js'; import { doors, facing, syncGates } from '../game/gates.js'; import { pubDoor } from './divine.js'; import { SPELLS_OF } from '../game/structTypes.js'; import { Effects, pickTargets, applyEffects } from '../game/spellEffects.js'; import { loadTarget } from '../game/combatlib.js'; import { castSummon } from '../game/spellSummon.js'; import { terrain } from '../game/terrain.js'; import { broadcast } from '../realtime/ws.js'; import { checkBuildable } from '../game/gates.js'; import { repairCost } from '../game/structRepair.js'; import { resName } from '../game/deposits.js';
+import { actor, travel } from '../game/movement.js'; import { activate, hasActivation, describeActivation } from '../game/activation.js'; import { Activations, activateWith, describe, missing, consumed, maxTimes } from '../game/structActivation.js'; import { doors, facing, syncGates } from '../game/gates.js'; import { pubDoor } from './divine.js'; import { SPELLS_OF } from '../game/structTypes.js'; import { Effects, pickTargets, applyEffects } from '../game/spellEffects.js'; import { loadTarget } from '../game/combatlib.js'; import { castSummon } from '../game/spellSummon.js'; import { terrain } from '../game/terrain.js'; import { broadcast } from '../realtime/ws.js'; import { checkBuildable } from '../game/gates.js'; import { repairCost, partialRepair } from '../game/structRepair.js'; import { resName } from '../game/deposits.js';
 export const buildings = router();
 /**
  * État d'une structure vu depuis une case adjacente (migration 49) : activée (jusqu'à quand / définitivement), éléments d'activation
@@ -22,8 +22,9 @@ function repairState(bd: any, me: any) {
   const max = Number(bd.structure) || 0, hp = bd.structure_current == null ? max : Number(bd.structure_current), have = me.resources ?? {};
   const options = (repairable(bd) ? repairOpts(bd) : []).map((o, index) => {
     const cost = Object.entries(repairCost(o, hp, max)).map(([k, q]) => ({ resource: k, name: resName(k), qty: q, have: Number(have[k]) || 0 }));
-    const lack = cost.filter(x => x.have < x.qty).map(x => `${x.name} ${x.have}/${x.qty}`);
-    return { index, cost, missing: lack.length ? `Ressources insuffisantes : ${lack.join(', ')}` : null };
+    const none = cost.filter(x => x.have <= 0).map(x => x.name), p = partialRepair(cost, max - hp);   // sans aucune unité d'une ressource : impossible ; sinon au prorata
+    const why = none.length ? `Il vous faut au moins : ${none.join(', ')}` : p.points < 1 ? 'Pas assez de ressources pour réparer 1 point' : null;
+    return { index, cost, missing: why, points: why ? 0 : p.points, partial: !why && p.points < max - hp ? p.spend : null };
   });
   return { hp, hp_max: max, recovery: Number(bd.recovery) || 0, invulnerable: !!bd.invulnerable, repairable: repairable(bd), repair_options: options };
 }
@@ -95,11 +96,12 @@ def(buildings, 'post', '/buildings/{id}/repair', z.object({ characterId: z.numbe
   if (st.hp >= st.hp_max) fail(409, `${bd.name} est intacte`);
   const o = st.repair_options[b.option ?? 0]; if (!o) fail(400, 'Combinaison de réparation inconnue');
   if (o.missing) fail(403, o.missing);
-  for (const x of o.cost) await db.query('UPDATE characters SET resources=jsonb_set(resources, ARRAY[$2::text], to_jsonb((resources->>$2)::int - $3)) WHERE id=$1', [me.id, x.resource, x.qty]);
-  await db.query('UPDATE buildings SET structure_current=NULL WHERE id=$1', [bd.id]);
-  await log(db, me.id, `Répare ${bd.name} (${o.cost.map(x => `${x.name} ×${x.qty}`).join(', ')})`);
+  const paid = o.partial ?? o.cost, hp = Math.min(st.hp_max, st.hp + o.points);   // réparation partielle : au prorata des ressources possédées
+  for (const x of paid) if (x.qty > 0) await db.query('UPDATE characters SET resources=jsonb_set(resources, ARRAY[$2::text], to_jsonb((resources->>$2)::int - $3)) WHERE id=$1', [me.id, x.resource, x.qty]);
+  await db.query('UPDATE buildings SET structure_current=$2 WHERE id=$1', [bd.id, hp >= st.hp_max ? null : hp]);
+  await log(db, me.id, `Répare ${bd.name}${hp < st.hp_max ? ` : +${o.points} points (partielle)` : ''} (${paid.map(x => `${x.name} ×${x.qty}`).join(', ')})`);
   broadcast(bd.map_id, { type: 'built' });
-  return { ok: true, hp: st.hp_max, paid: o.cost };
+  return { ok: true, hp, points: o.points, partial: hp < st.hp_max, paid };
 }));
 /** Portée de sa structure (propriétaire) : parmi les choix laissés par l'admin (`scope_choices`) ; devient individuelle (type). */
 def(buildings, 'put', '/buildings/{id}/scope', z.object({ characterId: z.number(), scope: z.enum(SCOPES) }), (c, b) => tx(async db => {

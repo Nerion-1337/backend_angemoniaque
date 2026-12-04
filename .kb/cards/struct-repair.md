@@ -2,7 +2,7 @@
 title: Régénération horaire et réparation des structures contre des ressources
 slug: struct-repair
 status: done
-updated: 2026-12-02
+updated: 2026-12-04
 files:
   - src/game/structRepair.ts
   - src/routes/buildings.ts
@@ -33,3 +33,4 @@ Comme les monstres et les joueurs, une structure a une régénération ; un joue
 
 ## Tests
 `test/structRepair.test.ts` (prorata), `test/integration/structRepair.test.ts` (admin, tick, route).
+- (2026-12-04) Réparation partielle (`partialRepair`) : chaque ressource de la combinaison possédée (au moins 1) mais pas assez → points = ⌊manquants × min(possédé/demandé)⌋, chaque ressource payée au prorata (arrondi sup., ≤ possédé) ; 0 point = refus. État : `points`, `partial` (ce qui sera payé).

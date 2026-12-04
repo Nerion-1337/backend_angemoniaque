@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeAll } from 'vitest';
+beforeAll(async () => { (await import('../../src/game/rules')).rng.roll = () => 0; });   // sorts offensifs : jamais esquivés ici
 // Migration 35 : réapparition réglée par monstre posé ; objet divin porté un à la fois jusqu'au plafond de la famille ;
 // XP ponctuelle (monstre tué, sort, objet) pondérée par l'écart de rang (table réglée dans Races & rangs).
 describe.skipIf(!process.env.DATABASE_URL)('Réapparition par monstre, objet divin porté, XP', () => {

@@ -72,6 +72,7 @@ def(characters, 'post', '/characters/{id}/rank-up', null, (c) => tx(async db => 
 const summonLook = async (db: any, sm: any) => (sm.monster_id ? (await db.query('SELECT model, icon, locomotion FROM monsters WHERE id=$1', [sm.monster_id])).rows[0] : null) ?? {};
 def(characters, 'get', '/characters/{id}', null, (c) => tx(async db => {
   const ch = await ownChar(db, c, P(c, 'id')), a = await actor(db, ch), mount = await activeMount(db, ch.id);
+  await db.query('UPDATE accounts SET last_character_id=$2 WHERE id=$1 AND last_character_id IS DISTINCT FROM $2', [ch.account_id, ch.id]);   // dernier personnage joué (forum, migration 67)
   const g = await gearStats(db, ch); const au: any = a.aura ?? (await actor(db, { ...ch, controlled_summon_id: null })).aura ?? {};   // auras des structures où se tient le héros
   const st = { ...g, armor: g.armor + (au.armor ?? 0), magicArmor: g.magicArmor + (au.magicArmor ?? 0), strength: g.strength + (au.strength ?? 0), agility: g.agility + (au.agility ?? 0) };
   const { rows: [s] } = await db.query('SELECT name rank_name,current_rank FROM specializations WHERE id=$1', [ch.specialization_id]);
@@ -92,6 +93,7 @@ def(characters, 'get', '/characters/{id}', null, (c) => tx(async db => {
     // effets par heure en cours sur l'acteur (sorts à durée, prix d'un sort) : montant, temps restant, origine
     dots: (await db.query(`SELECT COALESCE(s.name, 'Prix d''un sort ou d''un objet') name, d.damage_per_h, d.heal_per_h, GREATEST(0, EXTRACT(EPOCH FROM d.until - now()))::int left_s
       FROM spell_dots d LEFT JOIN spells s ON s.id=d.spell_id WHERE d.target_kind=$1 AND d.target_id=$2 AND d.until > now() ORDER BY d.until`, [sm ? 'summon' : 'character', sm ? sm.id : ch.id])).rows,
+    hourly: await (await import('./tick.js')).hourlyGains(db, ch.id),   // gains par heure (XP, or) et leur détail
     weapon: w, attack_cost: await attackCost(db, ch, a), attack_range: sm ? a.range : attackRange(a.range, w),
     breakdown: await statBreakdown(db, ch, st, sm ? await actor(db, { ...ch, controlled_summon_id: null }) : a, mount) };
 }));

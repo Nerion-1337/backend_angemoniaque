@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
+beforeAll(async () => { (await import('../../src/game/rules')).rng.roll = () => 0; });   // sorts offensifs : jamais esquivés ici
 // Lot 4 : bâtiments occupables (bonus, règles d'attaque de l'occupant), armure, sorts passifs / actifs de la structure.
 describe.skipIf(!process.env.DATABASE_URL)('Bâtiments paramétrables', () => {
   let app: any, pool: any, terrain: any, hourlySpellEffects: any; const s = Date.now() % 1e7; const T: any = { names: [], spells: [] };

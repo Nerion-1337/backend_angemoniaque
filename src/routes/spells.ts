@@ -1,5 +1,5 @@
 import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, fail, log, dist, posOf } from '../lib/db.js'; import { freeCell } from '../game/spawn.js'; import { castSummon, ride } from '../game/spellSummon.js'; import { bagRoom } from '../game/bag.js';
-import { actor, spend, spendDivine } from '../game/movement.js'; import { maxSummons } from '../game/stats.js'; import { terrain } from '../game/terrain.js'; import { targetAt, applyDamage } from '../game/combatlib.js'; import { applyArmor } from '../game/rules.js'; import { broadcast } from '../realtime/ws.js'; import { combatEvent } from '../lib/events.js'; import { Effects, pickTargets, applyEffects, isSelf, affectsTargets, allyCfgs } from '../game/spellEffects.js'; import { payCond } from '../game/conditions.js'; import { loadTarget } from '../game/combatlib.js'; import { checkOccupantAttack, occupiableAt, attackAllowed } from '../game/buildingCell.js'; import { isHarmful } from '../game/spellEffects.js'; import { gainXp } from '../game/xp.js'; import { SPELLS_OF } from '../game/structTypes.js'; import { checkPeace, zoneAt, peaceMsg } from '../game/gates.js';
+import { actor, spend, spendDivine } from '../game/movement.js'; import { maxSummons } from '../game/stats.js'; import { terrain } from '../game/terrain.js'; import { targetAt, applyDamage } from '../game/combatlib.js'; import { applyArmor, hitChanceOn, rng } from '../game/rules.js'; import { broadcast } from '../realtime/ws.js'; import { combatEvent } from '../lib/events.js'; import { Effects, pickTargets, applyEffects, isSelf, affectsTargets, allyCfgs } from '../game/spellEffects.js'; import { payCond } from '../game/conditions.js'; import { loadTarget } from '../game/combatlib.js'; import { isHarmful } from '../game/spellEffects.js'; import { gainXp } from '../game/xp.js'; import { SPELLS_OF } from '../game/structTypes.js'; import { checkPeace, zoneAt, peaceMsg } from '../game/gates.js';
 /** Sorts lançables : appris, liés (mode actif) à un objet ÉQUIPÉ ou à un bâtiment à soi (entity_spells), et capacités actives du
  *  type de monstre de l'invocation MONTÉE ou contrôlée (monster_spells, payées par elle). */
 const CASTABLE = `SELECT s.*, src.source FROM spells s JOIN (
@@ -50,8 +50,9 @@ def(spells, 'post', '/spells/cast', z.object({ characterId: z.number(), spellId:
     const all = (await Promise.all(ps.map((p: any) => loadTarget(db, p)))).filter(Boolean) as any[];
     targets = pickTargets(e, me, center, all, a.sm?.id, (await allyCfgs(db))[me.race]);
     if (isHarmful(e)) {   // personnages protégés par le bâtiment qu'ils occupent ; zones de paix des structures
-      const ok = []; for (const t of targets) { const bc = t.kind === 'character' && t.id !== me.id ? await occupiableAt(db, t.pos.map_id, t.pos.coord_x, t.pos.coord_y) : null; if (attackAllowed(bc, 'spell')) ok.push(t); }
-      if (targets.length && !ok.length) fail(403, 'Cible protégée par un bâtiment contre les sorts');
+      const { modeBlock, actorEnt } = await import('../game/attackModes.js'), mine = await modeBlock(db, actorEnt(me, a), null, 'spell'); if (mine && targets.some(t => !(t.kind === 'character' && t.id === me.id))) fail(403, mine);   // lanceur : sorts offensifs permis ?
+      const ok = [], why: string[] = []; for (const t of targets) { const no = t.kind === 'character' && t.id === me.id ? null : await modeBlock(db, null, t, 'spell'); if (no) why.push(no); else ok.push(t); }
+      if (targets.length && !ok.length) fail(403, why[0] ?? 'Cible protégée contre les sorts');
       const pz = await zoneAt(db, 'peace_radius', a.mp.map_id, a.mp.coord_x, a.mp.coord_y); if (pz) fail(403, peaceMsg('vous êtes', pz));
       targets = []; for (const t of ok) if ((t.kind === 'character' && t.id === me.id) || !(await zoneAt(db, 'peace_radius', a.mp.map_id, t.pos.coord_x, t.pos.coord_y, t.kind === 'building' ? t.id : 0))) targets.push(t);
       if (ok.length && !targets.length) fail(403, 'Attaque annulée : la cible est dans une zone de non-combat');
@@ -62,7 +63,13 @@ def(spells, 'post', '/spells/cast', z.object({ characterId: z.number(), spellId:
   await spendDivine(db, me, sp.divine_energy_cost ?? 0);   // énergie divine : toujours le personnage
   await spend(db, me, a, sp.energy_cost, payer);
   const results: any[] = [];
-  for (const t of targets) results.push({ target: t.name, effect: await applyEffects(db, me, sp.id, e, t) });
+  // Esquive (2026-12-04) : un sort offensif suit l'équation d'agilité contre un personnage, un monstre ou une invocation ; une structure n'esquive pas.
+  const casterAgi = isHarmful(e) ? (await (await import('./combat.js')).attacker(db, me, a)).agility : 0;
+  for (const t of targets) {
+    const other = !(t.kind === 'character' && t.id === me.id), hit = isHarmful(e) && other ? hitChanceOn(casterAgi, t) : 100;
+    if (hit < 100 && rng.roll() >= hit) { results.push({ target: t.name, effect: `esquive (${hit} % de toucher)` }); if (t.kind === 'character') await log(db, t.id, `Esquive le sort ${sp.name} de ${me.pseudo}`); continue; }
+    results.push({ target: t.name, effect: await applyEffects(db, me, sp.id, e, t) });
+  }
   if (e.summon) results.push({ target: me.pseudo, effect: await castSummon(db, me, a.mp, { ...e.summon, durationH: e.durationH }, sp.id, !!b.ride && !a.sm, affectsTargets(e) ? undefined : { x: b.x, y: b.y }, e.range) });
   if (!affectsTargets(e) && !e.summon) results.push({ target: me.pseudo, effect: 'aucun effet' });
   // XP du sort (spells.xp_use) : une fois par lancer, pondérée par l'écart de rang avec la première cible autre que soi.

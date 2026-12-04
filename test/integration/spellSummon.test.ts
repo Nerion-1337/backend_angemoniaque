@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeAll } from 'vitest';
+beforeAll(async () => { (await import('../../src/game/rules')).rng.roll = () => 0; });   // sorts offensifs : jamais esquivés ici
 // Lot D : invocations par sort (permanentes / temporaires) et sorts d'objets déclenchés au coup porté / à l'attaque reçue.
 describe.skipIf(!process.env.DATABASE_URL)('Invocations et sorts déclenchés par les objets', () => {
   let app: any, pool: any, expireSummons: any; const s = Date.now() % 1e7; const T: any = {};

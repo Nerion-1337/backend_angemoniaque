@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
+beforeAll(async () => { (await import('../../src/game/rules')).rng.roll = () => 0; });   // sorts offensifs : jamais esquivés ici
 // Lot 2 : moteur de sorts (zone, soin, dégâts, durée, caractéristiques) et liens sort ↔ objet / monstre / bâtiment.
 describe.skipIf(!process.env.DATABASE_URL)('Moteur de sorts et liens', () => {
   let app: any, pool: any, hourlyTick: any, hourlySpellEffects: any; const s = Date.now() % 1e7; const T: any = { spells: [], items: [], pos: [] };

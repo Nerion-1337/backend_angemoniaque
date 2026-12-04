@@ -4,15 +4,17 @@ slug: buildings-occupy
 status: done
 updated: 2026-12-04
 files:
+  - src/game/attackModes.ts
   - src/game/buildingCell.ts
   - src/routes/admin/buildings.ts
   - src/game/spellTick.ts
 symbols:
   - src/game/buildingCell.ts:occupiableAt
-  - src/game/buildingCell.ts:checkOccupantAttack
+  - src/game/attackModes.ts:modeBlock
   - src/game/buildingCell.ts:BLOCKING
   - src/game/spellTick.ts:hourlyBuildingSpells
 tests:
+  - test/integration/attackModes.test.ts
   - test/integration/buildings.test.ts
 ---
 ## Purpose
@@ -37,3 +39,4 @@ d'attaque contre l'occupant), production horaire, sorts de la structure (actifs 
 
 ## Tests
 `test/integration/buildings.test.ts` (mur bloquant, entrée sur une tour occupable, bonus vue / portée, corps à corps et sort refusés, distance autorisée, sort passif de zone, sort actif du propriétaire seulement).
+- (2026-12-04, migration 67) `occupant_attack` vaut dans les DEUX sens : décoché, l'occupant ne peut ni attaquer ni être attaqué de ce mode (game/attackModes.ts `modeBlock`, 403). Même réglage par type de monstre (`monsters.attack_modes`, instance → prototype) : monstre, invocation de ce type et cavalier de cette monture. Règle générale « pas de corps à corps en hauteur » supprimée.

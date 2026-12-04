@@ -2,7 +2,7 @@
 title: Foi et Pactes réglés en admin (gains, prières, bénédictions, compositions de pacte, pactes par rang) ; classement public
 slug: faith-pact
 status: done
-updated: 2026-11-26
+updated: 2026-12-04
 files:
   - src/game/faithPact.ts
   - src/routes/faiths.ts
@@ -50,3 +50,4 @@ Foi et Pactes entièrement réglés en admin (migration 44) et classement public
 
 ## Tests
 `test/integration/pactRules.test.ts` (attributions max, verrou 48 h, durée / recharge visibles, recharge après la fin, origine des bonus) ; `test/integration/faithPact.test.ts` (classement trié / paginé / around, foi : race, prière limitée, coût proportionnel, PV max + PV, non-dieu 403, gain horaire ; pactes : compositions admin, choix réservé à l'Ange, transfert en %, PV insuffisants, bonus actif, recharge, limite par rang, suppression d'une composition) ; `test/rules.test.ts` (calculs purs) ; `gameplay.test.ts` (demande, acceptation, activation).
+- (2026-12-04) `hourlyGains` (routes/tick.ts) : gains XP / or par heure d'un personnage, mêmes formules que le tick (rang, pactes, fidèles), exposés en `hourly` par GET /characters/{id}.

@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeAll } from 'vitest';
+beforeAll(async () => { (await import('../../src/game/rules')).rng.roll = () => 0; });   // sorts offensifs : jamais esquivés ici
 // Migration 61 : équipement propre aux invocations (sac du propriétaire → parties équipables du type), objets au sol à leur mort,
 // coût en énergie des objets (utilisation ; arme : coût d'attaque).
 describe.skipIf(!process.env.DATABASE_URL)('Équipement des invocations, objets au sol, coût en énergie des objets', () => {

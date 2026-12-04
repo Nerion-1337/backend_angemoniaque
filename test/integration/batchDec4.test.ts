@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeAll } from 'vitest';
+beforeAll(async () => { (await import('../../src/game/rules')).rng.roll = () => 0; });   // sorts offensifs : jamais esquivés ici
 // 2026-12-04 : « +1 h » fait passer le temps (bonus temporaires échus → invocation / pacte en trop retirés) ; boucliers ; pas de pas
 // sur la case visée quand on est déjà à portée ; avatars (image, défaut de la race, dessiné) ; capitale de guilde (propriété et
 // coffre au Chef quand le propriétaire quitte la guilde ou en est exclu).

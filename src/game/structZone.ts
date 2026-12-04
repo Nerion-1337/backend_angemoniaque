@@ -1,4 +1,4 @@
-import { Effects, POOLS, applyEffects, isHarmful, affectsTargets } from './spellEffects.js'; import { attackAllowed, occupiableAt } from './buildingCell.js'; import { fail } from '../lib/db.js';
+import { Effects, POOLS, applyEffects, isHarmful, affectsTargets } from './spellEffects.js'; import { fail } from '../lib/db.js';
 import { loadTarget, type Target } from './combatlib.js'; import { zoneAt } from './gates.js'; import { SPELLS_OF } from './structTypes.js';
 /**
  * Zone d'une structure (2026-12-04, migration 61) : tout effet d'une structure passe par ses sorts liés (plus de bonus généraux).
@@ -72,7 +72,7 @@ async function zoneTargets(db: any, r: any, min = 0): Promise<Target[]> {
 async function spared(db: any, e: any, t: Target) {
   if (!isHarmful(e)) return false;
   if (await zoneAt(db, 'peace_radius', t.pos.map_id, t.pos.coord_x, t.pos.coord_y)) return true;
-  return t.kind === 'character' && !attackAllowed(await occupiableAt(db, t.pos.map_id, t.pos.coord_x, t.pos.coord_y), 'spell');
+  return !!(await (await import('./attackModes.js')).modeBlock(db, null, t, 'spell'));   // modes d'attaque de la cible (structure occupée, type de monstre, monture)
 }
 /**
  * Sort continu d'une structure sur une cible de sa zone (hors auras) :

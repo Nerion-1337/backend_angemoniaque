@@ -1,13 +1,13 @@
 import { def, router, z, P } from '../lib/route.js'; import { summonStats } from '../game/summonGear.js';
-import { checkOccupantAttack } from '../game/buildingCell.js';
+import { modeBlock, checkModes, actorEnt } from '../game/attackModes.js';
 import { tx, ownChar, fail, log, dist, trimLog } from '../lib/db.js';
 import { actor, travel, spend } from '../game/movement.js';
 import { gearStats } from '../game/stats.js';
 import { loadTarget, targetAt, applyDamage } from '../game/combatlib.js';
-import { computeHitChance } from '../game/rules.js'; import { checkPeace } from '../game/gates.js';
+import { hitChanceOn, rng } from '../game/rules.js'; import { checkPeace } from '../game/gates.js';
 import { applyArmor } from '../game/rules.js';
 import { broadcast } from '../realtime/ws.js';
-import { combatEvent } from '../lib/events.js'; import { triggerItemSpells } from '../game/spellSummon.js'; import { gainXp, weaponXp, hitXp, rankCombat } from '../game/xp.js'; import { attackRange, dist3, groundReach, powerAt, powered, actorElevation, targetElevation, weaponReach, meleeBlocked } from '../game/reach.js';
+import { combatEvent } from '../lib/events.js'; import { triggerItemSpells } from '../game/spellSummon.js'; import { gainXp, weaponXp, hitXp, rankCombat } from '../game/xp.js'; import { attackRange, dist3, groundReach, powerAt, powered, actorElevation, targetElevation, weaponReach } from '../game/reach.js';
 
 export const combat = router();
 const ATTACK_COST = 5;
@@ -18,7 +18,7 @@ export async function attackCost(db: any, me: any, a: any) {
   return w ? Number(w.energy_cost) : ATTACK_COST;
 }
 /** Attaquant : l'invocation contrôlée (ses stats) ou le héros (équipement). La monture peut cracher son souffle spécial. */
-async function attacker(db: any, ch: any, a: any) {
+export async function attacker(db: any, ch: any, a: any) {
   if (a.sm) { const g = await summonStats(db, a.sm); return { name: a.sm.name, agility: g.agility, damage: g.damage }; }   // son équipement compris
   const g = await gearStats(db, ch); return { name: ch.pseudo, agility: g.agility + (a.aura?.agility ?? 0), damage: g.damage };   // agilité : auras des structures
 }
@@ -32,8 +32,8 @@ def(combat, 'get', '/combat/preview/{characterId}/{x}/{y}', null, c => tx(async 
   const ch = await ownChar(db, c, P(c, 'characterId')), a = await actor(db, ch), t = await targetAt(db, a.mp.map_id, P(c, 'x'), P(c, 'y'), c.req.query('air') == null ? undefined : c.req.query('air') === '1'); if (!t) return { hitChance: null };
   const at = await attacker(db, ch, a), r = await reachOf(db, ch, a, t, t.pos);
   // Portée : distance réelle (Pythagore), portée d'attaque, cible atteignable (sinon trop haute), puissance à cette distance.
-  const melee_blocked = r.w.ranged ? null : await meleeBlocked(db, a, t);   // depuis une tour / en vol : sort ou arme à distance seulement
-  return { melee_blocked, hitChance: computeHitChance(at.agility, t.agility), dodge: 100 - computeHitChance(at.agility, t.agility),
+  const blocked = await modeBlock(db, actorEnt(ch, a), t, r.w.ranged ? 'ranged' : 'melee');   // modes d'attaque des structures / monstres (les deux sens)
+  return { blocked, hitChance: hitChanceOn(at.agility, t), dodge: 100 - hitChanceOn(at.agility, t),
     range: r.range, distance: Math.round(r.d * 100) / 100, height: r.dh, reachable: r.maxGround >= 1, inRange: r.d <= r.range, power: Math.round(powerAt(Math.min(r.d, r.range), r.range, r.w.fullAt, r.w.start, r.w.end)) };
 }));
 def(combat, 'post', '/combat/attack', z.object({ characterId: z.number(), targetCharacterId: z.number().nullish(), targetMonsterId: z.number().nullish(), targetSummonId: z.number().nullish(), targetBuildingId: z.number().nullish() }), (c, b) => tx(async db => {
@@ -48,12 +48,11 @@ def(combat, 'post', '/combat/attack', z.object({ characterId: z.number(), target
   await checkPeace(db, a.mp.map_id, { x: a.mp.coord_x, y: a.mp.coord_y }, { x: tp.coord_x, y: tp.coord_y }, t.kind === 'building' ? t.id : 0);   // zones de paix des structures : toute attaque, monstres compris
   const cost = await attackCost(db, me, a), at = await attacker(db, me, a);
   let rg = await reachOf(db, me, a, t, tp);
-  if (!rg.w.ranged) { const no = await meleeBlocked(db, a, t); if (no) fail(409, no); }   // tour, vol : pas de corps à corps
-  await checkOccupantAttack(db, t, rg.w.ranged ? 'ranged' : 'melee');   // personnage protégé par le bâtiment qu'il occupe (attaque à distance ou de mêlée selon l'arme)
+  await checkModes(db, actorEnt(me, a), t, rg.w.ranged ? 'ranged' : 'melee');   // modes d'attaque (structure occupée, type de monstre, monture) : attaquant et cible
   if (rg.maxGround < 1) fail(409, `${t.name} est hors d'atteinte : ${rg.dh} niveau(x) d'écart de hauteur, il faut une portée d'au moins ${Math.ceil(Math.hypot(1, rg.dh) * 100) / 100} (la vôtre : ${rg.range})`);
   if (rg.d > rg.range) { await travel(db, me, a, { x: tp.coord_x, y: tp.coord_y }, rg.maxGround, cost); rg = await reachOf(db, me, a, t, tp); }   // trajet (invocation montée) + action (personnage)
   else await spend(db, me, a, cost);
-  const hit = computeHitChance(at.agility, t.agility), ok = Math.random() * 100 < hit;
+  const hit = hitChanceOn(at.agility, t), ok = rng.roll() < hit;
   if (!ok) {   // esquive : le joueur défenseur gagne l'XP d'esquive de son rang (migration 46)
     const dodgeXp = t.kind === 'character' ? await gainXp(db, t.id, (await rankCombat(db, t.id)).xp_dodge) : 0;
     if (dodgeXp) await log(db, t.id, `Esquive l'attaque de ${at.name} : +${dodgeXp} XP`);

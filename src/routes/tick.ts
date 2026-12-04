@@ -1,5 +1,5 @@
 import { pool } from '../db/pool.js'; import { BURN_DAMAGE } from '../game/terrain.js'; import { cfgNum } from '../game/content.js'; import { hourlySpawns, reincarnateDue } from '../game/spawn.js'; import { applyTileSpells } from '../game/tileTypes.js'; import { forgetRested } from '../game/spellSummon.js';
-import { expireSummons } from '../game/spellSummon.js'; import { hourlySpellEffects } from '../game/spellTick.js'; import { revertTempRanks } from '../game/rankUp.js'; import { regenDeposits } from '../game/deposits.js'; import { faithCfg, expireBuffs } from '../game/faithPact.js'; import { syncGates, realmsOff, realmSql } from '../game/gates.js'; import { respawnStructures } from '../game/spawn.js'; import { regenStructures } from '../game/structRepair.js';
+import { expireSummons } from '../game/spellSummon.js'; import { hourlySpellEffects } from '../game/spellTick.js'; import { revertTempRanks } from '../game/rankUp.js'; import { regenDeposits } from '../game/deposits.js'; import { faithCfg, expireBuffs } from '../game/faithPact.js'; import { syncGates, realmsOff, realmSql, realmStatus, doors } from '../game/gates.js'; import { respawnStructures } from '../game/spawn.js'; import { regenStructures } from '../game/structRepair.js';
 /** Tick horaire : XP/or (× multiplicateur global), régénération PV/énergie, production des bâtiments, expiration des buffs. */
 export async function hourlyTick() {
   const xpRate = await cfgNum('xp_rate', 1);
@@ -35,6 +35,23 @@ export async function hourlyTick() {
   await regenDeposits();          // gisements : stock régénéré jusqu'au maximum (lot 5)
   await revertTempRanks(pool);   // fin des rangs temporaires (lot 3)
   await hourlySpellEffects();   // dégâts sur la durée + sorts passifs des objets équipés / montures actives
+}
+/**
+ * Gains horaires d'un personnage (affichage, mêmes formules que le tick) : XP (× xp_rate) et or, avec leur détail :
+ * rang (gain_xp_hour, qui donne aussi l'or), pactes actifs (camp non suspendu), fidèles (dieu : par tranche).
+ */
+export async function hourlyGains(db: any, charId: number) {
+  const xpRate = await cfgNum('xp_rate', 1), fc = await faithCfg(), off = realmsOff(realmStatus(await doors(db)));
+  const pk = (col: string) => `(SELECT COALESCE(sum(t.${col}),0) FROM pacts p JOIN pact_tiers t ON t.id=p.tier_id WHERE p.active AND p.ethereal_id=c.id AND ${realmSql('c.race')} <> ALL($2::text[]))`;
+  const { rows: [r] } = await db.query(`SELECT c.blocked, s.gain_xp_hour rank, ${pk('xp_hour')} pxp, ${pk('gold_hour')} pgold,
+    floor((SELECT count(*) FROM faiths f WHERE f.god_id=c.id AND f.status='accepted') / $1::numeric) tr
+    FROM characters c JOIN specializations s ON s.id=c.specialization_id WHERE c.id=$3`, [fc.followersStep, off, charId]);
+  if (!r || r.blocked) return { xp: 0, gold: 0, parts: [] };
+  const n = (v: any) => Number(v) || 0, tr = n(r.tr), parts = [
+    { label: 'Rang', xp: Math.round(n(r.rank) * xpRate), gold: n(r.rank) },
+    { label: 'Pactes', xp: Math.round(n(r.pxp) * xpRate), gold: n(r.pgold) },
+    { label: `Fidèles (${tr} tranche${tr > 1 ? 's' : ''})`, xp: Math.round(tr * fc.xpHour * xpRate), gold: tr * fc.goldHour }].filter(x => x.xp || x.gold);
+  return { xp: Math.round((n(r.rank) + n(r.pxp) + tr * fc.xpHour) * xpRate), gold: n(r.rank) + n(r.pgold) + tr * fc.goldHour, parts };
 }
 /** Gain horaire d'un bâtiment : data JSONB { production: {ressource: rendement/h}, collection: {ressource: rendement/h} }. */
 export const buildingGains = (data: any): Record<string, number> => {

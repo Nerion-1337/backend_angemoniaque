@@ -2,8 +2,9 @@
 title: Annonces, forum public, pages légales et modération
 slug: forum-public
 status: done
-updated: 2026-11-26
+updated: 2026-12-04
 files:
+  - src/routes/characters.ts
   - src/routes/forum.ts
   - src/game/forumAccess.ts
   - src/middleware/auth.ts
@@ -37,3 +38,4 @@ Annonces et forum public lisibles depuis l'écran d'accueil (sans compte), pages
 
 ## Tests
 `test/forumAccess.test.ts` (droits purs) ; `test/integration/forum.test.ts` (lecture anonyme, CGU, écriture, auteur, signalement, masquage, verrou, épingle, sourdine, modérateur, accès par race, catégorie masquée, nouvelle version des CGU).
+- (2026-12-04, migration 67) Auteur = personnage choisi pour écrire (`characterId` du sujet / message, vérifié au compte ; défaut : `accounts.last_character_id`, mis à jour par GET /characters/{id}), sinon dernier joué, sinon le premier. Listes : `author_race`, `author_rank`, `author_rank_name`. `me.characters` / `me.lastCharacterId` pour le sélecteur.

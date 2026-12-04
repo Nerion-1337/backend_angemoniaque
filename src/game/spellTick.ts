@@ -1,4 +1,4 @@
-import { pool } from '../lib/db.js'; import { Effects, POOLS, applyEffects, pickTargets, isHarmful } from './spellEffects.js'; import { attackAllowed, occupiableAt } from './buildingCell.js'; import { loadTarget } from './combatlib.js'; import { zoneAt } from './gates.js'; import { SPELLS_OF } from './structTypes.js';
+import { pool } from '../lib/db.js'; import { Effects, POOLS, applyEffects, pickTargets, isHarmful } from './spellEffects.js'; import { loadTarget } from './combatlib.js'; import { zoneAt } from './gates.js'; import { SPELLS_OF } from './structTypes.js';
 /**
  * Tick horaire des sorts : (1) dégâts sur la durée (spell_dots) — jamais mortels (PV min 1), lignes expirées supprimées ;
  * (2) sorts PASSIFS liés à un objet équipé ou à la monture active : leurs effets instantanés sur soi (soin, réserves ±)

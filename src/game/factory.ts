@@ -4,6 +4,7 @@ import { fail, log } from '../lib/db.js'; import { terrain } from './terrain.js'
  * réglées (`data.production` = { ressource: quantité par case et par heure }) : sur chaque case où cette ressource se trouve (gisement
  * d'un secteur — dont le stock baisse — sinon ressource naturelle du terrain). Le tout va dans SON stockage (`stock`), limité à
  * `storage_cap` unités au total (0 = pas de stockage : rien n'est récolté). Le propriétaire le récupère dans son sac.
+ * Les conditions de récolte d'une ressource (outil équipé… resource_rules.harvest) ne valent que pour les joueurs et monstres : jamais ici.
  */
 export const stockTotal = (s: Record<string, number>) => Object.values(s ?? {}).reduce((n, q) => n + (Number(q) || 0), 0);
 /** Ressources de la zone : { ressource: [cases] } (gisement prioritaire sur le terrain). */

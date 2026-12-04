@@ -2,7 +2,7 @@
 title: Realtime combat events: broadcast combat outcomes to map spectators
 slug: combat-realtime
 status: done
-updated: 2026-11-26
+updated: 2026-12-04
 files:
   - src/game/reach.ts
   - src/lib/events.ts
@@ -43,3 +43,4 @@ publie un événement `combat` public sur le canal Redis de la carte, et les cli
 
 ## Tests
 `test/combat-event.test.ts` (forme exacte, clés fermées) ; `test/integration/combat-realtime.test.ts` (abonné Redis brut, événement reçu < 10 s, cohérent avec la réponse HTTP).
+- (2026-12-04) Esquive : `hitChanceOn` (game/rules.ts) — une structure n'esquive jamais (100 %) ; personnages, monstres, invocations : équation d'agilité, au corps à corps, à distance ET contre un sort offensif (par cible, /spells/cast : « esquive »). Tirage `rng.roll` remplaçable par les tests (`rng.roll = () => 0`).

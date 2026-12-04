@@ -43,5 +43,9 @@ export function canUseDivineEnergy(race: string, rank: string): boolean {
 }
 /** Agilité : chance de toucher (l'esquive est le complément). À agilité égale : 50 %, bornée 10–95 %. */
 export const computeHitChance = (attackerAgi: number, defenderAgi: number) => Math.max(10, Math.min(95, Math.round(100 * (attackerAgi + 5) / (attackerAgi + defenderAgi + 10))));
+/** Tirage 0–100 des coups et des sorts (remplaçable par les tests d'intégration : `rng.roll = () => 0` = toujours touché). */
+export const rng = { roll: () => Math.random() * 100 };
+/** Chance de toucher une cible : une structure n'esquive jamais (100 %) ; personnages, monstres, invocations : équation d'agilité. */
+export const hitChanceOn = (attackerAgi: number, t: { kind: string; agility?: number }) => (t.kind === 'building' ? 100 : computeHitChance(attackerAgi, t.agility ?? 0));
 /** L'armure réduit DIRECTEMENT les dégâts : dégâts subis = dégâts − armure (minimum 1). Armure physique contre les attaques physiques, magique contre les sorts. */
 export const applyArmor = (rawDamage: number, armor: number) => Math.max(1, rawDamage - armor);

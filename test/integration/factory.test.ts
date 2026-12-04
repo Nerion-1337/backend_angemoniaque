@@ -31,6 +31,16 @@ describe.skipIf(!process.env.DATABASE_URL)('Usines : récolte sur la zone, stock
     const st = (await call(`/buildings/${T.b}/state/${T.c}`, undefined, T.tk)).j.factory;
     expect(st).toMatchObject({ storage_cap: 10, total: 10 }); expect(st.harvest[0]).toMatchObject({ resource: T.res, per_cell: 3, cells: T.cells });
   });
+  test('un outil exigé pour récolter la ressource ne s\'applique pas à une structure (joueurs et monstres seulement)', async () => {
+    const db = await pool.connect();
+    try {   // transaction annulée : la règle de récolte ne touche pas les autres tests
+      await db.query('BEGIN');
+      await db.query(`INSERT INTO resource_rules(resource, harvest) VALUES ($1, $2) ON CONFLICT (resource) DO UPDATE SET harvest=EXCLUDED.harvest`, [T.res, JSON.stringify({ groups: [{ items: [{ itemId: 2147483000, qty: 1 }] }] })]);
+      await db.query("UPDATE buildings SET stock='{}' WHERE id=$1", [T.b]);
+      const { rows: [b] } = await db.query('SELECT b.*, p.map_id, p.coord_x x, p.coord_y y FROM buildings b JOIN positions p ON p.building_id=b.id WHERE b.id=$1', [T.b]);
+      expect((await T.F.harvestOnce(db, b))[T.res]).toBeGreaterThan(0);
+    } finally { await db.query('ROLLBACK'); db.release(); }
+  });
   test('le propriétaire récupère le stock dans son sac ; vide ensuite', async () => {
     await call(`/admin/players/${T.c}`, { resources: {} }, T.adm, 'PUT');
     const r = await call(`/buildings/${T.b}/collect`, { characterId: T.c }, T.tk); expect(r.status, JSON.stringify(r.j)).toBe(200);

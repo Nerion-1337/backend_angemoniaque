@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
+beforeAll(async () => { (await import('../../src/game/rules')).rng.roll = () => 0; });   // sorts offensifs : jamais esquivés ici
 // Migration 63 : sorts v2 (durée : par heure + instantané ; caractéristiques temporaires / définitives), conditions (prix du lanceur,
 // aussi pour les objets), plafond (nombre / %), alliés par race (règles générales), parchemins réservés (races, rang), invocation
 // rappelée à l'échéance, sorts historiques convertis.

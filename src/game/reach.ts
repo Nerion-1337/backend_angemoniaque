@@ -44,13 +44,3 @@ export async function weaponReach(db: any, charId: number) {
 /** Portée d'attaque (pure) : `actorRange` = portée du personnage (hauteur comprise) ; mêlée = portée de l'arme seule. */
 export const attackRange = (actorRange: number, w: { reach: number; ranged: boolean }) => (w.ranged ? actorRange + w.reach - 1 : w.reach);
 
-/**
- * Corps à corps impossible depuis une hauteur (2026-12-04) : l'attaquant se tient sur une structure occupable (tour…) ou vole
- * au-dessus d'une cible au sol ; il lui reste les sorts et les armes à distance. Renvoie la raison, ou null.
- */
-export async function meleeBlocked(db: any, a: any, t: { kind: string; id: number; row: any }) {
-  const { rows: [b] } = await db.query('SELECT b.name FROM positions p JOIN buildings b ON b.id=p.building_id WHERE p.map_id=$1 AND p.coord_x=$2 AND p.coord_y=$3 AND b.occupiable LIMIT 1', [a.mp.map_id, a.mp.coord_x, a.mp.coord_y]);
-  if (b) return `Sur ${b.name}, pas d'attaque au corps à corps : utilisez un sort ou une arme à distance`;
-  if (actorElevation(a) > await targetElevation(db, t)) return 'En hauteur, pas d\'attaque au corps à corps : utilisez un sort ou une arme à distance';
-  return null;
-}

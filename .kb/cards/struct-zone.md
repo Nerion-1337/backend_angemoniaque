@@ -60,3 +60,4 @@ Migration 61 (2026-12-04) : plus de bonus généraux sur les structures ; tout e
 
 ## Tests
 `test/structZone.test.ts` (portée, lien), `test/integration/structZone.test.ts` (aura de guilde, dégâts aux autres, portée réglée, activation sur la zone, portails, armure magique).
+- (2026-12-04) Usines : les conditions de récolte d'une ressource (outil équipé, resource_rules.harvest) ne s'appliquent jamais à une structure, seulement aux joueurs / monstres (test factory.test.ts).

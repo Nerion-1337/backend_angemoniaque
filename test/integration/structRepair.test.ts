@@ -42,11 +42,15 @@ describe.skipIf(!process.env.DATABASE_URL)('Régénération et réparation des s
     await pool.query(`UPDATE characters SET resources='{"bois": 10, "pierre": 100, "fer": 1}' WHERE id=$1`, [T.c]);
     const st = await state(B.id); expect(st).toMatchObject({ hp: 51, hp_max: 100, repairable: true });
     expect(st.repair_options.map((o: any) => o.cost.map((x: any) => [x.resource, x.qty]).sort())).toEqual([[['bois', 49]], [['fer', 1], ['pierre', 98]]]);
-    expect(st.repair_options[0].missing).toMatch(/insuffisantes/); expect(st.repair_options[1].missing).toBeNull();
-    expect((await act(B.id, { option: 0 })).status).toBe(403);
+    // bois 10 / 49 : réparation partielle au prorata (⌊49 × 10/49⌋ = 10 points) ; combinaison 2 : complète
+    expect(st.repair_options[0]).toMatchObject({ missing: null, points: 10 }); expect(st.repair_options[0].partial.map((x: any) => x.qty)).toEqual([10]);
+    expect(st.repair_options[1]).toMatchObject({ missing: null, points: 49, partial: null });
     expect((await act(B.id, { option: 5 })).status).toBe(400);
-    const r = await act(B.id, { option: 1 }); expect(r.status, JSON.stringify(r.j)).toBe(200);
-    expect((await pool.query('SELECT resources FROM characters WHERE id=$1', [T.c])).rows[0].resources).toMatchObject({ bois: 10, pierre: 2, fer: 0 });
+    const p = await act(B.id, { option: 0 }); expect(p.status, JSON.stringify(p.j)).toBe(200); expect(p.j).toMatchObject({ hp: 61, points: 10, partial: true });
+    expect((await state(B.id)).repair_options[0].missing).toMatch(/au moins : /);   // plus de bois : impossible
+    expect((await act(B.id, { option: 0 })).status).toBe(403);
+    const r = await act(B.id, { option: 1 }); expect(r.status, JSON.stringify(r.j)).toBe(200);   // 39 manquants : pierre ⌈198 × 39/99⌉ = 78, fer 1
+    expect((await pool.query('SELECT resources FROM characters WHERE id=$1', [T.c])).rows[0].resources).toMatchObject({ bois: 0, pierre: 22, fer: 0 });
     expect((await pool.query('SELECT structure_current FROM buildings WHERE id=$1', [B.id])).rows[0].structure_current).toBeNull();
     const inter = await call(`/buildings/${B.id}/interact`, { characterId: T.c }, T.tk); expect(inter.j.activable).toBe(true);
   });

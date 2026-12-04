@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeAll } from 'vitest';
+beforeAll(async () => { (await import('../../src/game/rules')).rng.roll = () => 0; });   // sorts offensifs : jamais esquivés ici
 // Construction par parchemin ou par sort : la structure prend les réglages de son TYPE (rattachée à lui) ; coût de la recette exigé ;
 // case du personnage seulement si la structure est occupable ; une invocation se pose sur la case choisie (portée du sort).
 describe.skipIf(!process.env.DATABASE_URL)('Structures bâties depuis un parchemin ou un sort, case ciblée', () => {

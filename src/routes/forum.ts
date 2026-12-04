@@ -4,23 +4,33 @@ import { ANON, isStaff, readDenied, postDenied, invisibleTo, type Viewer } from 
  * Annonces, forum public et pages légales (migration 40). Lecture sans compte (jeton facultatif : middleware) ; écrire exige un
  * compte, les CGU en vigueur acceptées et pas de sourdine. Modération (rôles mod / admin) : /forum/mod/* ; réglages réservés à
  * l'admin (catégories et leurs accès, pages légales, rôle modérateur) : /admin/forum/*, /admin/legal/*.
- * Le contenu est du texte brut (affiché comme texte par le front). Auteur affiché : pseudo du premier personnage du compte,
- * sinon « Voyageur #id » ; jamais l'email.
+ * Le contenu est du texte brut (affiché comme texte par le front). Auteur affiché : le personnage choisi pour écrire (migration 67 ;
+ * par défaut le dernier joué), sinon le dernier joué, sinon le premier, sinon « Voyageur #id » ; jamais l'email. Avec sa race et son rang.
  */
 export const forum = router();
 const PAGE = 20, Title = z.string().trim().min(3, '3 caractères minimum').max(120), Body = z.string().trim().min(1, 'message vide').max(10000);
 const AUTHOR = `COALESCE((SELECT ch.pseudo FROM characters ch WHERE ch.account_id=a.id ORDER BY ch.id LIMIT 1), 'Voyageur #' || a.id)`;
+/** Personnage auteur (`x.character_id` choisi, sinon dernier joué, sinon le premier) : pseudo, race, rang ; LATERAL `au`. */
+const AU = (x: string) => `LEFT JOIN LATERAL (SELECT ch.pseudo, ch.race, s.current_rank, s.name rank_name FROM characters ch LEFT JOIN specializations s ON s.id=ch.specialization_id
+  WHERE ch.account_id=a.id ORDER BY (ch.id = ${x}.character_id) IS TRUE DESC, (ch.id = a.last_character_id) IS TRUE DESC, ch.id LIMIT 1) au ON true`;
+const AU_COLS = `COALESCE(au.pseudo, 'Voyageur #' || a.id) author, au.race author_race, au.current_rank author_rank, au.rank_name author_rank_name`;
+/** Personnage pour écrire : le sien (`characterId`), sinon le dernier joué ; null sans personnage. */
+async function writer(db: any, accId: number, characterId?: number | null) {
+  if (characterId != null) { const { rowCount } = await db.query('SELECT 1 FROM characters WHERE id=$1 AND account_id=$2', [characterId, accId]); if (!rowCount) fail(403, 'Ce personnage n\'est pas le vôtre'); return characterId; }
+  return (await db.query('SELECT last_character_id FROM accounts WHERE id=$1', [accId])).rows[0]?.last_character_id ?? null;
+}
 export const tosVersion = async (db: any = pool) => Number((await db.query("SELECT version FROM legal_pages WHERE key='cgu'")).rows[0]?.version ?? 1);
 export async function viewerOf(c: any): Promise<Viewer & { id?: number; tosVersion: number }> {
   const sub = c.get('acc')?.sub, tosV = await tosVersion(); if (!sub) return { ...ANON, tosVersion: tosV };
   const { rows: [a] } = await pool.query(`SELECT a.id, a.role, a.tos_version, COALESCE(a.forum_muted_until > now(), false) muted,
     COALESCE((SELECT jsonb_agg(DISTINCT ch.race) FROM characters ch WHERE ch.account_id=a.id), '[]') races,
-    COALESCE((SELECT max(s.current_rank) FROM characters ch JOIN specializations s ON s.id=ch.specialization_id WHERE ch.account_id=a.id), 0) rank
+    COALESCE((SELECT max(s.current_rank) FROM characters ch JOIN specializations s ON s.id=ch.specialization_id WHERE ch.account_id=a.id), 0) rank,
+    COALESCE((SELECT jsonb_agg(jsonb_build_object('id', ch.id, 'pseudo', ch.pseudo, 'race', ch.race) ORDER BY ch.id) FROM characters ch WHERE ch.account_id=a.id), '[]') chars, a.last_character_id
     FROM accounts a WHERE a.id=$1`, [sub]);
   if (!a) return { ...ANON, tosVersion: tosV };
-  return { id: a.id, logged: true, role: a.role, races: a.races, rank: Number(a.rank), tos: a.tos_version != null && a.tos_version >= tosV, muted: a.muted, tosVersion: tosV };
+  return { id: a.id, logged: true, role: a.role, races: a.races, rank: Number(a.rank), tos: a.tos_version != null && a.tos_version >= tosV, muted: a.muted, tosVersion: tosV, chars: a.chars, lastCharacterId: a.last_character_id } as any;
 }
-const me = (v: any) => ({ logged: v.logged, role: v.role, staff: isStaff(v), admin: v.role === 'admin', tos: v.tos, tosVersion: v.tosVersion, muted: v.muted });
+const me = (v: any) => ({ logged: v.logged, role: v.role, staff: isStaff(v), admin: v.role === 'admin', tos: v.tos, tosVersion: v.tosVersion, muted: v.muted, characters: v.chars ?? [], lastCharacterId: v.lastCharacterId ?? null });
 const needLogin = (v: any) => { if (!v.logged) fail(401, 'Connectez-vous pour continuer'); return v as Viewer & { id: number }; };
 const needStaff = (v: any) => { if (!isStaff(v)) fail(403, 'Réservé aux modérateurs'); return v as Viewer & { id: number }; };
 const catRow = async (id: number) => { const { rows: [k] } = await pool.query('SELECT * FROM forum_categories WHERE id=$1', [id]); if (!k) fail(404, 'Catégorie introuvable'); return k; };
@@ -54,35 +64,36 @@ def(forum, 'get', '/forum/categories/{id}', null, async c => {
   if (cat.hidden && !isStaff(v)) fail(404, 'Catégorie introuvable');
   const page = pageOf(c), staff = isStaff(v);
   const total = Number((await pool.query('SELECT count(*) n FROM forum_topics WHERE category_id=$1 AND (NOT hidden OR $2)', [cat.id, staff])).rows[0].n);
-  const { rows: topics } = await pool.query(`SELECT t.id, t.title, t.pinned, t.locked, t.hidden, t.created_at, t.last_post_at, ${AUTHOR} author, a.role author_role,
+  const { rows: topics } = await pool.query(`SELECT t.id, t.title, t.pinned, t.locked, t.hidden, t.created_at, t.last_post_at, ${AU_COLS}, a.role author_role,
     (SELECT count(*) FROM forum_posts p WHERE p.topic_id=t.id AND (NOT p.hidden OR $2))::int - 1 replies
-    FROM forum_topics t LEFT JOIN accounts a ON a.id=t.account_id WHERE t.category_id=$1 AND (NOT t.hidden OR $2)
+    FROM forum_topics t LEFT JOIN accounts a ON a.id=t.account_id ${AU('t')} WHERE t.category_id=$1 AND (NOT t.hidden OR $2)
     ORDER BY t.pinned DESC, t.last_post_at DESC, t.id DESC LIMIT ${PAGE} OFFSET $3`, [cat.id, staff, (page - 1) * PAGE]);
   return { me: me(v), category: cat, canPost: !postDenied(cat, v), postReason: postDenied(cat, v), topics, total, page, pages: Math.max(1, Math.ceil(total / PAGE)) };
 });
 def(forum, 'get', '/forum/topics/{id}', null, async c => {
   const v = await viewerOf(c), { t, cat } = await topicRow(P(c, 'id'), v), staff = isStaff(v), page = pageOf(c);
   const total = Number((await pool.query('SELECT count(*) n FROM forum_posts WHERE topic_id=$1 AND (NOT hidden OR $2)', [t.id, staff])).rows[0].n);
-  const { rows: posts } = await pool.query(`SELECT p.id, p.body, p.hidden, p.created_at, p.edited_at, ${AUTHOR} author, a.role author_role,
+  const { rows: posts } = await pool.query(`SELECT p.id, p.body, p.hidden, p.created_at, p.edited_at, ${AU_COLS}, a.role author_role,
     (p.account_id = $3) mine, CASE WHEN $2 THEN p.account_id END author_id, CASE WHEN $2 THEN a.forum_muted_until END author_muted_until,
     CASE WHEN $2 THEN (SELECT count(*) FROM forum_reports r WHERE r.post_id=p.id AND r.resolved_at IS NULL)::int END reports,
     (p.id = (SELECT min(id) FROM forum_posts WHERE topic_id=p.topic_id)) first
-    FROM forum_posts p LEFT JOIN accounts a ON a.id=p.account_id WHERE p.topic_id=$1 AND (NOT p.hidden OR $2) ORDER BY p.id LIMIT ${PAGE} OFFSET $4`, [t.id, staff, v.id ?? null, (page - 1) * PAGE]);
+    FROM forum_posts p LEFT JOIN accounts a ON a.id=p.account_id ${AU('p')} WHERE p.topic_id=$1 AND (NOT p.hidden OR $2) ORDER BY p.id LIMIT ${PAGE} OFFSET $4`, [t.id, staff, v.id ?? null, (page - 1) * PAGE]);
   const reason = postDenied(cat, v, t);
   return { me: me(v), topic: t, category: { id: cat.id, name: cat.name, kind: cat.kind }, posts, canReply: !reason, replyReason: reason, total, page, pages: Math.max(1, Math.ceil(total / PAGE)) };
 });
 
 // ---- Écriture (membres)
-def(forum, 'post', '/forum/categories/{id}/topics', z.object({ title: Title, body: Body }), async (c, b) => {
+def(forum, 'post', '/forum/categories/{id}/topics', z.object({ title: Title, body: Body, characterId: z.number().int().nullish() }), async (c, b) => {
   const v = needLogin(await viewerOf(c)), cat = await catRow(P(c, 'id')), no = postDenied(cat, v); if (no) fail(403, no);
   return tx(async db => {
-    const { rows: [t] } = await db.query('INSERT INTO forum_topics(category_id, account_id, title) VALUES ($1,$2,$3) RETURNING id', [cat.id, v.id, b.title]);
-    await db.query('INSERT INTO forum_posts(topic_id, account_id, body) VALUES ($1,$2,$3)', [t.id, v.id, b.body]); return { id: t.id };
+    const ch = await writer(db, v.id, b.characterId);
+    const { rows: [t] } = await db.query('INSERT INTO forum_topics(category_id, account_id, title, character_id) VALUES ($1,$2,$3,$4) RETURNING id', [cat.id, v.id, b.title, ch]);
+    await db.query('INSERT INTO forum_posts(topic_id, account_id, body, character_id) VALUES ($1,$2,$3,$4)', [t.id, v.id, b.body, ch]); return { id: t.id };
   });
 });
-def(forum, 'post', '/forum/topics/{id}/posts', z.object({ body: Body }), async (c, b) => {
+def(forum, 'post', '/forum/topics/{id}/posts', z.object({ body: Body, characterId: z.number().int().nullish() }), async (c, b) => {
   const v = needLogin(await viewerOf(c)), { t, cat } = await topicRow(P(c, 'id'), v), no = postDenied(cat, v, t); if (no) fail(403, no);
-  return tx(async db => { const { rows: [p] } = await db.query('INSERT INTO forum_posts(topic_id, account_id, body) VALUES ($1,$2,$3) RETURNING id', [t.id, v.id, b.body]);
+  return tx(async db => { const { rows: [p] } = await db.query('INSERT INTO forum_posts(topic_id, account_id, body, character_id) VALUES ($1,$2,$3,$4) RETURNING id', [t.id, v.id, b.body, await writer(db, v.id, b.characterId)]);
     await db.query('UPDATE forum_topics SET last_post_at=now() WHERE id=$1', [t.id]); return { id: p.id }; });
 });
 async function postRow(id: number, v: Viewer) {
