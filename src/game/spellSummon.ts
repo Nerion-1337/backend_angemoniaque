@@ -24,7 +24,7 @@ async function summonCell(db: any, mp: any, cell: { x?: number; y?: number } | u
 /** Tick : une invocation en réserve dont le type n'a pas d'équipement est oubliée une fois revenue au maximum de vie et d'énergie
  *  (la réinvoquer donne la même créature) ; avec équipement, elle est gardée jusqu'à sa mort. */
 export const forgetRested = (db: any) => db.query(`DELETE FROM summons s WHERE s.recalled_at IS NOT NULL AND s.hp_current >= s.hp_max AND s.energy_current >= s.energy_max
-  AND NOT EXISTS (SELECT 1 FROM monster_equips me WHERE me.monster_id=s.monster_id)`);
+  AND NOT EXISTS (SELECT 1 FROM monster_equips me WHERE me.monster_id=s.monster_id) AND NOT EXISTS (SELECT 1 FROM summon_items si WHERE si.summon_id=s.id)`);   // équipée (type ou propre) : gardée
 /** Monter sur son invocation : type montable, case VOISINE (même monde, Chebyshev ≤ 1), pas déjà monté, pas en contrôlant une
  *  créature. L'invocation quitte la carte (elle n'est plus une cible) et porte son cavalier : voir movement.activeMount. */
 export async function ride(db: any, me: any, summonId: number, near = true) {
@@ -82,7 +82,7 @@ export async function castSummon(db: any, me: any, mp: any, s: any, spellId: num
 export async function expireSummons(db: any) {
   const { rows } = await db.query('DELETE FROM spell_summons WHERE until <= now() RETURNING *');
   for (const r of rows) {
-    if (r.kind === 'monster') await db.query('DELETE FROM summons WHERE id=$1', [r.ref_id]);
+    if (r.kind === 'monster') { await (await import('./summonGear.js')).dropSummonGear(db, r.ref_id); await db.query('DELETE FROM summons WHERE id=$1', [r.ref_id]); }
     else if (r.kind === 'building') {
       await db.query("DELETE FROM entity_spells WHERE kind='building' AND ref_id=$1", [r.ref_id]);
       await db.query('DELETE FROM positions WHERE building_id=$1', [r.ref_id]);

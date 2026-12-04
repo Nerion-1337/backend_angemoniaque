@@ -1,4 +1,4 @@
-import { OpenAPIHono } from '@hono/zod-openapi'; import { def, router, z, P } from '../lib/route.js'; import { pool, tx, ownChar, posOf, fail } from '../lib/db.js';
+import { OpenAPIHono } from '@hono/zod-openapi'; import { def, router, z, P } from '../lib/route.js'; import { pool, tx, ownChar, posOf, fail } from '../lib/db.js'; import { summonStats } from '../game/summonGear.js'; import { attackCost } from './combat.js';
 import { statUpgradeCost, upgradeTier, multisOf } from '../game/rules.js'; import { applySpec } from '../game/divine.js'; import { spawn } from '../game/spawn.js'; import { Kit, startRank, grantKit } from '../game/startKit.js'; import { nextRank, rankUp, MODES } from '../game/rankUp.js'; import { activeMount, actor } from '../game/movement.js'; import { gearStats, maxSummons, statBreakdown } from '../game/stats.js'; import { weaponReach, attackRange } from '../game/reach.js'; import { chestLimits } from './market.js'; import { canUseDivineEnergy } from '../game/rules.js';
 import { dbRole } from '../middleware/auth.js'; import { cfgAll } from '../game/content.js'; import { evolutions, evolve, deleteCharacter } from '../game/raceEvolution.js'; import { gainXp, rankCombat } from '../game/xp.js'; import { log } from '../lib/db.js';
 export const characters = router();
@@ -78,16 +78,18 @@ def(characters, 'get', '/characters/{id}', null, (c) => tx(async db => {
   const rc = await rankCombat(db, ch.id); Object.assign(s, { train_energy: rc.train_energy, train_xp: rc.train_xp });   // rang, sinon valeur générale
   const { rows: [m] } = await db.query('SELECT width,height FROM maps WHERE id=$1', [a.mp.map_id]); const { rows: [hp] } = await db.query('SELECT * FROM positions WHERE character_id=$1', [ch.id]);
   // Invocations : position (aucune si montée), montable / montée, allure et déplacement de leur type (migration 43).
-  const summons = (await db.query(`SELECT s.*, p.coord_x x, p.coord_y y, COALESCE(t.mountable, false) mountable, (s.id = $2) ridden, (s.recalled_at IS NOT NULL) reserve, t.model, t.icon, t.locomotion, COALESCE(t.size, 1) size
+  const summons = (await db.query(`SELECT s.*, p.coord_x x, p.coord_y y, COALESCE(t.mountable, false) mountable, (s.id = $2) ridden, (s.recalled_at IS NOT NULL) reserve, t.model, t.icon, t.locomotion, COALESCE(t.size, 1) size,
+      EXISTS (SELECT 1 FROM monster_slots ms WHERE ms.monster_id=s.monster_id) equipable   -- parties équipables : fenêtre d'équipement
     FROM summons s LEFT JOIN positions p ON p.summon_id=s.id LEFT JOIN monsters t ON t.id=s.monster_id WHERE s.owner_id=$1 ORDER BY s.id`, [ch.id, ch.riding_summon_id ?? -1])).rows, sm = a.sm;
-  const act = sm ? { kind: 'summon', id: sm.id, name: sm.name, hp_current: sm.hp_current, hp_max: sm.hp_max, energy_current: sm.energy_current, energy_max: sm.energy_max, recovery: sm.recovery, see: sm.see, agility: sm.agility, strength: sm.strength, damage: sm.damage, armor: sm.armor, magic_armor: sm.magic_armor ?? 0, loco: a.loco ?? null, ...(await summonLook(db, sm)) }
+  const act = sm ? { kind: 'summon', id: sm.id, name: sm.name, hp_current: sm.hp_current, hp_max: sm.hp_max, energy_current: sm.energy_current, energy_max: sm.energy_max, recovery: sm.recovery, see: sm.see, ...(({ agility, strength, damage, armor, magicArmor }) => ({ agility, strength, damage, armor, magic_armor: magicArmor }))(await summonStats(db, sm)),   // + son équipement
+      loco: a.loco ?? null, ...(await summonLook(db, sm)) }
     : { kind: 'hero', name: ch.pseudo, hp_current: ch.hp_current, hp_max: ch.hp_max, energy_current: ch.energy_current, energy_max: ch.energy_max, recovery: ch.recovery, see: a.see, agility: st.agility, strength: st.strength, damage: st.damage, armor: st.armor, magic_armor: st.magicArmor };
   const w = await weaponReach(db, ch.id);
   const scrolls = Object.fromEntries((await db.query("SELECT i.data->>'kind' k, count(*)::int n FROM character_items ci JOIN items i ON i.id=ci.item_id WHERE ci.character_id=$1 AND i.slot='scroll' AND NOT ci.in_chest GROUP BY 1", [ch.id])).rows.map((r: any) => [r.k, r.n]));
   return { ...ch, scrolls, rank: s, pos: { map_id: hp.map_id, x: hp.coord_x, y: hp.coord_y, ...m }, mount: mount ?? null, stats: st, hasDivine: canUseDivineEnergy(ch.race, s.rank_name), summons, map_players: ((await cfgAll()).map_players ?? []).includes(ch.race), maxSummons: await maxSummons(db, ch),
     actor: { ...act, pos: { map_id: a.mp.map_id, x: a.mp.coord_x, y: a.mp.coord_y, ...m } }, see_eff: a.see, range_eff: a.range,
     // portée d'attaque (migration 46) : mêlée = portée de l'arme seule ; à distance = portée du personnage (hauteur comprise) + arme − 1
-    weapon: w, attack_range: sm ? a.range : attackRange(a.range, w),
+    weapon: w, attack_cost: await attackCost(db, ch, a), attack_range: sm ? a.range : attackRange(a.range, w),
     breakdown: await statBreakdown(db, ch, st, sm ? await actor(db, { ...ch, controlled_summon_id: null }) : a, mount) };
 }));
 def(characters, 'get', '/characters/{id}/upgrades', null, (c) => tx(async db => {      // coûts par paliers (stat_cost_rules) pour l'onglet « Amélioration »

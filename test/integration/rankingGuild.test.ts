@@ -20,7 +20,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Classement filtré, présentation de
     const posAll = (await call(`/ranking?size=100&around=rga${s}`)).j.position; expect(g.rows[0].pos).toBe(posAll);   // place générale
     const none = (await call('/ranking?size=100&guild=-&race=human')).j; expect(none.rows.every((r: any) => r.guild === null && r.race === 'human')).toBe(true);
     expect(none.rows.map((r: any) => r.pseudo)).toContain(`rgb${s}`);
-    const rk = all.rows.find((r: any) => r.pseudo === `rga${s}`).current_rank;
+    const rk = g.rows[0].current_rank;   // filtre de guilde : ne dépend pas du nombre de personnages en base
     expect((await call(`/ranking?size=100&rank=${rk}`)).j.rows.every((r: any) => r.current_rank === rk)).toBe(true);
     expect((await call('/ranking?size=100&race=zzz')).j.total).toBe(0);
     const two = (await call('/ranking?size=100&race=human,demon')).j; expect(two.rows.every((r: any) => ['human', 'demon'].includes(r.race))).toBe(true);

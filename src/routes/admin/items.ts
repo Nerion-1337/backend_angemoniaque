@@ -13,6 +13,8 @@ const Item = z.object({
   quantity_max: z.number().int().optional(), price: z.number().int().optional(), shop: z.boolean().optional(),
   shop_stock: z.number().int().optional(), durability: z.number().int().optional(),
   armor: z.number().int().optional(), strength_bonus: z.number().int().optional(), agility_bonus: z.number().int().optional(),
+  /** Migration 61 : énergie dépensée à l'utilisation ; arme : remplace le coût d'attaque par défaut (5). null = par défaut. */
+  energy_cost: z.number().int().min(0).max(1000).nullable().optional(),
   req_strength: z.number().int().optional(), weapon_damage: z.number().int().optional(), magic_armor: z.number().int().optional(),
   /** Arme à deux mains (un arc l'est toujours) : occupe les deux mains (migration 32). */
   two_handed: z.boolean().optional(),

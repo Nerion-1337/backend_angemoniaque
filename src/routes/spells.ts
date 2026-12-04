@@ -1,4 +1,4 @@
-import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, fail, log, dist, posOf } from '../lib/db.js'; import { freeCell } from '../game/spawn.js'; import { castSummon, ride } from '../game/spellSummon.js';
+import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, fail, log, dist, posOf } from '../lib/db.js'; import { freeCell } from '../game/spawn.js'; import { castSummon, ride } from '../game/spellSummon.js'; import { bagRoom } from '../game/bag.js';
 import { actor, spend, spendDivine } from '../game/movement.js'; import { maxSummons } from '../game/stats.js'; import { terrain } from '../game/terrain.js'; import { targetAt, applyDamage } from '../game/combatlib.js'; import { applyArmor } from '../game/rules.js'; import { broadcast } from '../realtime/ws.js'; import { combatEvent } from '../lib/events.js'; import { Effects, hasEffects, pickTargets, applyEffects } from '../game/spellEffects.js'; import { loadTarget } from '../game/combatlib.js'; import { checkOccupantAttack, occupiableAt, attackAllowed } from '../game/buildingCell.js'; import { isHarmful } from '../game/spellEffects.js'; import { gainXp } from '../game/xp.js'; import { SPELLS_OF } from '../game/structTypes.js'; import { checkPeace, zoneAt, peaceMsg } from '../game/gates.js';
 /** Sorts lançables : appris, liés (mode actif) à un objet ÉQUIPÉ ou à un bâtiment à soi (entity_spells), et capacités actives du
  *  type de monstre de l'invocation MONTÉE ou contrôlée (monster_spells, payées par elle). */
@@ -135,5 +135,33 @@ def(spells, 'post', '/summons/{id}/return', z.object({ characterId: z.number() }
   await db.query('INSERT INTO positions(map_id,coord_x,coord_y,summon_id) VALUES ($1,$2,$3,$4)', [mp.map_id, cell.x, cell.y, s.id]);
   await db.query('UPDATE summons SET recalled_at=NULL WHERE id=$1', [s.id]);
   await log(db, me.id, `Fait revenir ${s.name}`); broadcast(mp.map_id, { type: 'moved' }); return { ok: true };
+}));
+/** Équipement d'une invocation (migration 61) : parties équipables de son type, équipement porté (propre / du type), sac du propriétaire. */
+def(spells, 'get', '/summons/{id}/gear/{characterId}', null, c => tx(async db => { const me = await ownChar(db, c, P(c, 'characterId'));
+  const { rows: [sm] } = await db.query('SELECT s.*, t.name type_name, t.model, t.icon, t.locomotion FROM summons s LEFT JOIN monsters t ON t.id=s.monster_id WHERE s.id=$1 AND s.owner_id=$2', [P(c, 'id'), me.id]); if (!sm) fail(404, 'Invocation introuvable');
+  const G = await import('../game/summonGear.js'), slots = await G.summonSlots(db, sm), st = await G.summonStats(db, sm);
+  const worn = (await db.query(`SELECT si.slot, i.id, i.name, i.slot item_slot, i.rarity, i.armor, i.magic_armor, i.strength_bonus, i.agility_bonus, i.weapon_damage, i.two_handed, true own FROM summon_items si JOIN items i ON i.id=si.item_id WHERE si.summon_id=$1
+    UNION ALL SELECT me.slot, i.id, i.name, i.slot, i.rarity, i.armor, i.magic_armor, i.strength_bonus, i.agility_bonus, i.weapon_damage, i.two_handed, false FROM monster_equips me JOIN items i ON i.id=me.item_id WHERE me.monster_id=$2`, [sm.id, sm.monster_id ?? -1])).rows;
+  const bag = (await db.query(`SELECT i.id, i.name, i.slot, i.two_handed, i.rarity, i.armor, i.magic_armor, i.strength_bonus, i.agility_bonus, i.weapon_damage, sum(ci.qty)::int qty FROM character_items ci JOIN items i ON i.id=ci.item_id
+    WHERE ci.character_id=$1 AND NOT ci.in_chest AND ci.equipped_slot IS NULL GROUP BY i.id ORDER BY i.name`, [me.id])).rows.map((i: any) => ({ ...i, fits: G.fitSlots(i, slots) }));
+  return { summon: { id: sm.id, name: sm.name, type_name: sm.type_name, model: sm.model, icon: sm.icon, reserve: !!sm.recalled_at, hp_current: sm.hp_current, hp_max: sm.hp_max, energy_current: sm.energy_current, energy_max: sm.energy_max, recovery: sm.recovery, ...st, weapon: st.weapon?.name ?? null },
+    slots, worn, bag };
+}));
+def(spells, 'post', '/summons/{id}/equip', z.object({ characterId: z.number(), itemId: z.number().int(), slot: z.string().max(20) }), (c, b) => tx(async db => { const me = await ownChar(db, c, b.characterId);
+  const { rows: [sm] } = await db.query('SELECT * FROM summons WHERE id=$1 AND owner_id=$2', [P(c, 'id'), me.id]); if (!sm) fail(404, 'Invocation introuvable');
+  await (await import('../game/summonGear.js')).equipSummon(db, me, sm, b.itemId, b.slot); return { ok: true }; }));
+def(spells, 'post', '/summons/{id}/unequip', z.object({ characterId: z.number(), slot: z.string().max(20) }), (c, b) => tx(async db => { const me = await ownChar(db, c, b.characterId);
+  const { rows: [sm] } = await db.query('SELECT * FROM summons WHERE id=$1 AND owner_id=$2', [P(c, 'id'), me.id]); if (!sm) fail(404, 'Invocation introuvable');
+  await (await import('../game/summonGear.js')).unequipSummon(db, me, sm, b.slot); return { ok: true }; }));
+/** Ramasser un objet au sol (sa case ou une case voisine), dans le sac. */
+def(spells, 'post', '/actions/pickup', z.object({ characterId: z.number(), itemId: z.number().int(), x: z.number().int(), y: z.number().int() }), (c, b) => tx(async db => {
+  const me = await ownChar(db, c, b.characterId), mp = await posOf(db, me.id);
+  if (Math.max(Math.abs(b.x - mp.coord_x), Math.abs(b.y - mp.coord_y)) > 1) fail(409, 'Approchez-vous (case voisine) pour ramasser');
+  const r = await db.query('DELETE FROM positions WHERE id=(SELECT id FROM positions WHERE map_id=$1 AND coord_x=$2 AND coord_y=$3 AND item_id=$4 LIMIT 1) RETURNING item_id', [mp.map_id, b.x, b.y, b.itemId]);
+  if (!r.rowCount) fail(404, 'Rien de tel au sol ici');
+  if (await bagRoom(db, me.id) <= 0) fail(409, 'Sac plein');
+  await db.query('INSERT INTO character_items(character_id,item_id,qty) VALUES ($1,$2,1)', [me.id, b.itemId]);
+  const { rows: [it] } = await db.query('SELECT name FROM items WHERE id=$1', [b.itemId]); await log(db, me.id, `Ramasse ${it?.name ?? 'un objet'}`); broadcast(mp.map_id, { type: 'moved' });
+  return { ok: true, name: it?.name };
 }));
 // Pas de « libérer » : une invocation se rappelle (réserve) ; elle disparaît à sa mort ou, sans équipement, reposée (spellSummon.forgetRested).

@@ -77,7 +77,8 @@ describe.skipIf(!process.env.DATABASE_URL)('Zone et portée des structures, port
     await put(T.d, T.c.x + 3, T.c.y + 2);
     const r = await call(`/buildings/${a}/cross`, { characterId: T.d }, T.dtk); expect(r.status, JSON.stringify(r.j)).toBe(200);
     const { rows: [p] } = await pool.query('SELECT coord_x x, coord_y y FROM positions WHERE character_id=$1', [T.d]);
-    expect(Math.max(Math.abs(p.x - c2.x), Math.abs(p.y - c2.y))).toBe(1);
+    expect(Math.max(Math.abs(p.x - c2.x), Math.abs(p.y - c2.y))).toBeGreaterThanOrEqual(1);
+    expect(Math.max(Math.abs(p.x - c2.x), Math.abs(p.y - c2.y))).toBeLessThanOrEqual(3);   // case libre la plus proche (le rayon s'élargit si les voisines sont prises)
     const { loadTarget } = await import('../../src/game/combatlib'); const { rows: [bp] } = await pool.query('SELECT * FROM positions WHERE building_id=$1', [T.b]);
     expect((await loadTarget(pool, bp))!.magicArmor).toBe(6);
   });

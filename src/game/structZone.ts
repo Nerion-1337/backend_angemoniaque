@@ -9,7 +9,8 @@ import { loadTarget, type Target } from './combatlib.js'; import { zoneAt } from
  * - Chaque sort lié touche dans la zone : la portée (`affects = scope`), les autres (`others`), ou tous (`all`).
  * - Sort EN CONTINU (`passive`) : ses caractéristiques (armure, armure magique, vue, portée, force, agilité) valent tant qu'on est
  *   dans la zone (aura, `auras`) ; soins, dégâts, réserves, dégâts sur la durée : chaque heure (`hourlyZoneSpells`).
- * - Sort APRÈS ACTIVATION (`active`) : tous ses effets, à l'activation, sur la zone (`zoneCast`).
+ * - Sort APRÈS ACTIVATION (`active`) : tous ses effets, à l'activation, sur la zone (au moins les cases voisines, où se tient
+ *   l'activateur) (`zoneCast`).
  */
 export const SCOPES = ['race', 'self', 'guild', 'all'] as const;
 export const AFFECTS = ['scope', 'others', 'all'] as const;
@@ -57,8 +58,8 @@ export async function auras(db: any, mapId: number, x: number, y: number, who?: 
     parts: (k: string) => parts[k.replace(/^bonus_/, '')] ?? [] };
 }
 /** Entités dans la zone d'une structure (sa case + `bonus_radius`), filtrées par le sort lié (portée / autres / tous). */
-async function zoneTargets(db: any, r: any): Promise<Target[]> {
-  const rad = Math.max(0, Number(r.bonus_radius) || 0), aud = audOf(r);
+async function zoneTargets(db: any, r: any, min = 0): Promise<Target[]> {
+  const rad = Math.max(min, Number(r.bonus_radius) || 0), aud = audOf(r);
   const { rows: ps } = await db.query('SELECT * FROM positions WHERE map_id=$1 AND coord_x BETWEEN $2 AND $3 AND coord_y BETWEEN $4 AND $5 AND item_id IS NULL AND (character_id IS NOT NULL OR monsters_id IS NOT NULL OR summon_id IS NOT NULL)',
     [r.map_id, r.x - rad, r.x + rad, r.y - rad, r.y + rad]);
   const all = (await Promise.all(ps.map((p: any) => loadTarget(db, p)))).filter(Boolean) as Target[];
@@ -93,7 +94,8 @@ export async function zoneCast(db: any, buildingId: number, activator: any) {
   for (const r of rows) {
     const p = Effects.safeParse(r.effects ?? {}); if (!p.success || !Object.keys(r.effects ?? {}).length) continue;
     if (p.data.damage || p.data.heal || p.data.dot || p.data.stats.length)
-      for (const t of await zoneTargets(db, r)) if (!(await spared(db, p.data, t))) results.push({ spell: r.spell_name, target: t.name, effect: await applyEffects(db, activator, r.spell_id, p.data, t) });
+      // au moins les cases voisines : l'activateur y est
+      for (const t of await zoneTargets(db, r, 1)) if (!(await spared(db, p.data, t))) results.push({ spell: r.spell_name, target: t.name, effect: await applyEffects(db, activator, r.spell_id, p.data, t) });
     if (p.data.summon) summons.push({ spell: r.spell_name, summon: p.data.summon });
   }
   return { results, summons };

@@ -25,7 +25,8 @@ def(mapRoutes, 'get', '/map/{mapId}/cell', null, async c => {
   await loadTiles(); const t = terrain(x, y, P(c, 'mapId'));
   const dep = await depositAt(pool, P(c, 'mapId'), x, y);
   return { x, y, terrain: t, tile: tilePublic(P(c, 'mapId'), t.kind), deposit: depositPublic(dep), harvestNeeds: await harvestNeeds(pool, dep?.resource ?? t.resourceId),
-    harvestMissing: q.characterId ? await harvestMissing(pool, await ownChar(pool, c, Number(q.characterId)), dep?.resource ?? t.resourceId) : undefined, peace: await zoneAt(pool, 'peace_radius', P(c, 'mapId'), x, y), entity: out, entities: all };
+    harvestMissing: q.characterId ? await harvestMissing(pool, await ownChar(pool, c, Number(q.characterId)), dep?.resource ?? t.resourceId) : undefined, peace: await zoneAt(pool, 'peace_radius', P(c, 'mapId'), x, y), entity: out, entities: all,
+    ground: (await pool.query('SELECT i.id item_id, i.name, i.rarity, count(*)::int n FROM positions p JOIN items i ON i.id=p.item_id WHERE p.map_id=$1 AND p.coord_x=$2 AND p.coord_y=$3 GROUP BY i.id ORDER BY i.name', [P(c, 'mapId'), x, y])).rows };   // objets au sol (équipement d'une invocation morte)
 });
 /** Types de case du monde (nom, description, coût, sort passif) : carte de case + estimation d'énergie du front. */
 def(mapRoutes, 'get', '/map/{mapId}/tile-types', null, async c => { await loadTiles(); const id = P(c, 'mapId'); return TILE_KINDS.map(k => tilePublic(id, k)); });

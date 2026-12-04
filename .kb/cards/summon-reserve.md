@@ -2,7 +2,7 @@
 title: Invocations en réserve (rappel / retour / libération), invocations dans la fiche admin, règle « joueurs sur la carte »
 slug: summon-reserve
 status: done
-updated: 2026-12-03
+updated: 2026-12-04
 files:
   - src/routes/spells.ts
   - src/routes/admin/players.ts
@@ -20,6 +20,7 @@ tests:
 Une invocation rappelée garde son état et revient plus tard ; l'admin édite les invocations d'un joueur ; une règle par race montre les autres joueurs sur la carte du monde.
 
 ## Business rules
+- (2026-12-04) Une invocation équipée (équipement de son type OU propre, card summon-gear) n'est jamais oubliée au repos ; à sa mort son équipement propre tombe au sol.
 - (2026-12-04) Plus de POST /summons/{id}/dismiss (« libérer ») : une invocation se rappelle ; elle disparaît à sa mort, ou en réserve sans équipement une fois reposée (spellSummon.forgetRested). Relancer son sort la ramène (card spell-summon).
 - POST /summons/{id}/recall : quitte la carte (position supprimée), `recalled_at` posé ; vie, énergie, caractéristiques et sorts gardés. Déjà en réserve → 409 ; montée → 409 (descendre d'abord) ; contrôlée → le joueur revient sur son héros.
 - En réserve : le tick la régénère comme les autres (`recovery` par heure, vie ET énergie) → elle revient avec sa vie et son énergie + la régénération des heures écoulées. Pas contrôlable (409), pas montable (pas de position). Compte TOUJOURS dans la limite d'invocations.

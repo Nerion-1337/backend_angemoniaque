@@ -1,4 +1,4 @@
-import { def, router, z, P } from '../lib/route.js';
+import { def, router, z, P } from '../lib/route.js'; import { summonStats } from '../game/summonGear.js';
 import { checkOccupantAttack } from '../game/buildingCell.js';
 import { tx, ownChar, fail, log, dist, trimLog } from '../lib/db.js';
 import { actor, travel, spend } from '../game/movement.js';
@@ -11,9 +11,15 @@ import { combatEvent } from '../lib/events.js'; import { triggerItemSpells } fro
 
 export const combat = router();
 const ATTACK_COST = 5;
+/** Coût d'une attaque (migration 61) : celui de l'arme portée (`items.energy_cost`, main principale d'abord), sinon 5. */
+export async function attackCost(db: any, me: any, a: any) {
+  const { rows: [w] } = a?.sm ? await db.query("SELECT i.energy_cost FROM summon_items si JOIN items i ON i.id=si.item_id WHERE si.summon_id=$1 AND si.slot IN ('weapon_main','weapon_off') AND i.energy_cost IS NOT NULL ORDER BY si.slot='weapon_main' DESC LIMIT 1", [a.sm.id])
+    : await db.query("SELECT i.energy_cost FROM character_items ci JOIN items i ON i.id=ci.item_id WHERE ci.character_id=$1 AND ci.equipped_slot IN ('weapon_main','weapon_off') AND i.energy_cost IS NOT NULL ORDER BY ci.equipped_slot='weapon_main' DESC LIMIT 1", [me.id]);
+  return w ? Number(w.energy_cost) : ATTACK_COST;
+}
 /** Attaquant : l'invocation contrôlée (ses stats) ou le héros (équipement). La monture peut cracher son souffle spécial. */
 async function attacker(db: any, ch: any, a: any) {
-  if (a.sm) return { name: a.sm.name, agility: a.sm.agility, damage: a.sm.damage };
+  if (a.sm) { const g = await summonStats(db, a.sm); return { name: a.sm.name, agility: g.agility, damage: g.damage }; }   // son équipement compris
   const g = await gearStats(db, ch); return { name: ch.pseudo, agility: g.agility + (a.aura?.agility ?? 0), damage: g.damage };   // agilité : auras des structures
 }
 /** Portée de l'attaque (migration 36) : portée de l'acteur + (portée de l'arme − 1) ; distance 3D (sol + écart de hauteur). */
@@ -39,7 +45,7 @@ def(combat, 'post', '/combat/attack', z.object({ characterId: z.number(), target
     if (t.row.owner_id === me.id) fail(400, 'Vous ne pouvez pas attaquer votre propre structure');
   }
   await checkPeace(db, a.mp.map_id, { x: a.mp.coord_x, y: a.mp.coord_y }, { x: tp.coord_x, y: tp.coord_y }, t.kind === 'building' ? t.id : 0);   // zones de paix des structures : toute attaque, monstres compris
-  const cost = ATTACK_COST, at = await attacker(db, me, a);
+  const cost = await attackCost(db, me, a), at = await attacker(db, me, a);
   let rg = await reachOf(db, me, a, t, tp);
   await checkOccupantAttack(db, t, rg.w.ranged ? 'ranged' : 'melee');   // personnage protégé par le bâtiment qu'il occupe (attaque à distance ou de mêlée selon l'arme)
   if (rg.maxGround < 1) fail(409, `${t.name} est hors d'atteinte : ${rg.dh} niveau(x) d'écart de hauteur, il faut une portée d'au moins ${Math.ceil(Math.hypot(1, rg.dh) * 100) / 100} (la vôtre : ${rg.range})`);

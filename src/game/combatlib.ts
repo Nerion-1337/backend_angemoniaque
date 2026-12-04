@@ -12,7 +12,7 @@ export async function loadTarget(db: any, p: any): Promise<Target | null> {
     const { rows: [b] } = await db.query('SELECT *, COALESCE(structure_current, structure) hp_current FROM buildings WHERE id=$1', [p.building_id]);
     return { kind: 'building', id: b.id, row: b, pos: p, armor: b.armor ?? 0, magicArmor: b.magic_armor ?? 0, agility: 0, name: b.name };
   }
-  if (p.summon_id) { const { rows: [s] } = await db.query('SELECT * FROM summons WHERE id=$1', [p.summon_id]); return { kind: 'summon', id: s.id, row: s, pos: p, armor: s.armor, magicArmor: s.magic_armor ?? 0, agility: s.agility, name: s.name }; }
+  if (p.summon_id) { const { rows: [s] } = await db.query('SELECT * FROM summons WHERE id=$1', [p.summon_id]); const g = await (await import('./summonGear.js')).summonStats(db, s); return { kind: 'summon', id: s.id, row: s, pos: p, armor: g.armor, magicArmor: g.magicArmor, agility: g.agility, name: s.name }; }   // + son équipement et celui de son type
   return null;
 }
 /** Cible sur une case ; `air` (migration 46) choisit la couche quand deux entités s'y tiennent (sinon : celle au sol d'abord). */
@@ -36,7 +36,7 @@ export async function applyDamage(db: any, t: Target, dmg: number, killerCharId:
   if (killed) {
     if (t.kind === 'character') await die(db, t.row, killerCharId);
     else if (t.kind === 'monster') await monsterDeath(db, t, killerCharId);
-    else await db.query('DELETE FROM summons WHERE id=$1', [t.id]);
+    else { await (await import('./summonGear.js')).dropSummonGear(db, t.id); await db.query('DELETE FROM summons WHERE id=$1', [t.id]); }   // son équipement tombe au sol
   } return { hp, killed };
 }
 /** Programme la réincarnation différée d'un monstre (échéance due_at, rafraîchie si déjà morte). */
