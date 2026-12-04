@@ -55,14 +55,17 @@ describe.skipIf(!process.env.DATABASE_URL)('Zone et portée des structures, port
     await call(`/buildings/${T.b}/scope`, { characterId: T.o, scope: 'guild' }, T.otk, 'PUT');
   });
 
-  test('activation : réservée à la portée ; ses sorts « après activation » touchent les alliés dans la zone', async () => {
+  test('activation : réservée au propriétaire ; ses sorts « après activation » touchent les alliés dans la zone', async () => {
     const heal = await call('/admin/content/spells', { name: `Source${s}`, kind: 'engine', energyCost: 0, shop: false, effects: { target: 'single', heal: 40 } }, T.adm);
     await call(`/admin/content/spells/${heal.j.id}/links`, { kind: 'building', refId: T.b, mode: 'active', affects: 'scope' }, T.adm);
     await call(`/admin/content/buildings/${T.b}`, { activations: [{ kind: 'gold', qty: 1, hours: 1 }] }, T.adm, 'PUT');
     await pool.query('UPDATE characters SET gold=10, hp_current=50 WHERE id = ANY($1)', [[T.o, T.g, T.r, T.d]]);
     await put(T.r, T.c.x + 1, T.c.y + 1);
-    expect((await call(`/buildings/${T.b}/activate`, { characterId: T.r, element: 0 }, T.rtk)).status).toBe(403);   // hors portée (guilde)
-    const r = await call(`/buildings/${T.b}/activate`, { characterId: T.g, element: 0 }, T.gtk); expect(r.status, JSON.stringify(r.j)).toBe(200);
+    expect((await call(`/buildings/${T.b}/activate`, { characterId: T.r, element: 0 }, T.rtk)).status).toBe(403);   // pas le propriétaire
+    await pool.query('UPDATE positions SET map_id=3, coord_x=$2, coord_y=$3 WHERE character_id=$1', [T.g, T.c.x - 1, T.c.y]);
+    expect((await call(`/buildings/${T.b}/activate`, { characterId: T.g, element: 0 }, T.gtk)).status).toBe(403);   // même guilde : non plus (propriétaire seul)
+    expect((await call(`/buildings/${T.b}/state/${T.g}`, undefined, T.gtk)).status).toBe(403);   // fenêtre : propriétaire seul
+    const r = await call(`/buildings/${T.b}/activate`, { characterId: T.o, element: 0 }, T.otk); expect(r.status, JSON.stringify(r.j)).toBe(200);
     const hp = Object.fromEntries((await pool.query('SELECT id, hp_current FROM characters WHERE id = ANY($1)', [[T.o, T.g, T.r, T.d]])).rows.map((x: any) => [x.id, x.hp_current]));
     for (const k of ['o', 'g']) expect(hp[T[k]], k).toBe(90);   // alliés du propriétaire (sa guilde) dans la zone
     for (const k of ['r', 'd']) expect(hp[T[k]], k).toBe(50);   // les autres : non (sort lié aux alliés)

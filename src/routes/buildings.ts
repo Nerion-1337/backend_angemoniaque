@@ -1,4 +1,4 @@
-import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, fail, log, dist } from '../lib/db.js'; import { buildFrom } from '../game/structTypes.js'; import { zoneCast, zoneEntry, canInteract, SCOPES, SCOPE_LABEL, AFFECTS_LABEL } from '../game/structZone.js'; import { freeCell } from '../game/spawn.js';
+import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, fail, log, dist } from '../lib/db.js'; import { buildFrom } from '../game/structTypes.js'; import { zoneCast, zoneEntry, canInteract, ownerOnly, SCOPES, SCOPE_LABEL, AFFECTS_LABEL } from '../game/structZone.js'; import { freeCell } from '../game/spawn.js';
 import { actor, travel } from '../game/movement.js'; import { activate, hasActivation, describeActivation } from '../game/activation.js'; import { Activations, activateWith, describe, missing, consumed, maxTimes } from '../game/structActivation.js'; import { doors, facing, syncGates } from '../game/gates.js'; import { pubDoor } from './divine.js'; import { SPELLS_OF } from '../game/structTypes.js'; import { Effects, pickTargets, applyEffects } from '../game/spellEffects.js'; import { loadTarget } from '../game/combatlib.js'; import { castSummon } from '../game/spellSummon.js'; import { terrain } from '../game/terrain.js'; import { broadcast } from '../realtime/ws.js'; import { checkBuildable } from '../game/gates.js'; import { repairCost } from '../game/structRepair.js'; import { resName } from '../game/deposits.js';
 export const buildings = router();
 /**
@@ -30,6 +30,7 @@ function repairState(bd: any, me: any) {
 const WORLD_DOOR = (bd: any) => bd.kind === 'door' && ['human', 'demon', 'angel'].includes(bd.realm);
 def(buildings, 'get', '/buildings/{id}/state/{characterId}', null, c => tx(async db => {
   const me = await ownChar(db, c, P(c, 'characterId')), { bd } = await near(db, me, P(c, 'id'));
+  await ownerOnly(db, bd, me);   // fenêtre : propriétaire seul (sans propriétaire : tous)
   const list = Activations.safeParse(bd.activations ?? []), els = list.success ? list.data : [];
   const raceOk = !WORLD_DOOR(bd) || me.race === bd.realm;
   const elements = []; for (const [i, e] of els.entries()) elements.push({ index: i, kind: e.kind, consume: consumed(e), hours: e.hours, max_times: maxTimes(e), label: await describe(db, e), missing: await missing(db, me, e) });
@@ -64,7 +65,7 @@ def(buildings, 'post', '/buildings/{id}/activate', z.object({ characterId: z.num
   const els = Activations.parse(bd.activations ?? []);
   if (!els.length && !hasActivation(bd)) fail(409, 'Cette structure ne s\'active pas');
   if (WORLD_DOOR(bd) && me.race !== bd.realm) fail(403, `Seul un joueur de ce monde peut activer ${bd.name}`);
-  if (!(await canInteract(db, bd, me))) fail(403, `${bd.name} est réservée (${SCOPE_LABEL[bd.scope]} de son propriétaire)`);
+  await ownerOnly(db, bd, me);
   const option = hasActivation(bd) ? await activate(db, me, bd) : -1;   // conditions supplémentaires (lot E)
   const until = els.length ? await activateWith(db, me, bd, b.element ?? 0, b.times ?? 1) : null;
   if (bd.kind === 'door') await syncGates(db);
@@ -82,6 +83,7 @@ def(buildings, 'post', '/buildings/{id}/activate', z.object({ characterId: z.num
  */
 def(buildings, 'post', '/buildings/{id}/repair', z.object({ characterId: z.number(), option: z.number().int().min(0).max(20).optional() }), (c, b) => tx(async db => {
   const me = await ownChar(db, c, b.characterId), { bd } = await near(db, me, P(c, 'id'));
+  await ownerOnly(db, bd, me);
   if (!repairable(bd)) fail(409, `${bd.name} ne se répare pas`);
   const { rows: [r] } = await db.query('SELECT resources FROM characters WHERE id=$1 FOR UPDATE', [me.id]), st = repairState(bd, { ...me, resources: r.resources });
   if (st.hp >= st.hp_max) fail(409, `${bd.name} est intacte`);
@@ -107,7 +109,7 @@ def(buildings, 'post', '/buildings/{id}/cross', z.object({ characterId: z.number
   if (a.sm) fail(409, 'Revenez à votre personnage pour traverser');
   if (!bd.portal_to) fail(409, `${bd.name} n'est relié à aucun portail`);
   if ((bd.activations ?? []).length && !bd.active) fail(403, `${bd.name} doit d'abord être activé`);
-  if (!(await canInteract(db, bd, me))) fail(403, `${bd.name} est réservé (${SCOPE_LABEL[bd.scope]} de son propriétaire)`);
+  await ownerOnly(db, bd, me);
   const { rows: [t] } = await db.query('SELECT b.name, p.map_id, p.coord_x x, p.coord_y y FROM buildings b JOIN positions p ON p.building_id=b.id WHERE b.id=$1 AND b.destroyed_at IS NULL', [bd.portal_to]);
   if (!t) fail(409, 'Le portail relié n\'existe plus');
   const cell = await freeCell(db, t.map_id, t.x, t.y, 1);
@@ -138,5 +140,5 @@ def(buildings, 'post', '/buildings/place', z.object({ characterId: z.number(), k
 def(buildings, 'post', '/buildings/{id}/interact', z.object({ characterId: z.number() }), (c, b) => tx(async db => {
   const me = await ownChar(db, c, b.characterId), a = await actor(db, me);
   const { rows: [bd] } = await db.query('SELECT b.*,p.map_id,p.coord_x,p.coord_y FROM buildings b JOIN positions p ON p.building_id=b.id WHERE b.id=$1', [P(c, 'id')]);
-  if (!bd || bd.map_id !== a.mp.map_id || dist(a.mp, bd) > 1) fail(409, 'Trop loin (case adjacente requise)'); return { id: bd.id, name: bd.name, kind: bd.kind, data: bd.data, activation: hasActivation(bd) ? bd.activation : null, activable: (bd.activations ?? []).length > 0 || hasActivation(bd) || repairable(bd) };
+  if (!bd || bd.map_id !== a.mp.map_id || dist(a.mp, bd) > 1) fail(409, 'Trop loin (case adjacente requise)'); await ownerOnly(db, bd, me); return { id: bd.id, name: bd.name, kind: bd.kind, data: bd.data, activation: hasActivation(bd) ? bd.activation : null, activable: (bd.activations ?? []).length > 0 || hasActivation(bd) || repairable(bd) };
 }));

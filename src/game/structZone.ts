@@ -1,4 +1,4 @@
-import { Effects, POOLS, applyEffects, isHarmful, affectsTargets } from './spellEffects.js'; import { attackAllowed, occupiableAt } from './buildingCell.js';
+import { Effects, POOLS, applyEffects, isHarmful, affectsTargets } from './spellEffects.js'; import { attackAllowed, occupiableAt } from './buildingCell.js'; import { fail } from '../lib/db.js';
 import { loadTarget, type Target } from './combatlib.js'; import { zoneAt } from './gates.js'; import { SPELLS_OF } from './structTypes.js';
 /**
  * Zone d'une structure (2026-12-04, migration 61) : tout effet d'une structure passe par ses sorts liés (plus de bonus généraux).
@@ -6,7 +6,7 @@ import { loadTarget, type Target } from './combatlib.js'; import { zoneAt } from
  * - Portée (`scope`, choisie par le propriétaire parmi `scope_choices` réglés en admin) = bénéficiaires : sa race, lui seul, sa
  *   guilde, ou tous. Le propriétaire et ses invocations en font toujours partie ; un monstre jamais. Structure sans propriétaire :
  *   la race de `data.race` (capitale), sinon tous.
- * - Chaque sort lié touche dans la zone : la portée (`affects = scope`), les autres (`others`), ou tous (`all`).
+ * - Chaque sort lié touche dans la zone : la portée (`affects = scope`) ou les autres (`others`). Interaction : propriétaire seul.
  * - Sort EN CONTINU (`passive`) : ses caractéristiques (armure, armure magique, vue, portée, force, agilité) valent tant qu'on est
  *   dans la zone (aura, `auras`) ; soins, dégâts, réserves, dégâts sur la durée : chaque heure (`hourlyZoneSpells`).
  * - Sort APRÈS ACTIVATION (`active`) : tous ses effets, à l'activation, sur la zone (au moins les cases voisines, où se tient
@@ -139,9 +139,7 @@ export async function zoneCast(db: any, buildingId: number, activator: any) {
   }
   return { results, summons };
 }
-/** Le personnage peut-il interagir avec la structure (activer, traverser) ? Propriétaire et portée : oui ; structure sans propriétaire : oui. */
-export async function canInteract(db: any, bd: any, me: any) {
-  if (!bd.owner_id) return true;
-  const { rows: [o] } = await db.query('SELECT race orace, guild_id oguild FROM characters WHERE id=$1', [bd.owner_id]);
-  return inScope(audOf({ ...bd, ...o }), { kind: 'character', id: me.id, row: me });
-}
+/** Interagir avec une structure (fenêtre, activer, traverser, réparer) : son PROPRIÉTAIRE seul ; sans propriétaire (capitales, portes) : tous.
+ *  La portée ne règle que les effets de ses sorts. */
+export async function canInteract(_db: any, bd: any, me: any) { return !bd.owner_id || bd.owner_id === me.id; }
+export const ownerOnly = async (db: any, bd: any, me: any) => { if (!(await canInteract(db, bd, me))) fail(403, `Seul son propriétaire peut interagir avec ${bd.name}`); };
