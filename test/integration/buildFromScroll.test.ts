@@ -16,7 +16,10 @@ describe.skipIf(!process.env.DATABASE_URL)('Structures bâties depuis un parchem
     app = (await import('../../src/app')).app; pool = (await import('../../src/lib/db')).pool;
     T.adm = await login(process.env.ADMIN_EMAIL ?? 'admin@ange.local');
     T.tk = await login(`bs${s}@x.fr`); T.c = (await call('/characters', { pseudo: `bs${s}`, race: 'human' }, T.tk)).j.id;
-    await call(`/admin/players/${T.c}/teleport`, { map: 3, x: 40 + (s % 100), y: 40 + (s % 100) }, T.adm);
+    let spot = { x: 40, y: 40 };   // coin vide (rayon 4) : les autres fichiers posent aussi sur le monde 3
+    for (let i = 0; i < 300; i++) { const x = 15 + ((s + i * 19) % 115), y = 15 + ((s * 5 + i * 11) % 115);
+      if (!(await pool.query('SELECT 1 FROM positions WHERE map_id=3 AND coord_x BETWEEN $1 AND $2 AND coord_y BETWEEN $3 AND $4', [x - 4, x + 4, y - 4, y + 4])).rowCount) { spot = { x, y }; break; } }
+    await call(`/admin/players/${T.c}/teleport`, { map: 3, ...spot }, T.adm);
     await pool.query("UPDATE characters SET energy_current=200, energy_max=200, summon_cap=1 WHERE id=$1", [T.c]);
     T.res = (await call('/admin/catalog', undefined, T.adm)).j.resources[0].id;
     T.ty = (await call('/admin/content/buildings', { name: `Vigie${s}`, kind: 'tower', is_type: true, structure: 450, armor: 7, model: 'tour_angel_2', icon: 'tour_mage', magic_armor: 2, rarity: 'rare' }, T.adm)).j.id;

@@ -11,6 +11,7 @@ def(playerRoutes, 'post', '/admin/players/{id}/block', z.object({ blocked: z.boo
 def(playerRoutes, 'post', '/admin/players/{id}/teleport', z.object({ map: z.number(), x: z.number(), y: z.number() }), (c, b) => tx(async db => {
   const cell = await freeCell(db, b.map, b.x, b.y, 2);
   await db.query('UPDATE positions SET map_id=$2,coord_x=$3,coord_y=$4 WHERE character_id=$1', [P(c, 'id'), b.map, cell.x, cell.y]);
+  await (await import('../../game/structZone.js')).zoneEntry(db, 'character', P(c, 'id'));
   await audit(c, 'player.teleport', 'player', P(c, 'id'), null, b);
   return cell;
 }));

@@ -44,7 +44,7 @@ export async function payCond(db: any, ch: any, raw: any, source: string, label:
   }
   const dur = c.durationH > 0, now = dur ? c.instantDamage : c.damage;
   if (now > 0) { await db.query('UPDATE characters SET hp_current=GREATEST(1, hp_current-$2) WHERE id=$1', [ch.id, now]); out.push(`-${now} PV`); }
-  if (dur && c.damage > 0) { await db.query("INSERT INTO spell_dots(target_kind,target_id,spell_id,caster_id,damage_per_h,heal_per_h,until) VALUES ('character',$1,$4,$1,$2,0,now()+make_interval(secs => $3::numeric * 3600))", [ch.id, c.damage, c.durationH, source.startsWith('spell:') ? Number(source.slice(6)) : null]);   /* sort d'origine (affiché au joueur) */ out.push(`-${c.damage} PV/h pendant ${c.durationH} h`); }
+  if (dur && c.damage > 0) { await db.query("INSERT INTO spell_dots(target_kind,target_id,spell_id,caster_id,damage_per_h,heal_per_h,until) VALUES ('character',$1,$4,$1,$2,0,now()+make_interval(secs => $3::numeric * 3600)) ON CONFLICT (target_kind, target_id, spell_id) WHERE spell_id IS NOT NULL DO UPDATE SET damage_per_h=EXCLUDED.damage_per_h, heal_per_h=EXCLUDED.heal_per_h, caster_id=EXCLUDED.caster_id, until=EXCLUDED.until", [ch.id, c.damage, c.durationH, source.startsWith('spell:') ? Number(source.slice(6)) : null]);   /* sort d'origine (affiché au joueur) */ out.push(`-${c.damage} PV/h pendant ${c.durationH} h`); }
   for (const s of c.stats) {
     if (POOLS[s.stat]) { const [cur] = POOLS[s.stat]; await db.query(`UPDATE characters SET ${cur}=GREATEST(${s.stat === 'hp' ? 1 : 0}, ${cur}-$2) WHERE id=$1`, [ch.id, s.value]); }
     else {

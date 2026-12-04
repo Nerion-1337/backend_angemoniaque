@@ -22,7 +22,11 @@ describe.skipIf(!process.env.DATABASE_URL)('Moteur de sorts et liens', () => {
     T.a = (await call('/characters', { pseudo: `sea${s}`, race: 'human' }, T.tk)).j.id;
     T.b = (await call('/characters', { pseudo: `seb${s}`, race: 'human' }, T.tk)).j.id;
     // A au Monde des Morts (hors zone sacrée), B à côté
-    await call(`/admin/players/${T.a}/teleport`, { map: 3, x: 30, y: 30 }, T.adm);
+    // coin vide (rayon 6) : les autres fichiers de test posent aussi des personnages sur le monde 3
+    let spot = { x: 30, y: 30 };
+    for (let i = 0; i < 300; i++) { const x = 15 + ((s + i * 17) % 115), y = 15 + ((s * 3 + i * 7) % 115);
+      if (!(await pool.query('SELECT 1 FROM positions WHERE map_id=3 AND coord_x BETWEEN $1 AND $2 AND coord_y BETWEEN $3 AND $4', [x - 6, x + 6, y - 6, y + 6])).rowCount) { spot = { x, y }; break; } }
+    await call(`/admin/players/${T.a}/teleport`, { map: 3, ...spot }, T.adm);
     const pa = await pos(T.a); await call(`/admin/players/${T.b}/teleport`, { map: 3, x: pa.x + 1, y: pa.y }, T.adm);
     T.pa = await pos(T.a); T.pb = await pos(T.b);
     await pool.query('UPDATE characters SET energy_current=100, energy_max=100, hp_current=50, hp_max=200 WHERE id = ANY($1)', [[T.a, T.b]]);

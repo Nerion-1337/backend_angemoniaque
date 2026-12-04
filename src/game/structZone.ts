@@ -74,22 +74,57 @@ async function spared(db: any, e: any, t: Target) {
   if (await zoneAt(db, 'peace_radius', t.pos.map_id, t.pos.coord_x, t.pos.coord_y)) return true;
   return t.kind === 'character' && !attackAllowed(await occupiableAt(db, t.pos.map_id, t.pos.coord_x, t.pos.coord_y), 'spell');
 }
-/** Tick : sorts continus des structures — soins, dégâts, réserves, dégâts sur la durée (les caractéristiques sont des auras). */
+/**
+ * Sort continu d'une structure sur une cible de sa zone (hors auras) :
+ * - à l'ENTRÉE dans la zone (`entry`) : l'instantané (`instantDamage` / `instantHeal` d'un sort à durée ; dégâts / soin d'un sort
+ *   sans durée) et, avec une durée, le délai des dégâts / soin par heure (re)démarre ;
+ * - chaque HEURE tant qu'on y reste : sort à durée → délai renouvelé (le tick des effets par heure applique les dégâts : jamais
+ *   additionnés) ; sort sans durée → ses dégâts / soin ; réserves dans les deux cas. En sortant, le décompte de la durée commence.
+ */
+const zoneFx = (e: any, entry: boolean) => ({ ...e, stats: e.stats.filter((s: any) => POOLS[s.stat]), summon: null,
+  ...(e.durationH > 0 && !entry ? { instantDamage: 0, instantHeal: 0 } : {}) });
+const acts = (e: any) => e.damage || e.heal || e.instantDamage || e.instantHeal || e.stats.length;
+/** Tick : sorts continus des structures sur leur zone ; présences mises à jour (sans effet d'entrée). */
 export async function hourlyZoneSpells(db: any) {
   const { rows } = await db.query(LINKS('passive', ''));
-  let n = 0;
+  let n = 0; const seen = new Set<string>();
   for (const r of rows) {
     const p = Effects.safeParse(r.effects ?? {}); if (!p.success) continue;
-    // chaque heure : dégâts / soin de base (par heure) et réserves ; les caractéristiques sont des auras, l'instantané vaut à l'activation
-    const e = { ...p.data, stats: p.data.stats.filter(s => POOLS[s.stat]), durationH: 0, instantDamage: 0, instantHeal: 0, summon: null };
-    if (!e.damage && !e.heal && !e.stats.length) continue;
-    const caster = { id: r.owner_id ?? 0, race: r.orace ?? r.brace ?? '' };
+    const e = zoneFx(p.data, false), caster = { id: r.owner_id ?? 0, race: r.orace ?? r.brace ?? '' };
     for (const t of await zoneTargets(db, r)) {
-      if (await spared(db, e, t)) continue;
+      if (t.kind === 'character' || t.kind === 'summon') { seen.add(`${r.id}:${t.kind}:${t.id}`); await db.query('INSERT INTO zone_presence(building_id,target_kind,target_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [r.id, t.kind, t.id]); }
+      if (!acts(e) || await spared(db, e, t)) continue;
       try { await applyEffects(db, caster, r.spell_id, e, t); n++; } catch (err: any) { console.error('sort de structure :', err.message); }
     }
   }
+  // présences périmées (sorti sans déplacement suivi : téléporté, mort…) : retirées, l'entrée suivante comptera de nouveau
+  const { rows: pres } = await db.query('SELECT building_id, target_kind, target_id FROM zone_presence');
+  for (const x of pres) if (!seen.has(`${x.building_id}:${x.target_kind}:${x.target_id}`)) await db.query('DELETE FROM zone_presence WHERE building_id=$1 AND target_kind=$2 AND target_id=$3', [x.building_id, x.target_kind, x.target_id]);
   return n;
+}
+/**
+ * Après un déplacement d'un personnage ou d'une invocation : zones de structures (à sorts continus) où il ENTRE → instantané de
+ * leurs sorts (zoneFx entry) ; zones quittées → présence retirée. Se déplacer à l'intérieur d'une zone ne déclenche rien.
+ */
+export async function zoneEntry(db: any, kind: 'character' | 'summon', id: number) {
+  const { rows: [pos] } = await db.query(`SELECT * FROM positions WHERE ${kind === 'summon' ? 'summon_id' : 'character_id'}=$1`, [id]);
+  const now = new Set<number>(), out: string[] = [];
+  if (pos) {
+    const { rows } = await db.query(LINKS('passive', 'AND p.map_id=$1 AND GREATEST(abs(p.coord_x-$2), abs(p.coord_y-$3)) <= GREATEST(b.bonus_radius, 0)'), [pos.map_id, pos.coord_x, pos.coord_y]);
+    const t = await loadTarget(db, pos);
+    const { rows: had } = await db.query('SELECT building_id FROM zone_presence WHERE target_kind=$1 AND target_id=$2', [kind, id]);
+    const before = new Set(had.map((h: any) => h.building_id));
+    for (const r of rows) {
+      now.add(r.id); if (before.has(r.id) || !t) continue;   // déjà dans cette zone : rien
+      const p = Effects.safeParse(r.effects ?? {}); if (!p.success) continue;
+      const e = zoneFx(p.data, true);
+      if (!acts(e) || !affected(r.affects, inScope(audOf(r), t)) || await spared(db, e, t)) continue;
+      out.push(`${r.spell_name} : ${await applyEffects(db, { id: r.owner_id ?? 0, race: r.orace ?? r.brace ?? '' }, r.spell_id, e, t)}`);
+    }
+    for (const b of now) if (!before.has(b)) await db.query('INSERT INTO zone_presence(building_id,target_kind,target_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [b, kind, id]);
+  }
+  await db.query('DELETE FROM zone_presence WHERE target_kind=$1 AND target_id=$2 AND NOT (building_id = ANY($3::int[]))', [kind, id, [...now]]);
+  return out;
 }
 /** Activation : sorts « après activation » d'une structure, tous leurs effets sur sa zone ; renvoie [{ spell, target, effect }] et les invocations à faire. */
 export async function zoneCast(db: any, buildingId: number, activator: any) {

@@ -1,4 +1,4 @@
-import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, fail, log, dist } from '../lib/db.js'; import { buildFrom } from '../game/structTypes.js'; import { zoneCast, canInteract, SCOPES, SCOPE_LABEL, AFFECTS_LABEL } from '../game/structZone.js'; import { freeCell } from '../game/spawn.js';
+import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, fail, log, dist } from '../lib/db.js'; import { buildFrom } from '../game/structTypes.js'; import { zoneCast, zoneEntry, canInteract, SCOPES, SCOPE_LABEL, AFFECTS_LABEL } from '../game/structZone.js'; import { freeCell } from '../game/spawn.js';
 import { actor, travel } from '../game/movement.js'; import { activate, hasActivation, describeActivation } from '../game/activation.js'; import { Activations, activateWith, describe, missing, consumed, maxTimes } from '../game/structActivation.js'; import { doors, facing, syncGates } from '../game/gates.js'; import { pubDoor } from './divine.js'; import { SPELLS_OF } from '../game/structTypes.js'; import { Effects, pickTargets, applyEffects } from '../game/spellEffects.js'; import { loadTarget } from '../game/combatlib.js'; import { castSummon } from '../game/spellSummon.js'; import { terrain } from '../game/terrain.js'; import { broadcast } from '../realtime/ws.js'; import { checkBuildable } from '../game/gates.js'; import { repairCost } from '../game/structRepair.js'; import { resName } from '../game/deposits.js';
 export const buildings = router();
 /**
@@ -112,6 +112,7 @@ def(buildings, 'post', '/buildings/{id}/cross', z.object({ characterId: z.number
   if (!t) fail(409, 'Le portail relié n\'existe plus');
   const cell = await freeCell(db, t.map_id, t.x, t.y, 1);
   await db.query('UPDATE positions SET map_id=$2, coord_x=$3, coord_y=$4 WHERE character_id=$1', [me.id, t.map_id, cell.x, cell.y]);
+  await zoneEntry(db, 'character', me.id);
   await log(db, me.id, `Traverse ${bd.name} vers ${t.name}`); broadcast(bd.map_id, { type: 'moved' }); if (t.map_id !== bd.map_id) broadcast(t.map_id, { type: 'moved' });
   return { ok: true, map_id: t.map_id, x: cell.x, y: cell.y, to: t.name };
 }));

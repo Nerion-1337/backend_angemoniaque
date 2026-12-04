@@ -9,7 +9,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Types de structures, coffre en or', 
   };
   const login = async (email: string) => { let r = await call('/auth/register', { email, password: 'Lune-Brisee-2026!' }); if (r.status !== 200) r = await call('/auth/login', { email, password: 'Lune-Brisee-2026!' }); return r.j.token; };
   const free = async (x: number, y: number) => !['shallow', 'deep', 'volcano'].includes(terrain(x, y, 3).kind) && !(await pool.query('SELECT 1 FROM positions WHERE map_id=3 AND coord_x BETWEEN $1-1 AND $1+1 AND coord_y BETWEEN $2-1 AND $2+1', [x, y])).rowCount;
-  const spot = async (seed: number) => { for (let i = 0; i < 400; i++) { const x = 15 + ((seed + i * 37) % 120), y = 15 + ((seed * 7 + i * 53) % 120); if (await free(x, y)) return { x, y }; } throw new Error('aucune case'); };
+  const spot = async (seed: number) => { for (let i = 0; i < 400; i++) { const x = 15 + ((seed + i * 37) % 120), y = 15 + ((seed * 7 + i * 53) % 120); if (!(await pool.query('SELECT 1 FROM positions WHERE map_id=3 AND coord_x BETWEEN $1 AND $2 AND coord_y BETWEEN $3 AND $4', [x - 5, x + 5, y - 5, y + 5])).rowCount) return { x, y }; } throw new Error('aucune case'); };   // coin vide (les autres fichiers posent aussi sur le monde 3)
   const get = async (id: number) => (await call(`/admin/content/buildings/${id}`, undefined, T.adm)).j;
   beforeAll(async () => {
     app = (await import('../../src/app')).app; pool = (await import('../../src/lib/db')).pool; terrain = (await import('../../src/game/terrain')).terrain;

@@ -15,6 +15,7 @@ symbols:
   - src/game/spellEffects.ts:pickTargets
   - src/game/spellTick.ts:hourlySpellEffects
 tests:
+  - test/integration/zoneEntry.test.ts
   - test/integration/spellsV2.test.ts
   - test/spellEffects.test.ts
   - test/integration/spellEngine.test.ts
@@ -24,6 +25,7 @@ Moteur de sorts paramétrable (`spells.effects`) : cible, portée, zone, camp vi
 modifications de caractéristiques ; et liens d'un sort avec des objets, bâtiments (et monstres) qui le rendent lançable ou passif.
 
 ## Business rules
+- (migration 64) Un même sort ne s'additionne pas sur une cible : une ligne spell_dots par (cible, sort), un nouveau coup RENOUVELLE le délai (et le montant). Lanceur sans personnage (structure sans propriétaire) : caster_id NULL. Effets v2 : avec une durée, `damage` / `heal` sont PAR HEURE (plus de conversion implicite en instantané).
 - GET /characters/{id} → `dots` : effets par heure en cours sur l'acteur (héros ou créature contrôlée) : nom du sort (prix d'un sort : son sort ; objet : « Prix d'un sort ou d'un objet »), damage_per_h, heal_per_h, left_s.
 - (2026-12-04, migration 63) Sorts v2 : plus de genre / dégâts / prix / « qui peut l'apprendre » (anciens sorts convertis en effets ; Golem d'Éther = type de monstre). Un sort sans effets n'a aucun effet (coûts payés).
 - Effets v2 : cible unique (portée 0 = soi-même) ou zone ; durée 0 → dégâts / régénération instantanés et caractéristiques DÉFINITIVES ; durée > 0 → dégâts / régénération PAR HEURE (spell_dots damage_per_h / heal_per_h) + `instantDamage` / `instantHeal` au lancer, caractéristiques TEMPORAIRES, invocation RAPPELÉE (réserve) à l'échéance. Caractéristiques : + `summon_cap`, `pact_cap` (characters.pact_cap s'ajoute au maximum de pactes). `normalizeFx` lit encore les effets v1 (self, dot, durée d'invocation).

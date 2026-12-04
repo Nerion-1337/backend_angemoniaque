@@ -23,9 +23,7 @@ export function normalizeFx(v: any) {
   if (e.dot && typeof e.dot === 'object') {
     e.instantDamage = Number(e.damage) || 0; e.damage = Number(e.dot.damage) || 0; e.instantHeal = Number(e.heal) || 0; e.heal = 0;
     e.durationH = Math.max(Number(e.durationH) || 0, Number(e.dot.hours) || 0);
-  } else if ((Number(e.durationH) || 0) > 0 && e.instantDamage === undefined && e.instantHeal === undefined && (e.damage || e.heal)) {
-    e.instantDamage = Number(e.damage) || 0; e.instantHeal = Number(e.heal) || 0; e.damage = 0; e.heal = 0;
-  }
+  }   // (effets v2 avec durée : `damage` / `heal` sont PAR HEURE ; la base a été convertie par la migration 63)
   delete e.dot;
   if (e.summon && typeof e.summon === 'object' && e.summon.durationH !== undefined) {
     if ((Number(e.summon.durationH) || 0) > 0) e.durationH = Math.max(Number(e.durationH) || 0, Number(e.summon.durationH));
@@ -86,8 +84,8 @@ export async function applyEffects(db: any, caster: any, spellId: number, e: Eff
   if (now.heal > 0) { await db.query(`UPDATE ${tbl} SET hp_current=LEAST(hp_max, hp_current+$2) WHERE id=$1`, [t.id, now.heal]); out.push(`+${now.heal} PV`); }
   if (dur && (e.damage > 0 || e.heal > 0)) {   // par heure pendant la durée : dégâts réduits par l'armure magique au lancer (minimum 1/h)
     const dph = e.damage > 0 ? applyArmor(e.damage, t.magicArmor) : 0;
-    await db.query("INSERT INTO spell_dots(target_kind,target_id,spell_id,caster_id,damage_per_h,heal_per_h,until) VALUES ($1,$2,$3,$4,$5,$6,now()+make_interval(secs => $7::numeric * 3600))",
-      [t.kind, t.id, spellId, caster.id, dph, e.heal, e.durationH]);
+    await db.query("INSERT INTO spell_dots(target_kind,target_id,spell_id,caster_id,damage_per_h,heal_per_h,until) VALUES ($1,$2,$3,$4,$5,$6,now()+make_interval(secs => $7::numeric * 3600)) ON CONFLICT (target_kind, target_id, spell_id) WHERE spell_id IS NOT NULL DO UPDATE SET damage_per_h=EXCLUDED.damage_per_h, heal_per_h=EXCLUDED.heal_per_h, caster_id=EXCLUDED.caster_id, until=EXCLUDED.until",   // même sort : délai renouvelé, jamais additionné
+      [t.kind, t.id, spellId, caster.id || null, dph, e.heal, e.durationH]);
     if (dph) out.push(`-${dph} PV/h pendant ${e.durationH} h`); if (e.heal) out.push(`+${e.heal} PV/h pendant ${e.durationH} h`);
   }
   for (const s of e.stats) {

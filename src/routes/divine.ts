@@ -34,6 +34,7 @@ def(divine, 'post', '/divine/door', z.object({ characterId: z.number(), building
   if (d.realm != null && hasActivation(bd)) await activate(db, ch, bd);   // conditions supplémentaires réglées dans l'admin (lot E)
   const cell = await freeCell(db, dest.m, dest.x, dest.y, dest.r);
   await db.query('UPDATE positions SET map_id=$2,coord_x=$3,coord_y=$4 WHERE character_id=$1', [ch.id, dest.m, cell.x, cell.y]);
+  await (await import('../game/structZone.js')).zoneEntry(db, 'character', ch.id);
   await log(db, ch.id, `Franchit ${d.name}`); broadcast(mp.map_id, { type: 'left', characterId: ch.id }); return { ok: true, map: dest.m };
 }));
 def(divine, 'post', '/divine/rank-up', z.object({ characterId: z.number() }), (c, b) => tx(async db => {

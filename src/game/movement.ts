@@ -82,5 +82,6 @@ export async function travel(db: any, ch: any, a: any, target: { x: number; y: n
   const last = cells[cells.length - 1];
   if (last) { await db.query(`UPDATE positions SET coord_x=$2, coord_y=$3 WHERE ${a.sm ? 'summon_id' : 'character_id'}=$1`, [a.sm ? a.sm.id : ch.id, last.x, last.y]); a.mp = { ...mp, coord_x: last.x, coord_y: last.y }; }
   if (lava && !a.sm) await ignite(db, ch.id);      // volcan : brûlure dès qu'on traverse une case
+  if (last) await (await import('./structZone.js')).zoneEntry(db, a.sm ? 'summon' : 'character', a.sm ? a.sm.id : ch.id);   // zone d'une structure : effet d'entrée
   return { cost, divine, pos: last ?? { x: mp.coord_x, y: mp.coord_y }, mapId: mp.map_id };
 }
