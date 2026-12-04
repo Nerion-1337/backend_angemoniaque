@@ -1,7 +1,8 @@
 import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, fail, log } from '../lib/db.js';
 export const guilds = router();
-const PERMS = ['accept_applicants', 'send_invites', 'create_topics', 'assign_ranks'] as const;
-const ALL = Object.fromEntries(PERMS.map(p => [p, true])), DEFAULT_RANKS = [['Chef', true, ALL], ['Officier', false, ALL], ['Membre', false, { create_topics: true }]] as const;
+// forum (migration 69) : créer des catégories, créer des sujets, régler les droits voir / écrire à la création — trois droits distincts
+const PERMS = ['accept_applicants', 'send_invites', 'create_categories', 'create_topics', 'set_rights', 'assign_ranks'] as const;
+const ALL = Object.fromEntries(PERMS.map(p => [p, true])), DEFAULT_RANKS = [['Chef', true, ALL], ['Officier', false, ALL], ['Membre', false, { create_topics: true }]] as const;   // Membre : crée des sujets, pas de catégories ni de droits
 const words = (t: string) => (t.trim() === '' ? 0 : t.trim().split(/\s+/).length);
 /** Membre de guilde avec son rang : le Chef a tous les droits. */
 async function member(db: any, c: any, cid: number) {
@@ -123,7 +124,7 @@ def(guilds, 'post', '/guilds/default-rank', z.object({ characterId: z.number(), 
   if (rk.is_leader) fail(400, 'Le rang Chef ne peut pas être le rang par défaut des nouveaux arrivants');
   await db.query('UPDATE guilds SET default_rank_id=$2 WHERE id=$1', [m.me.guild_id, b.rankId]); return { ok: true }; }));
 def(guilds, 'post', '/guilds/folders/{id}/edit', z.object({ characterId: z.number(), name: z.string().min(1).max(60).optional(), description: z.string().max(500).nullable().optional() }), (c, b) => tx(async db => {
-  const m = await member(db, c, b.characterId); need(m, 'create_topics');
+  const m = await member(db, c, b.characterId); need(m, 'create_categories');
   if (!(await db.query('SELECT 1 FROM guild_folders WHERE id=$1 AND guild_id=$2', [P(c, 'id'), m.me.guild_id])).rowCount) fail(404, 'Catégorie introuvable');
   await db.query('UPDATE guild_folders SET name=COALESCE($2,name), description=COALESCE($3,description) WHERE id=$1', [P(c, 'id'), b.name ?? null, b.description]);
   return { ok: true }; }));
@@ -191,16 +192,18 @@ def(guilds, 'post', '/guilds/topics/{id}/move', z.object({ characterId: z.number
 def(guilds, 'post', '/guilds/reorder', z.object({ characterId: z.number(), kind: z.enum(['folders', 'topics', 'ranks']), folderId: z.number().optional(), ids: z.array(z.number()).max(200) }), (c, b) => tx(async db => {
   const m = await member(db, c, b.characterId);
   if (b.kind === 'ranks') { if (!m.leader) fail(403, 'Réservé au Chef'); for (let i = 0; i < b.ids.length; i++) await db.query('UPDATE guild_ranks SET sort_order=$3 WHERE id=$1 AND guild_id=$2', [b.ids[i], m.me.guild_id, i]); return { ok: true }; }
-  need(m, 'create_topics');
+  need(m, b.kind === 'folders' ? 'create_categories' : 'create_topics');
   if (b.kind === 'folders') { for (let i = 0; i < b.ids.length; i++) await db.query('UPDATE guild_folders SET sort_order=$3 WHERE id=$1 AND guild_id=$2', [b.ids[i], m.me.guild_id, i]); return { ok: true }; }
   if (!(await db.query('SELECT 1 FROM guild_folders WHERE id=$1 AND guild_id=$2', [b.folderId ?? 0, m.me.guild_id])).rowCount) fail(404, 'Catégorie introuvable');
   for (let i = 0; i < b.ids.length; i++) await db.query('UPDATE guild_topics SET sort_order=$3 WHERE id=$1 AND folder_id=$2', [b.ids[i], b.folderId, i]); return { ok: true }; }));
 // ----- Forum : catégories et sujets visibles par rang -----
 const Ranks = z.array(z.string()).default([]);
 def(guilds, 'post', '/guilds/folders', z.object({ characterId: z.number(), name: z.string().min(1).max(60), description: z.string().max(500).optional(), visibleRanks: Ranks, writeRanks: z.array(z.string()).optional() }), (c, b) => tx(async db => {
-  const m = await member(db, c, b.characterId); need(m, 'create_topics');
-  const vr = b.visibleRanks.length ? b.visibleRanks : [await leaderRankName(db, m.me.guild_id)];
-  const wr = b.writeRanks ?? vr; // omis → qui voit = qui écrit ; [] explicite → lecture seule (hors Chef)
+  const m = await member(db, c, b.characterId); need(m, 'create_categories');
+  // sans le droit « régler les droits » : visible et ouverte en écriture à tous les rangs (les choix envoyés sont ignorés)
+  const allRanks = async () => (await db.query('SELECT name FROM guild_ranks WHERE guild_id=$1 ORDER BY sort_order, id', [m.me.guild_id])).rows.map((r: any) => r.name);
+  const rights = m.can('set_rights'), vr = !rights ? await allRanks() : b.visibleRanks.length ? b.visibleRanks : [await leaderRankName(db, m.me.guild_id)];
+  const wr = rights ? b.writeRanks ?? vr : vr; // omis → qui voit = qui écrit ; [] explicite → lecture seule (hors Chef)
   const so = (await db.query('SELECT COALESCE(MAX(sort_order),0)+1 n FROM guild_folders WHERE guild_id=$1', [m.me.guild_id])).rows[0].n;
   return (await db.query('INSERT INTO guild_folders(guild_id,name,description,visible_ranks,write_ranks,sort_order) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id', [m.me.guild_id, b.name, b.description ?? null, vr, wr, so])).rows[0];
 }));
@@ -208,8 +211,11 @@ def(guilds, 'post', '/guilds/topics', z.object({ characterId: z.number(), folder
   const m = await member(db, c, b.characterId);
   const { rows: [cat] } = await db.query('SELECT * FROM guild_folders WHERE id=$1 AND guild_id=$2', [b.folderId, m.me.guild_id]); if (!cat) fail(404, 'Catégorie introuvable');
   // Porte d'écriture : le droit d'écrire de la catégorie (write_ranks) ; le Chef passe toujours.
+  need(m, 'create_topics');
   if (!m.leader && !(cat.write_ranks ?? []).includes(m.rank.name)) fail(403, "Votre rang ne permet pas d'écrire dans cette catégorie");
   const so = (await db.query('SELECT COALESCE(MAX(sort_order),0)+1 n FROM guild_topics WHERE folder_id=$1', [cat.id])).rows[0].n;
+  const rights = m.can('set_rights');   // sans ce droit : droits hérités de la catégorie
+  if (!rights) { b.visibleRanks = []; b.writeRanks = undefined; }
   const wr = b.writeRanks ? b.writeRanks : null; // absent → hérite de la catégorie ; [] → explicitement personne
   const { rows: [t] } = await db.query('INSERT INTO guild_topics(folder_id,title,description,author_id,visible_ranks,write_ranks,sort_order) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id', [b.folderId, b.title, b.description ?? null, m.me.id, b.visibleRanks, wr, so]);
   await db.query('INSERT INTO guild_posts(topic_id,author_id,body) VALUES ($1,$2,$3)', [t.id, m.me.id, b.body]); return t;
@@ -229,6 +235,6 @@ def(guilds, 'post', '/guilds/posts', z.object({ characterId: z.number(), topicId
 }));
 def(guilds, 'get', '/guilds/topics/{characterId}/{topicId}', null, c => tx(async db => {
   const m = await member(db, c, P(c, 'characterId')); await topicOf(db, m, P(c, 'topicId'));
-  const rows = (await db.query('SELECT p.id,p.body,p.created_at,ch.pseudo,r.name rank FROM guild_posts p JOIN characters ch ON ch.id=p.author_id LEFT JOIN guild_ranks r ON r.id=ch.guild_rank_id WHERE p.topic_id=$1 ORDER BY p.id', [P(c, 'topicId')])).rows;
+  const rows = (await db.query('SELECT p.id,p.body,p.created_at,ch.pseudo,ch.race,s.current_rank game_rank,s.name game_rank_name,r.name rank FROM guild_posts p JOIN characters ch ON ch.id=p.author_id LEFT JOIN guild_ranks r ON r.id=ch.guild_rank_id LEFT JOIN specializations s ON s.id=ch.specialization_id WHERE p.topic_id=$1 ORDER BY p.id', [P(c, 'topicId')])).rows;
   if (rows.length) await db.query('INSERT INTO guild_topic_reads(character_id,topic_id,read_post_id) VALUES ($1,$2,$3) ON CONFLICT (character_id,topic_id) DO UPDATE SET read_post_id=EXCLUDED.read_post_id', [m.me.id, P(c, 'topicId'), rows[rows.length - 1].id]);
   return rows; }));

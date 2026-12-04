@@ -24,6 +24,7 @@ symbols:
   - src/game/structZone.ts:zoneCast
   - src/game/structZone.ts:canInteract
 tests:
+  - test/integration/structShieldGuildChest.test.ts
   - test/integration/batchDec4.test.ts
   - test/integration/factory.test.ts
   - test/integration/mapDetails.test.ts
@@ -36,6 +37,9 @@ tests:
 Migration 61 (2026-12-04) : plus de bonus généraux sur les structures ; tout effet passe par des sorts liés, appliqués à tous les personnages de la zone selon la portée choisie par le propriétaire.
 
 ## Business rules
+- (migration 68) Deux coffres par personnage : capitale de race (`chest_size`, `chest_gold`, `chest_resources`, objets `chest_kind='race'`) et capitale de guilde (`guild_chest_*`, `chest_kind='guild'`). `atCapital(db, ch, place?)` renvoie la capitale à portée (`place` = celle ouverte par le joueur, envoyé par le front ; sinon la race d'abord). Chaque route du coffre et du marché prend `place`. Réglages du coffre de guilde : `data` de la capitale de CETTE guilde. Le propriétaire qui quitte la guilde verse son coffre DE GUILDE au Chef ; son coffre de race n'est jamais touché.
+- (migration 68) Marché : `market_listings.guild_id` NULL = toute la race ; sinon réservé à cette guilde, déposé seulement à la capitale de guilde (`guildOnly`, 409 ailleurs). Visibles / achetables : celles de la race, plus à la capitale de guilde celles de sa guilde (404 sinon).
+- (2026-12-04) Bouclier d'une structure : un sort lié avec `shield` protège LA STRUCTURE (jamais sa zone). En continu : posé au tick s'il manque (`keepShield`, jamais rechargé par le sort : sa régénération le fait ; brisé sans régénération, il revient l'heure suivante). Après activation : posé / renouvelé sur elle à chaque activation. Les autres effets du sort gardent la zone.
 - (2026-12-04) Capitale de guilde (`kind = capital`, `data.guildCapital`, `data.guild_id` = guilde du bâtisseur / du propriétaire attribué ; refus sans guilde) : même interface que la capitale de race (atCapital), interaction pour les membres de cette guilde. Le propriétaire quitte la guilde ou en est exclu (POST /guilds/members/{id}/kick, rang « attribuer des rangs », jamais un Chef) → la capitale passe au Chef, qui reçoit son coffre (objets, ressources, or) dans la limite de ses emplacements et de son plafond d'or ; l'excédent est supprimé (game/guildCapital.ts).
 - Trajet déjà à portée (`travel`, stopAt) : aucun pas (avant : le personnage marchait sur la case de la structure qu'il bâtissait). Parchemin historique sur sa propre case : seulement si le type de ce genre est occupable. /map/area : `building_occupiable` (l'occupant s'affiche au sommet), `building_guild`.
 - (migration 65) Usines (`game/factory.ts`) : chaque heure, une structure posée à propriétaire récolte dans sa zone chaque ressource de `data.production` (quantité PAR CASE où elle se trouve : gisement — stock baissé — sinon terrain, illimité) vers SON stockage `stock`, limité à `storage_cap` unités (0 = rien) ; plein = arrêt. POST /buildings/{id}/collect (propriétaire, case voisine) : tout ou une ressource vers le sac, ce qui ne tient pas reste ; vide → 409. /state → `factory` (capacité, stock, récolte par ressource : par case, cases, par heure). L'ancienne production directe vers le propriétaire n'existe plus (`legacyBuildingProduction` gardée, inutilisée).

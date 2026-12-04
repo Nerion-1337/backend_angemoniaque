@@ -88,12 +88,14 @@ describe.skipIf(!process.env.DATABASE_URL)('Temps simulé, plafonds, boucliers, 
     expect((await call(`/buildings/${b}/interact`, { characterId: X }, xtk)).status).toBe(403);
     // coffre du propriétaire : 2 objets, 30 or ; il quitte → Chef propriétaire, coffre versé
     const { rows: [it] } = await pool.query('SELECT id FROM items ORDER BY id LIMIT 1');
-    await pool.query('INSERT INTO character_items(character_id,item_id,in_chest) VALUES ($1,$2,true),($1,$2,true)', [T.c, it.id]);
-    await pool.query("UPDATE characters SET chest_gold=30, chest_resources='{}' WHERE id=$1", [T.c]); await pool.query('UPDATE characters SET chest_gold=0, chest_size=10 WHERE id=$1', [L]);
+    // coffre DE GUILDE (migration 68) ; son coffre de race (5 or) n'est pas touché
+    await pool.query("INSERT INTO character_items(character_id,item_id,in_chest,chest_kind) VALUES ($1,$2,true,'guild'),($1,$2,true,'guild')", [T.c, it.id]);
+    await pool.query("UPDATE characters SET guild_chest_gold=30, guild_chest_resources='{}', chest_gold=5 WHERE id=$1", [T.c]); await pool.query('UPDATE characters SET guild_chest_gold=0, guild_chest_size=10 WHERE id=$1', [L]);
     expect((await call('/guilds/leave', { characterId: T.c }, T.tk)).status).toBe(200);
     expect((await pool.query('SELECT owner_id FROM buildings WHERE id=$1', [b])).rows[0].owner_id).toBe(L);
-    expect((await pool.query('SELECT count(*)::int n FROM character_items WHERE character_id=$1 AND in_chest', [L])).rows[0].n).toBe(2);
-    expect(Number((await pool.query('SELECT chest_gold FROM characters WHERE id=$1', [L])).rows[0].chest_gold)).toBe(30);
-    expect((await pool.query('SELECT count(*)::int n, (SELECT chest_gold FROM characters WHERE id=$1) g FROM character_items WHERE character_id=$1 AND in_chest', [T.c])).rows[0]).toMatchObject({ n: 0 });
+    expect((await pool.query("SELECT count(*)::int n FROM character_items WHERE character_id=$1 AND in_chest AND chest_kind='guild'", [L])).rows[0].n).toBe(2);
+    expect(Number((await pool.query('SELECT guild_chest_gold FROM characters WHERE id=$1', [L])).rows[0].guild_chest_gold)).toBe(30);
+    expect((await pool.query("SELECT count(*)::int n FROM character_items WHERE character_id=$1 AND in_chest AND chest_kind='guild'", [T.c])).rows[0]).toMatchObject({ n: 0 });
+    expect(Number((await pool.query('SELECT chest_gold FROM characters WHERE id=$1', [T.c])).rows[0].chest_gold)).toBe(5);
   });
 });

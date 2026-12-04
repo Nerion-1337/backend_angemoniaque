@@ -2,7 +2,7 @@
 title: Guilde : forum v2 — permissions granulaires Voir/Écrire, héritage, non-lus, édition
 slug: guild-forum-perms
 status: done
-updated: 2026-11-24
+updated: 2026-12-04
 files:
   - src/routes/guilds.ts
   - test/integration/guild-forum-perms.test.ts
@@ -16,10 +16,11 @@ Droits du forum de guilde par rang : lecture (`visible_ranks`) et écriture (`wr
 avec héritage sujet ← catégorie, filtrage des listes, refus des écritures sans droit, compteurs de non-lus.
 
 ## Business rules
+- (2026-12-04) GET /guilds/topics/{c}/{t} : chaque message expose aussi `race`, `game_rank`, `game_rank_name` de l'auteur (carte de message au style du forum global).
 - Catégorie : lecture vide à la création → `[rang du Chef]` ; écriture omise → égale à la lecture (« qui voit écrit ») ; écriture `[]` = personne sauf le Chef.
 - Sujet : lecture `[]` = hérite de la catégorie ; écriture `NULL` = hérite de la catégorie ; écriture `[]` = personne sauf le Chef.
 - Créer un sujet exige le droit d'écriture de la catégorie ; répondre exige l'écriture effective du sujet ; sinon 403. Le Chef passe toujours.
-- Créer une catégorie et réordonner exigent `create_topics`.
+- (migration 69) Trois droits distincts : `create_categories` (créer, modifier, ranger les catégories), `create_topics` (créer et ranger les sujets ; créer exige AUSSI l'écriture de la catégorie), `set_rights` (choisir voir / écrire à la création). Sans `set_rights` : catégorie visible et ouverte à tous les rangs, sujet hérité de sa catégorie (choix envoyés ignorés). Rangs existants : les deux nouveaux droits copiés de `create_topics` ; rang « Membre » d'une nouvelle guilde : sujets seulement.
 - Régler les droits : Chef seul ; noms de rangs existants (400) ; écriture ⊆ lecture effective (400 ; pour un sujet qui hérite, la lecture de la catégorie).
 - Sujet inconnu OU illisible pour l'appelant → 404.
 - Non-lus : messages des AUTRES depuis la dernière ouverture, seulement dans les sujets lisibles ; badge de catégorie = somme ; ouvrir un sujet le marque lu ; seules les valeurs non nulles sont renvoyées.

@@ -2,7 +2,7 @@
 title: Un sort ne se vend pas : parchemins de sort en boutique, marché d'objets et de ressources
 slug: market-scrolls
 status: done
-updated: 2026-11-29
+updated: 2026-12-04
 files:
   - src/routes/market.ts
 symbols:
@@ -18,6 +18,7 @@ Un sort s'apprend : il ne se vend ni en boutique ni au marché ni ne se range au
 ## Business rules
 - `GET /shop` : objets seulement (parchemins compris) ; plus de `spells`, plus de `/shop/learn`.
 - Migration 52 : chaque sort qui était en boutique a désormais son parchemin « Parchemin : <sort> » (même prix, mêmes races, réserve 999, recette sans ressource, parchemin consommé) ; plus aucun sort en boutique ; annonces de sorts non vendues annulées, sort rendu au vendeur.
+- (migration 68) Annonce `guildOnly` (capitale de guilde seulement) : réservée à la guilde du vendeur (`guild_id`) ; voir struct-zone.
 - `POST /market/list` : `kind` item (objet du sac, jamais équipé ni au coffre) ou resource (`resource`, `qty` retirés du sac ; 404 si insuffisant) ; un autre `kind` → 400.
 - `GET /market` : annonces d'objets (catégorie `ITEM_CAT`) et de ressources (`name` « <ressource> ×qty », catégorie ressource).
 - `POST /market/{id}/buy` : vérifie la place dans le sac (objet : un emplacement ; ressource : piles) → 409 « Sac plein » ; or transféré au vendeur.

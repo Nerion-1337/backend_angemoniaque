@@ -2,7 +2,7 @@
 title: Guilde : ordre d'affichage et réorganisation du forum
 slug: guild-forum-order
 status: done
-updated: 2026-11-24
+updated: 2026-12-04
 files:
   - src/routes/guilds.ts
   - test/integration/guild-forum.test.ts
@@ -15,7 +15,7 @@ tests:
 Ordre d'affichage du forum de guilde (catégories, et sujets dans une catégorie), persistant et identique pour tous les membres.
 
 ## Business rules
-- Réordonner catégories et sujets exige `create_topics` (pas réservé au Chef : le rang Membre l'a par défaut).
+- Réordonner les catégories exige `create_categories`, les sujets `create_topics` (migration 69 ; pas réservé au Chef : le rang Membre range les sujets par défaut, pas les catégories).
 - L'ordre envoyé est complet : `sort_order = position` de chaque id ; un id d'une autre guilde est sans effet ; catégorie inconnue pour les sujets → 404.
 - Affichage trié par `sort_order` puis id ; les nouveaux éléments arrivent en fin de liste (`max + 1`).
 - L'ordre des sujets n'a de sens qu'à l'intérieur d'une catégorie.

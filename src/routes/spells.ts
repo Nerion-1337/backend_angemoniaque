@@ -43,6 +43,14 @@ def(spells, 'post', '/spells/cast', z.object({ characterId: z.number(), spellId:
   const self = isSelf(e), center = self ? from : { x: b.x ?? from.x, y: b.y ?? from.y };
   if (!self && Math.max(Math.abs(center.x - from.x), Math.abs(center.y - from.y)) > Math.max(e.range, e.summon && !affectsTargets(e) ? 1 : 0)) fail(409, `Cible hors de portée (${e.range} case(s) max)`);
   let targets: any[] = [];
+  // bouclier d'un joueur sur une structure (2026-12-04) : la sienne, de sa guilde, de sa race ; « tous » : toute structure ; « ennemis » : aucune
+  let shieldBs: any[] = [];
+  if (e.shield && e.affects !== 'enemies') {
+    const { shieldsBuilding } = await import('../game/shields.js'), r = e.target === 'area' ? e.radius : 0;
+    const { rows: bs } = await db.query(`SELECT b.id, b.name, b.owner_id, b.data, oc.race orace, oc.guild_id oguild FROM positions p JOIN buildings b ON b.id=p.building_id LEFT JOIN characters oc ON oc.id=b.owner_id
+      WHERE p.map_id=$1 AND p.coord_x BETWEEN $2 AND $3 AND p.coord_y BETWEEN $4 AND $5 AND NOT b.is_type AND b.destroyed_at IS NULL`, [a.mp.map_id, center.x - r, center.x + r, center.y - r, center.y + r]);
+    shieldBs = bs.filter((bd: any) => shieldsBuilding(e.affects, me, bd));
+  }
   if (affectsTargets(e)) {
     const r = e.target === 'area' ? e.radius : 0;
     const { rows: ps } = await db.query('SELECT * FROM positions WHERE map_id=$1 AND coord_x BETWEEN $2 AND $3 AND coord_y BETWEEN $4 AND $5 AND item_id IS NULL AND (character_id IS NOT NULL OR monsters_id IS NOT NULL OR summon_id IS NOT NULL)',
@@ -57,7 +65,7 @@ def(spells, 'post', '/spells/cast', z.object({ characterId: z.number(), spellId:
       targets = []; for (const t of ok) if ((t.kind === 'character' && t.id === me.id) || !(await zoneAt(db, 'peace_radius', a.mp.map_id, t.pos.coord_x, t.pos.coord_y, t.kind === 'building' ? t.id : 0))) targets.push(t);
       if (ok.length && !targets.length) fail(403, 'Attaque annulée : la cible est dans une zone de non-combat');
     }
-    if (!targets.length && !e.summon) fail(409, 'Aucune cible valable');
+    if (!targets.length && !e.summon && !shieldBs.length) fail(409, 'Aucune cible valable');   // bouclier : une structure alliée suffit
   }
   const paid = await payCond(db, me, sp.conditions, `spell:${sp.id}`, sp.name);   // conditions : prix du lanceur (ressources, objets, PV, caractéristiques)
   await spendDivine(db, me, sp.divine_energy_cost ?? 0);   // énergie divine : toujours le personnage
@@ -70,6 +78,7 @@ def(spells, 'post', '/spells/cast', z.object({ characterId: z.number(), spellId:
     if (hit < 100 && rng.roll() >= hit) { results.push({ target: t.name, effect: `esquive (${hit} % de toucher)` }); if (t.kind === 'character') await log(db, t.id, `Esquive le sort ${sp.name} de ${me.pseudo}`); continue; }
     results.push({ target: t.name, effect: await applyEffects(db, me, sp.id, e, t) });
   }
+  for (const bd of shieldBs) { await (await import('../game/shields.js')).putShield(db, 'building', bd.id, sp.id, e.shield!.max, e.shield!.regen, e.durationH); results.push({ target: bd.name, effect: `bouclier ${e.shield!.max}${e.shield!.regen ? ` (+${e.shield!.regen}/h)` : ''}` }); }
   if (e.summon) results.push({ target: me.pseudo, effect: await castSummon(db, me, a.mp, { ...e.summon, durationH: e.durationH }, sp.id, !!b.ride && !a.sm, affectsTargets(e) ? undefined : { x: b.x, y: b.y }, e.range) });
   if (!affectsTargets(e) && !e.summon) results.push({ target: me.pseudo, effect: 'aucun effet' });
   // XP du sort (spells.xp_use) : une fois par lancer, pondérée par l'écart de rang avec la première cible autre que soi.

@@ -25,11 +25,15 @@ export async function bagState(db: any, id: number) {
   const st = await stackOf(db);
   return { size: c.bag_size, used: c.items + resSlots(c.resources, st), st, resources: c.resources ?? {} };
 }
+/** Deux coffres par personnage (migration 68) : capitale de race et capitale de guilde ; colonnes de chacun. */
+export type ChestKind = 'race' | 'guild';
+export const chestCols = (k: ChestKind = 'race') => (k === 'guild' ? { size: 'guild_chest_size', gold: 'guild_chest_gold', res: 'guild_chest_resources' } : { size: 'chest_size', gold: 'chest_gold', res: 'chest_resources' });
 /** Coffre : { size, used } (objets du coffre + piles de ressources du coffre). */
-export async function chestState(db: any, id: number) {
-  const { rows: [c] } = await db.query(`SELECT chest_size, chest_resources, (SELECT count(*)::int FROM character_items WHERE character_id=$1 AND in_chest) items FROM characters WHERE id=$1`, [id]);
+export async function chestState(db: any, id: number, kind: ChestKind = 'race') {
+  const k = chestCols(kind);
+  const { rows: [c] } = await db.query(`SELECT ${k.size} size, ${k.res} res, (SELECT count(*)::int FROM character_items WHERE character_id=$1 AND in_chest AND chest_kind=$2) items FROM characters WHERE id=$1`, [id, kind]);
   const st = await stackOf(db);
-  return { size: c.chest_size, used: c.items + resSlots(c.chest_resources, st), st, resources: c.chest_resources ?? {} };
+  return { size: c.size, used: c.items + resSlots(c.res, st), st, resources: c.res ?? {} };
 }
 /** Emplacements libres dans le sac. */
 export const bagRoom = async (db: any, id: number) => { const b = await bagState(db, id); return b.size - b.used; };

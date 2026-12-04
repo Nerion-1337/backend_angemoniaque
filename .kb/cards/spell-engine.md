@@ -19,6 +19,7 @@ symbols:
   - src/game/spellEffects.ts:pickTargets
   - src/game/spellTick.ts:hourlySpellEffects
 tests:
+  - test/integration/structShieldGuildChest.test.ts
   - test/integration/batchDec4.test.ts
   - test/integration/zoneEntry.test.ts
   - test/integration/spellsV2.test.ts
@@ -30,6 +31,8 @@ Moteur de sorts paramétrable (`spells.effects`) : cible, portée, zone, camp vi
 modifications de caractéristiques ; et liens d'un sort avec des objets, bâtiments (et monstres) qui le rendent lançable ou passif.
 
 ## Business rules
+- (2026-12-04) Sort à bouclier lancé par un joueur sur une case : les structures de la case / zone le reçoivent aussi, selon `affects` (`shieldsBuilding`) : « tous » = toute structure ; « alliés » = la sienne, de sa guilde (propriétaire ou capitale de guilde), de sa race (propriétaire de sa race ou capitale de sa race) ; « ennemis » = aucune. Sans personnage ni structure valable : 409 « Aucune cible valable ».
+- (2026-12-04) GET /characters/{id} : `shields` de l'acteur (nom du sort, énergie, max, régénération /h, `left_s` ; null = sans fin) : barre du haut.
 - (migration 66) Bouclier (`effects.shield = { max, regen }`, game/shields.ts) : posé sur la cible (renouvelé par le même sort) ; `applyDamage` fait encaisser les boucliers d'abord (le plus proche de l'échéance), le reste va aux PV ; régénération par heure, disparu à l'échéance du sort ; état public (`shield` : Intact / Entamé / Fissuré / Presque brisé, `shield_pct`) sur /map/area et /map/cell.
 - Fin d'un bonus « invocations max » / « pactes max » (expireBuffs) : les DERNIÈRES invocations / pactes au-delà du maximum disparaissent (game/caps.ts `enforceCaps`).
 - Admin « +1 h » (/admin/tick) : `shiftTime` recule d'une heure toutes les échéances (bonus, effets par heure, boucliers, invocations à durée, délais, activations, réapparitions, brûlure, pactes, rang temporaire, verrous) puis lance le tick ; `shiftTimeFor` : un seul personnage (tests).

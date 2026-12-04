@@ -29,8 +29,9 @@ describe.skipIf(!process.env.DATABASE_URL)('guilde : forum — ordre et réorgan
     s = await st(a.id, a.tk);
     expect(names(s, 'name')).toEqual(['Veille', 'Conseil', 'Brigade']);
     expect(s.folders.find((f: any) => f.name === 'Conseil').topics.map((t: any) => t.title)).toEqual(['Second', 'Premier ordre du jour']);
-    // b est « Membre » (détient create_topics) : le droit ne se limite pas au Chef
-    expect((await call('/guilds/reorder', { characterId: b.id, kind: 'folders', ids: [F[0].id, F[1].id, F[2].id] }, b.tk)).status).toBe(200);
+    // b est « Membre » : il range les sujets (create_topics), pas les catégories (create_categories, migration 69)
+    expect((await call('/guilds/reorder', { characterId: b.id, kind: 'folders', ids: [F[0].id, F[1].id, F[2].id] }, b.tk)).status).toBe(403);
+    expect((await call('/guilds/reorder', { characterId: b.id, kind: 'topics', folderId: F[0].id, ids: [T[1].id, T[0].id] }, b.tk)).status).toBe(200);
   });
   test('la réorganisation exige le droit create_topics ; les ids étrangers n’ont aucun effet', async () => {
     const rk = (await call('/guilds/ranks', { characterId: a.id, name: 'Ritourne' }, a.tk)).j; // aucun privilège

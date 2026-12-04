@@ -22,3 +22,14 @@ export async function shieldTick(db: any) {
 }
 /** État public d'un bouclier (comme l'état de santé). Pure. */
 export const shieldState = (e: number, m: number) => (!m ? null : e <= 0 ? 'Brisé' : e / m >= 0.75 ? 'Intact' : e / m >= 0.5 ? 'Entamé' : e / m >= 0.25 ? 'Fissuré' : 'Presque brisé');
+/** Bouclier d'un sort EN CONTINU d'une structure, sur elle-même (2026-12-04) : posé s'il n'existe pas (jamais rechargé ici :
+ *  sa régénération le fait) ; brisé sans régénération, il revient à l'heure suivante. */
+export async function keepShield(db: any, buildingId: number, spellId: number, max: number, regen: number) {
+  await db.query(`INSERT INTO shields(target_kind,target_id,spell_id,energy,energy_max,regen_per_h) VALUES ('building',$1,$2,$3,$3,$4)
+    ON CONFLICT (target_kind, target_id, spell_id) WHERE spell_id IS NOT NULL DO NOTHING`, [buildingId, spellId, max, regen]);
+}
+/** Une structure peut-elle recevoir le bouclier d'un joueur ? « tous » : oui ; « alliés » : la sienne, celle de sa guilde, ou une
+ *  structure de sa race (propriétaire de sa race, capitale de sa race) ; « ennemis » : jamais (un bouclier protège). Pure. */
+export const shieldsBuilding = (affects: string, caster: { id: number; race?: string; guild_id?: number | null }, b: { owner_id?: number | null; orace?: string | null; oguild?: number | null; data?: any }) =>
+  affects === 'all' || (affects === 'allies' && (b.owner_id === caster.id || (caster.guild_id != null && (b.oguild === caster.guild_id || Number(b.data?.guild_id) === caster.guild_id))
+    || (b.owner_id != null ? b.orace === caster.race : b.data?.race === caster.race)));

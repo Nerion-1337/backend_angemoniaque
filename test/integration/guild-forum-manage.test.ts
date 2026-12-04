@@ -31,7 +31,10 @@ describe.skipIf(!process.env.DATABASE_URL)('guilde : suppression et transfert du
     F3 = (await call('/guilds/folders', { characterId: a.id, name: 'Caveau', visibleRanks: ['Chef', 'Officier', 'Membre'], writeRanks: ['Membre'] }, a.tk)).j.id;
     T1 = (await call('/guilds/topics', { characterId: c.id, folderId: F1, title: 'Métier', body: 'Premier message' }, c.tk)).j.id;
     expect((await call('/guilds/posts', { characterId: c.id, topicId: T1, body: 'Deuxième message' }, c.tk)).status).toBe(200);
+    // créer un sujet exige create_topics (migration 69) : accordé à Secrétariat le temps de créer T2
+    await call(`/guilds/ranks/${SECR}/permission`, { characterId: a.id, permission: 'create_topics', value: true }, a.tk);
     T2 = (await call('/guilds/topics', { characterId: d.id, folderId: F2, title: 'Ressource', body: 'Stockage' }, d.tk)).j.id;
+    await call(`/guilds/ranks/${SECR}/permission`, { characterId: a.id, permission: 'create_topics', value: false }, a.tk);
     T3 = (await call('/guilds/topics', { characterId: a.id, folderId: F2, title: 'Coffre', body: 'Or' }, a.tk)).j.id;
     T4 = (await call('/guilds/topics', { characterId: b.id, folderId: F3, title: 'Échos', body: 'Murailles' }, b.tk)).j.id;
     expect((await call(`/guilds/topics/${b.id}/${T1}`, undefined, b.tk)).status).toBe(200); // b acquitte T1 (état de lecture créé)

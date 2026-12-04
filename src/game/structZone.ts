@@ -81,7 +81,7 @@ async function spared(db: any, e: any, t: Target) {
  * - chaque HEURE tant qu'on y reste : sort à durée → délai renouvelé (le tick des effets par heure applique les dégâts : jamais
  *   additionnés) ; sort sans durée → ses dégâts / soin ; réserves dans les deux cas. En sortant, le décompte de la durée commence.
  */
-const zoneFx = (e: any, entry: boolean) => ({ ...e, stats: e.stats.filter((s: any) => POOLS[s.stat]), summon: null,
+const zoneFx = (e: any, entry: boolean) => ({ ...e, stats: e.stats.filter((s: any) => POOLS[s.stat]), summon: null, shield: null,   // bouclier : pour la structure elle-même
   ...(e.durationH > 0 && !entry ? { instantDamage: 0, instantHeal: 0 } : {}) });
 const acts = (e: any) => e.damage || e.heal || e.instantDamage || e.instantHeal || e.stats.length;
 /** Tick : sorts continus des structures sur leur zone ; présences mises à jour (sans effet d'entrée). */
@@ -90,6 +90,7 @@ export async function hourlyZoneSpells(db: any) {
   let n = 0; const seen = new Set<string>();
   for (const r of rows) {
     const p = Effects.safeParse(r.effects ?? {}); if (!p.success) continue;
+    if (p.data.shield) await (await import('./shields.js')).keepShield(db, r.id, r.spell_id, p.data.shield.max, p.data.shield.regen);   // bouclier de la structure (en continu)
     const e = zoneFx(p.data, false), caster = { id: r.owner_id ?? 0, race: r.orace ?? r.brace ?? '' };
     for (const t of await zoneTargets(db, r)) {
       if (t.kind === 'character' || t.kind === 'summon') { seen.add(`${r.id}:${t.kind}:${t.id}`); await db.query('INSERT INTO zone_presence(building_id,target_kind,target_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [r.id, t.kind, t.id]); }
@@ -132,9 +133,11 @@ export async function zoneCast(db: any, buildingId: number, activator: any) {
   const results: { spell: string; target: string; effect: string }[] = [], summons: { spell: string; summon: any }[] = [];
   for (const r of rows) {
     const p = Effects.safeParse(r.effects ?? {}); if (!p.success || !Object.keys(r.effects ?? {}).length) continue;
-    if (affectsTargets(p.data))
+    if (p.data.shield) { await (await import('./shields.js')).putShield(db, 'building', r.id, r.spell_id, p.data.shield.max, p.data.shield.regen, p.data.durationH); results.push({ spell: r.spell_name, target: r.name, effect: `bouclier ${p.data.shield.max}${p.data.shield.regen ? ` (+${p.data.shield.regen}/h)` : ''}` }); }   // bouclier : sur la structure
+    const fx = { ...p.data, shield: null };
+    if (affectsTargets(fx))
       // au moins les cases voisines : l'activateur y est
-      for (const t of await zoneTargets(db, r, 1)) if (!(await spared(db, p.data, t))) results.push({ spell: r.spell_name, target: t.name, effect: await applyEffects(db, activator, r.spell_id, p.data, t) });
+      for (const t of await zoneTargets(db, r, 1)) if (!(await spared(db, fx, t))) results.push({ spell: r.spell_name, target: t.name, effect: await applyEffects(db, activator, r.spell_id, fx, t) });
     if (p.data.summon) summons.push({ spell: r.spell_name, summon: { ...p.data.summon, durationH: p.data.durationH } });   // durée du sort : rappelée à l'échéance
   }
   return { results, summons };

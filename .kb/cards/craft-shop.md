@@ -42,6 +42,7 @@ ressources de sa recette donnent un objet, un sort appris ou un bâtiment (copie
 - Un nouveau parchemin créé depuis l'admin est un objet `slot = scroll`, hors boutique.
 - Carte des ressources (`POST /shop/map-upgrade`, à la capitale) : prix `game_config.map_upgrade_price` (défaut 500, réglé en admin Ressources) ; n'ouvre QUE le monde de la capitale où elle est achetée (ajouté à `characters.map_worlds`, migration 38) ; 409 si ce monde est déjà ouvert ou or insuffisant.
 - Sac et coffre (`game/bag.ts`, migration 33) : les ressources (`characters.resources` = sac, `chest_resources` = coffre) occupent des emplacements par piles de `stack_max` (défaut 20) ; place libre du sac = `bag_size` − (objets non équipés hors coffre + piles) ; tout ajout d'objet au sac passe par `bagRoom` (achat, retrait du coffre, fabrication, déséquipement de monture, invocation d'objet).
+- (migration 68) Deux coffres : `chestState(db, id, 'race' | 'guild')` et `chestCols` ; le sac exclut les deux (`in_chest`).
 - `POST /chest/resource` (à la capitale) : déplace une ressource (tout ou `qty`) sac ⇄ coffre, place vérifiée en piles côté destination (409 « Coffre plein » / « Sac plein ») ; `GET /chest` renvoie `used` et les piles `resources`.
 - Coffre réglé par capitale (`chestLimits`, buildings.data.chestStart / chestMax ; défaut 10 / sans limite) : taille de départ donnée à la création du personnage ; `/chest/expand` refusé (409) à la capacité maximale ; `GET /chest` renvoie `max`.
 
