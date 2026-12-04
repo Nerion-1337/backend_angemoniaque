@@ -67,7 +67,10 @@ describe.skipIf(!process.env.DATABASE_URL)('Sorts v2 : durée, conditions, plafo
     const r = await call('/spells/cast', { characterId: T.a, spellId: sp.id }, T.atk); expect(r.status, JSON.stringify(r.j)).toBe(200);
     const a1 = await ch(T.a);
     expect(a1.resources[T.res]).toBe(3); expect(a1.agility).toBe(a0.agility - 2); expect(a1.hp_current).toBe(a0.hp_current - 15 + 1);
-    expect((await pool.query("SELECT damage_per_h FROM spell_dots WHERE target_id=$1 AND spell_id IS NULL AND caster_id=$1", [T.a])).rows[0].damage_per_h).toBe(4);
+    expect((await pool.query("SELECT damage_per_h FROM spell_dots WHERE target_kind='character' AND target_id=$1 AND spell_id=$2 AND caster_id=$1", [T.a, sp.id])).rows[0].damage_per_h).toBe(4);
+    const dots = (await call(`/characters/${T.a}`, undefined, T.atk)).j.dots;   // affiché au joueur : montant, temps restant, origine
+    expect(dots.find((x: any) => x.name === `Rituel${s}`)).toMatchObject({ damage_per_h: 4, heal_per_h: 0 });
+    expect(dots.find((x: any) => x.name === `Rituel${s}`).left_s).toBeGreaterThan(7000);
     expect((await pool.query("SELECT delta FROM temp_buffs WHERE character_id=$1 AND source=$2", [T.a, `spell:${sp.id}`])).rows[0].delta).toBe(-2);
   });
 

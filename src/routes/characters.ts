@@ -89,6 +89,9 @@ def(characters, 'get', '/characters/{id}', null, (c) => tx(async db => {
   return { ...ch, scrolls, rank: s, pos: { map_id: hp.map_id, x: hp.coord_x, y: hp.coord_y, ...m }, mount: mount ?? null, stats: st, hasDivine: canUseDivineEnergy(ch.race, s.rank_name), summons, map_players: ((await cfgAll()).map_players ?? []).includes(ch.race), maxSummons: await maxSummons(db, ch),
     actor: { ...act, pos: { map_id: a.mp.map_id, x: a.mp.coord_x, y: a.mp.coord_y, ...m } }, see_eff: a.see, range_eff: a.range,
     // portée d'attaque (migration 46) : mêlée = portée de l'arme seule ; à distance = portée du personnage (hauteur comprise) + arme − 1
+    // effets par heure en cours sur l'acteur (sorts à durée, prix d'un sort) : montant, temps restant, origine
+    dots: (await db.query(`SELECT COALESCE(s.name, 'Prix d''un sort ou d''un objet') name, d.damage_per_h, d.heal_per_h, GREATEST(0, EXTRACT(EPOCH FROM d.until - now()))::int left_s
+      FROM spell_dots d LEFT JOIN spells s ON s.id=d.spell_id WHERE d.target_kind=$1 AND d.target_id=$2 AND d.until > now() ORDER BY d.until`, [sm ? 'summon' : 'character', sm ? sm.id : ch.id])).rows,
     weapon: w, attack_cost: await attackCost(db, ch, a), attack_range: sm ? a.range : attackRange(a.range, w),
     breakdown: await statBreakdown(db, ch, st, sm ? await actor(db, { ...ch, controlled_summon_id: null }) : a, mount) };
 }));
