@@ -46,6 +46,12 @@ def(buildings, 'get', '/buildings/{id}/state/{characterId}', null, c => tx(async
     owner: own?.pseudo ?? null, is_owner: bd.owner_id === me.id, scope: bd.scope, scope_label: SCOPE_LABEL[bd.scope], scope_choices: bd.owner_id === me.id ? bd.scope_choices ?? [] : [],
     can_interact: await canInteract(db, bd, me),
     spells: sl.map((s: any) => ({ id: s.id, name: s.name, effects: s.effects, mode: s.mode, affects: s.affects, affects_label: AFFECTS_LABEL[s.affects] })) });
+  // usine (migration 65) : récolte par case et par heure sur la zone, stock et capacité, ressources présentes dans la zone
+  const prod = bd.data?.production ?? {};
+  if (Object.keys(prod).length || Number(bd.storage_cap) > 0) { const F = await import('../game/factory.js'), cells = await F.zoneResources(db, bd.map_id, bd.coord_x, bd.coord_y, Math.max(0, Number(bd.bonus_radius) || 0));
+    out.factory = { storage_cap: Number(bd.storage_cap) || 0, stock: bd.stock ?? {}, total: F.stockTotal(bd.stock ?? {}),
+      harvest: Object.entries(prod).map(([k, q]) => ({ resource: k, name: resName(k), per_cell: Number(q), cells: cells[k]?.length ?? 0, per_hour: Number(q) * (cells[k]?.length ?? 0) })),
+      stock_list: Object.entries(bd.stock ?? {}).map(([k, q]) => ({ resource: k, name: resName(k), qty: Number(q) })) }; }
   if (bd.portal_to) { const { rows: [t] } = await db.query('SELECT b.name, p.map_id, p.coord_x x, p.coord_y y FROM buildings b JOIN positions p ON p.building_id=b.id WHERE b.id=$1', [bd.portal_to]);
     if (t) out.portal = { id: bd.portal_to, name: t.name, map_id: t.map_id, x: t.x, y: t.y, open: !(bd.activations ?? []).length || bd.active }; }
   if (bd.kind === 'door') {
@@ -117,6 +123,12 @@ def(buildings, 'post', '/buildings/{id}/cross', z.object({ characterId: z.number
   await zoneEntry(db, 'character', me.id);
   await log(db, me.id, `Traverse ${bd.name} vers ${t.name}`); broadcast(bd.map_id, { type: 'moved' }); if (t.map_id !== bd.map_id) broadcast(t.map_id, { type: 'moved' });
   return { ok: true, map_id: t.map_id, x: cell.x, y: cell.y, to: t.name };
+}));
+/** Usine : le propriétaire récupère son stock (tout, ou une ressource) depuis une case voisine. */
+def(buildings, 'post', '/buildings/{id}/collect', z.object({ characterId: z.number(), resource: z.string().max(40).optional() }), (c, b) => tx(async db => {
+  const me = await ownChar(db, c, b.characterId), { bd } = await near(db, me, P(c, 'id'));
+  await ownerOnly(db, bd, me);
+  return { ok: true, ...(await (await import('../game/factory.js')).collectStock(db, me, bd, b.resource)) };
 }));
 const BUILD_COST = 10;      // énergie de l'action (en plus du trajet) ; l'interaction avec un bâtiment coûte 0
 def(buildings, 'post', '/buildings/place', z.object({ characterId: z.number(), kind: z.enum(['wall', 'tower', 'factory', 'totem']), x: z.number().int().optional(), y: z.number().int().optional(), totem: z.object({ stat: z.string(), delta: z.number(), radius: z.number() }).optional() }), (c, b) => tx(async db => {

@@ -71,21 +71,15 @@ describe.skipIf(!process.env.DATABASE_URL)('Admin phase 1 (socle)', () => {
     expect(div2.j.find((d: any) => d.id === div.j[0].id).holder).toBe(T.p.pseudo);   // UN détenteur, transféré
   });
 
-  test('monture & bâtiment : création + production au tick (rendement/h, plafond de stock)', async () => {
+  test('monture & bâtiment : création ; la production ne va plus directement au propriétaire (usine : stockage, voir factory.test)', async () => {
     const mo = await call('/admin/content/monsters', { name: `Licorne${s}`, mountable: true, speed: 1.4, carry: 60, hp_max: 300 }, T.adm.tk);   // montures = monstres montables (lot B)
     expect(mo.status).toBe(200);
-    const bd = await call('/admin/content/buildings', { name: `Mine${s}`, kind: 'mine', owner_id: T.p.id, structure: 120, data: { production: { lorien: 2 }, storage: { lorien: 5 } } }, T.adm.tk);
-    expect(bd.status).toBe(200);
+    const bd = await call('/admin/content/buildings', { name: `Mine${s}`, kind: 'mine', owner_id: T.p.id, structure: 120, storage_cap: 50, data: { production: { lorien: 2 } } }, T.adm.tk);
+    expect(bd.status).toBe(200); expect(bd.j.storage_cap).toBe(50);
     const res = async () => (await call(`/characters/${T.p.id}`, undefined, T.p.tk)).j.resources.lorien ?? 0;
-    console.log('DBG bd:', bd.status, 'owner', bd.j?.owner_id, 'data', JSON.stringify(bd.j?.data));
-    expect(await res()).toBe(0);
-    const tkd = await call('/admin/tick', undefined, T.adm.tk, 'POST');
-    console.log('DBG tick:', tkd.status, JSON.stringify(tkd.j));
-    console.log('DBG res after:', await res());
-    expect(await res()).toBe(2);
-    await call('/admin/tick', undefined, T.adm.tk, 'POST'); expect(await res()).toBe(4);
-    await call('/admin/tick', undefined, T.adm.tk, 'POST'); expect(await res()).toBe(5);   // plafonné à 5
-    await call('/admin/tick', undefined, T.adm.tk, 'POST'); expect(await res()).toBe(5);
+    const before = await res();
+    expect((await call('/admin/tick', undefined, T.adm.tk, 'POST')).status).toBe(200);
+    expect(await res()).toBe(before);   // rien dans le sac : la récolte va dans le stockage de la structure (posée sur la carte)
   });
 
   test('audit : chaque mutation admin est tracée (qui/quoi/avant-après)', async () => {

@@ -42,8 +42,10 @@ export const buildingGains = (data: any): Record<string, number> => {
   for (const src of [data?.collection, data?.production]) for (const [res, rate] of Object.entries(src ?? {})) out[res] = (out[res] ?? 0) + Number(rate);
   return out;
 };
-/** Production/collecte horaire des bâtiments vers le stock du propriétaire, plafonnée par data.storage (plafond par ressource). */
-export const applyBuildingProduction = async () => {
+/** Usines (migration 65) : récolte horaire sur la zone, dans le stockage de la structure (game/factory.ts). L'ancienne production
+ *  directe vers le propriétaire n'existe plus. */
+export const applyBuildingProduction = async () => (await import('../game/factory.js')).factoryTick(pool);
+export const legacyBuildingProduction = async () => {
   const { rows } = await pool.query(
     "SELECT b.owner_id o, b.data FROM buildings b WHERE b.owner_id IS NOT NULL AND (b.data->'production' IS NOT NULL OR b.data->'collection' IS NOT NULL)");
   for (const b of rows) {

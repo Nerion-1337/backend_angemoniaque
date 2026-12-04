@@ -37,7 +37,7 @@ const Building = z.object({
   /** Migration 53 : régénération (points de structure / h) ; combinaisons de réparation au choix, chacune = ressources d'une réparation totale (de 1 point au maximum). */
   recovery: z.number().int().min(0).max(1e9).optional(), repair: z.array(z.record(z.number().int().min(1).max(1e6))).max(10).optional(),
   /** Migration 61 : armure magique, rareté, portée par défaut et choix laissés au propriétaire, portail relié (structure posée). */
-  magic_armor: z.number().int().min(0).max(1e6).optional(), rarity: z.enum(['commun', 'rare', 'epique', 'legendaire', 'divin']).optional(),
+  magic_armor: z.number().int().min(0).max(1e6).optional(), storage_cap: z.number().int().min(0).max(1e9).optional(), /* usine : stockage (migration 65) */ rarity: z.enum(['commun', 'rare', 'epique', 'legendaire', 'divin']).optional(),
   scope: z.enum(['race', 'guild', 'race_guild', 'self', 'all']).optional(), scope_choices: z.array(z.enum(['race', 'guild', 'race_guild', 'self', 'all'])).max(5).optional(), portal_to: z.number().int().nullable().optional(),
   is_type: z.boolean().optional(), model: z.string().regex(/^[a-z0-9_]{1,40}$/).nullable().optional(), icon: z.string().regex(/^[a-z0-9_]{1,40}$/).nullable().optional(), inherit: z.array(z.string().max(40)).max(40).optional()
 });

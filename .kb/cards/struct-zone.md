@@ -4,6 +4,8 @@ slug: struct-zone
 status: done
 updated: 2026-12-04
 files:
+  - src/routes/tick.ts
+  - src/game/factory.ts
   - src/routes/map.ts
   - src/game/movement.ts
   - src/game/structZone.ts
@@ -19,6 +21,7 @@ symbols:
   - src/game/structZone.ts:zoneCast
   - src/game/structZone.ts:canInteract
 tests:
+  - test/integration/factory.test.ts
   - test/integration/mapDetails.test.ts
   - test/integration/zoneEntry.test.ts
   - test/structZone.test.ts
@@ -29,6 +32,7 @@ tests:
 Migration 61 (2026-12-04) : plus de bonus généraux sur les structures ; tout effet passe par des sorts liés, appliqués à tous les personnages de la zone selon la portée choisie par le propriétaire.
 
 ## Business rules
+- (migration 65) Usines (`game/factory.ts`) : chaque heure, une structure posée à propriétaire récolte dans sa zone chaque ressource de `data.production` (quantité PAR CASE où elle se trouve : gisement — stock baissé — sinon terrain, illimité) vers SON stockage `stock`, limité à `storage_cap` unités (0 = rien) ; plein = arrêt. POST /buildings/{id}/collect (propriétaire, case voisine) : tout ou une ressource vers le sac, ce qui ne tient pas reste ; vide → 409. /state → `factory` (capacité, stock, récolte par ressource : par case, cases, par heure). L'ancienne production directe vers le propriétaire n'existe plus (`legacyBuildingProduction` gardée, inutilisée).
 - (2026-12-04) Interaction (fenêtre /state, /interact, activer, traverser, réparer) : PROPRIÉTAIRE SEUL (`ownerOnly`, 403) ; sans propriétaire : tous. La portée ne règle plus que les effets des sorts.
 - /map/{m}/area : `zone` (rayon) pour une structure à sorts liés (siens ou de son type) et `building_owner_race` (couleur du contour).
 - (migration 64) Entrée dans la zone (`zoneEntry`, après un trajet, un portail, une porte, une téléportation admin) : instantané des sorts continus (sort à durée : instantDamage / instantHeal + délai démarré ; sans durée : dégâts / soin) ; se déplacer dans la zone : rien ; sortir puis revenir : de nouveau (`zone_presence`). Chaque heure, tant qu'on y est : sort à durée → délai renouvelé (le tick applique les dégâts par heure une fois) ; sans durée → dégâts / soin. En sortant, le décompte de la durée commence. Présences périmées retirées au tick.
