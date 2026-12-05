@@ -1,8 +1,11 @@
-export type StatRule = { base_xp_cost: number; numb_up: number; multi_1: number; multi_2: number; multi_3: number };
+/** Paliers de coût : `multis` (un multiplicateur par palier, nombre libre, migration 45), sinon les trois colonnes historiques. */
+export type StatRule = { base_xp_cost: number; numb_up: number; multis?: (number | string)[] | null; multi_1?: number; multi_2?: number; multi_3?: number };
+export const multisOf = (r: StatRule) => (r.multis?.length ? r.multis : [r.multi_1 ?? 1, r.multi_2 ?? 2, r.multi_3 ?? 3]).map(Number);
+/** Palier atteint (1…n) après `purchased` achats ; le dernier palier vaut pour la suite. */
+export const upgradeTier = (rule: StatRule, purchased: number) => Math.min(Math.floor(purchased / rule.numb_up), multisOf(rule).length - 1) + 1;
 /** Coût XP du prochain point : base × multiplicateur du palier (hypothèse : palier = floor(achats / numb_up), plafonné à multi_3). */
 export function statUpgradeCost(rule: StatRule, purchased: number): number {
-  const tier = Math.floor(purchased / rule.numb_up);
-  const m = [rule.multi_1, rule.multi_2, rule.multi_3][Math.min(tier, 2)];
+  const m = multisOf(rule)[upgradeTier(rule, purchased) - 1];
   return Math.round(rule.base_xp_cost * m);
 }
 /** 8 directions, diagonales incluses : distance de Chebyshev × coût du terrain. */
@@ -34,16 +37,15 @@ export function getPublicHealthState(hp: number, hpMax: number): string {
   const r = hpMax > 0 ? (hp / hpMax) * 100 : 100;
   return r >= 75 ? 'En pleine forme' : r >= 50 ? 'Bon état' : r >= 25 ? 'Blessé' : 'Souffrant';
 }
-/** Pacte : l'Humain gagne 50 % des stats de l'être éthéré ; celui-ci perd moitié moins que le gain de l'Humain. */
-export function computePactStatTransfer(etherealStrength: number, etherealAgility: number) {
-  const humanStrengthBonus = Math.floor(etherealStrength * 0.5), humanAgilityBonus = Math.floor(etherealAgility * 0.5);
-  return { humanStrengthBonus, humanAgilityBonus, etherealStrengthPenalty: Math.floor(humanStrengthBonus * 0.5), etherealAgilityPenalty: Math.floor(humanAgilityBonus * 0.5) };
-}
 export function canUseDivineEnergy(race: string, rank: string): boolean {
   if (race === 'nephilim') return true;
   return ['divin', 'dieu', 'demi-dieu', 'seraphin', 'séraphin', 'titan'].includes((rank || '').toLowerCase());
 }
 /** Agilité : chance de toucher (l'esquive est le complément). À agilité égale : 50 %, bornée 10–95 %. */
 export const computeHitChance = (attackerAgi: number, defenderAgi: number) => Math.max(10, Math.min(95, Math.round(100 * (attackerAgi + 5) / (attackerAgi + defenderAgi + 10))));
+/** Tirage 0–100 des coups et des sorts (remplaçable par les tests d'intégration : `rng.roll = () => 0` = toujours touché). */
+export const rng = { roll: () => Math.random() * 100 };
+/** Chance de toucher une cible : une structure n'esquive jamais (100 %) ; personnages, monstres, invocations : équation d'agilité. */
+export const hitChanceOn = (attackerAgi: number, t: { kind: string; agility?: number }) => (t.kind === 'building' ? 100 : computeHitChance(attackerAgi, t.agility ?? 0));
 /** L'armure réduit DIRECTEMENT les dégâts : dégâts subis = dégâts − armure (minimum 1). Armure physique contre les attaques physiques, magique contre les sorts. */
 export const applyArmor = (rawDamage: number, armor: number) => Math.max(1, rawDamage - armor);

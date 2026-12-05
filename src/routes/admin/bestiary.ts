@@ -1,0 +1,103 @@
+import { def, router, z, P } from '../../lib/route.js'; import { pool, fail } from '../../lib/db.js';
+import { audit } from '../../lib/audit.js'; import { bumpContent } from '../../game/content.js';
+import { terrain } from '../../game/terrain.js'; import { cellTaken, isAirLoco } from '../../game/layers.js'; import { attachDivine } from '../../game/respawn.js';
+export const bestiaryRoutes = router();
+/**
+ * Statut bestiaire pour le dashboard (Étape 2 phase 2) :
+ *  - instances : monstres actuellement placés sur les cartes (ancrés + sauvages du tick),
+ *  - guardians : objets divins et leur monstre gardien / détenteur éventuel.
+ */
+def(bestiaryRoutes, 'get', '/admin/bestiary/status', null, async c => {
+  const { rows: instances } = await pool.query(
+    `SELECT m.id, m.name, m.hp_current, m.hp_max, p.id pos_id, p.map_id, p.coord_x x, p.coord_y y,
+       (m.data->>'spawned')::boolean spawned, (m.data->>'placed')::boolean placed,
+       (m.data->>'prototype')::int prototype, m.guards_item, m.gold_current gold,
+       m.reincarnate_delay_h reincarnate_h, m.respawn, m.respawn_limits, m.divine_family, m.xp_reward, m.rank,
+       (SELECT count(*)::int FROM divine_items di WHERE di.guardian_monster_id=m.id AND di.holder_character_id IS NULL) divine_carried,
+       mr.due_at respawn_due_at,
+       EXISTS (SELECT 1 FROM character_monster cm WHERE cm.monster_id=m.id) linked,
+       (SELECT ch.pseudo FROM character_monster cm JOIN characters ch ON ch.id=cm.character_id
+          WHERE cm.monster_id=m.id ORDER BY ch.id LIMIT 1) linked_pseudo
+     FROM monsters m JOIN positions p ON p.monsters_id=m.id
+     LEFT JOIN monster_respawns mr ON mr.monster_id=m.id
+     ORDER BY m.id`);
+  const { rows: guardians } = await pool.query(
+    `SELECT di.id, di.kind, di.guardian_monster_id, gm.name guardian, di.holder_character_id, hc.pseudo holder
+     FROM divine_items di LEFT JOIN monsters gm ON gm.id=di.guardian_monster_id
+       LEFT JOIN characters hc ON hc.id=di.holder_character_id ORDER BY di.id`);
+  return { instances, guardians };
+});
+
+// ── Placement spontané (Étape 2 phase 3) ─────────────────────────────────────
+/**
+ * Ajoute spontanément un monstre sur une carte : crée une instance (clone du prototype,
+ * comme les sauvages du tick) avec les drops de mort choisis (or / objets / ressources /
+ * divins — entrées monster_loot copiées) et la réincarnation différée (reincarnateH,
+ * repli sur le prototype). L'instance est ancrée : elle régnère au lieu de disparaître.
+ */
+const Place = z.object({
+  monsterId: z.number().int(), mapId: z.number().int(), x: z.number().int(), y: z.number().int(),
+  gold: z.number().optional(), items: z.boolean().default(false), resources: z.boolean().default(false),
+  divine: z.boolean().default(false), reincarnateH: z.number().int().min(0).optional()
+});
+def(bestiaryRoutes, 'post', '/admin/bestiary/place', Place, async (c, b) => {
+  const { rows: [proto] } = await pool.query('SELECT * FROM monsters WHERE id=$1', [b.monsterId]);
+  if (!proto) fail(404, 'Monstre inconnu');
+  const { rows: [map] } = await pool.query('SELECT width, height FROM maps WHERE id=$1', [b.mapId]);
+  if (!map) fail(404, 'Carte inconnue');
+  if (b.x < 0 || b.y < 0 || b.x >= map.width || b.y >= map.height) fail(400, 'Hors de la carte');
+  if (['shallow', 'deep', 'volcano'].includes(terrain(b.x, b.y, b.mapId).kind)) fail(400, 'Case invadable (eau/volcan)');
+  if (await cellTaken(pool, b.mapId, b.x, b.y, isAirLoco(proto.locomotion))) fail(409, 'Case occupée');   // un volant peut survoler un élément au sol
+  let n = 1, name = `${proto.name} #${n}`;
+  while ((await pool.query('SELECT 1 FROM monsters WHERE name=$1', [name])).rowCount) name = `${proto.name} #${++n}`;
+  const recH = b.reincarnateH ?? proto.reincarnate_delay_h ?? 0;
+  // Réapparition et objet divin porté : propres à CE monstre posé (migration 35), initialisés depuis le type puis réglés sur la carte.
+  const { rows: [ins] } = await pool.query(
+    `INSERT INTO monsters(name,hp_max,hp_current,recovery,see,strength,agility,energy_max,energy_current,range,armor,magic_armor,gold_current,guards_item,reincarnate_delay_h,data,
+       respawn,respawn_limits,divine_family,xp_reward,rank,size,rarity,model,icon,locomotion,xp_hit)
+     VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25) RETURNING id`,
+    [name, proto.hp_max, proto.recovery, proto.see, proto.strength, proto.agility, proto.energy_max,
+     proto.range, proto.armor, proto.magic_armor ?? 0, b.gold ?? proto.gold_current ?? 0, proto.guards_item, recH,
+     JSON.stringify({ placed: true, prototype: proto.id, behavior: proto.data?.behavior ?? 'passif' }),
+     proto.respawn ?? true, JSON.stringify(proto.respawn_limits ?? []), proto.divine_family ?? null, proto.xp_reward ?? 0, proto.rank ?? 1, proto.size ?? 1, proto.rarity ?? 'commun', proto.model ?? null, proto.icon ?? null, proto.locomotion ?? ['land'], proto.xp_hit ?? 0]);
+  if (proto.divine_family) await attachDivine(pool, { id: ins.id, divine_family: proto.divine_family });
+  // Drops de mort : entrées du butin du prototype, filtrées par les choix (objets/ressources/divins).
+  const { rows: loots } = await pool.query('SELECT * FROM monster_loot WHERE monster_id=$1', [proto.id]);
+  let copies = 0;
+  for (const l of loots) {
+    const keep = (l.item_id && b.items) || (l.resource && b.resources) || (l.divine_id && b.divine);
+    if (!keep) continue;
+    await pool.query('INSERT INTO monster_loot(monster_id,item_id,divine_id,resource,drop_rate,qty_min,qty_max) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+      [ins.id, l.item_id ?? null, l.divine_id ?? null, l.resource ?? null, l.drop_rate, l.qty_min, l.qty_max]);
+    copies++;
+  }
+  await pool.query('INSERT INTO positions(map_id,coord_x,coord_y,monsters_id) VALUES ($1,$2,$3,$4)', [b.mapId, b.x, b.y, ins.id]);
+  await bumpContent(); await audit(c, 'monster.place', 'monster', ins.id, null, b);
+  return { id: ins.id, name, mapId: b.mapId, x: b.x, y: b.y, gold: b.gold ?? proto.gold_current ?? 0, dropsCopied: copies };
+});
+/** Déplace une instance sur une case (même carte ou autre) : mêmes garde-fous que le
+ *  placement (bornes, eau/volcan, case occupée) ; l'instance garde son butin et son équipement.
+ *  `mapId` omis = reste sur sa carte actuelle. */
+def(bestiaryRoutes, 'put', '/admin/bestiary/place/{posId}', z.object({ mapId: z.number().int().optional(), x: z.number().int(), y: z.number().int() }), async (c, b) => {
+  const { rows: [p] } = await pool.query('SELECT * FROM positions WHERE id=$1', [P(c, 'posId')]);
+  if (!p?.monsters_id) fail(404, 'Placement inconnu');
+  const mapId = b.mapId ?? p.map_id;
+  const { rows: [map] } = await pool.query('SELECT width, height FROM maps WHERE id=$1', [mapId]);
+  if (!map) fail(404, 'Carte inconnue');
+  if (b.x < 0 || b.y < 0 || b.x >= map.width || b.y >= map.height) fail(400, 'Hors de la carte');
+  if (['shallow', 'deep', 'volcano'].includes(terrain(b.x, b.y, mapId).kind)) fail(400, 'Case invadable (eau/volcan)');
+  if (await cellTaken(pool, mapId, b.x, b.y, p.air, p.id)) fail(409, 'Case occupée');   // même couche (sol / airs) que le monstre déplacé
+  await pool.query('UPDATE positions SET map_id=$1, coord_x=$2, coord_y=$3 WHERE id=$4', [mapId, b.x, b.y, p.id]);
+  await audit(c, 'monster.move', 'position', p.id, null, b);
+  return { ok: true, mapId, x: b.x, y: b.y };
+});
+/** Retire un placement (case libérée) ; l'instance placée/sauvage est supprimée avec son butin. */
+def(bestiaryRoutes, 'delete', '/admin/bestiary/place/{posId}', null, async c => {
+  const { rows: [p] } = await pool.query('SELECT * FROM positions WHERE id=$1', [P(c, 'posId')]);
+  if (!p?.monsters_id) fail(404, 'Placement inconnu');
+  const { rows: [m] } = await pool.query('SELECT data FROM monsters WHERE id=$1', [p.monsters_id]);
+  await pool.query('DELETE FROM positions WHERE id=$1', [p.id]);
+  if (m && (m.data?.placed || m.data?.spawned)) await pool.query('DELETE FROM monsters WHERE id=$1', [p.monsters_id]);
+  await bumpContent(); await audit(c, 'monster.unplace', 'position', p.id, null, null);
+  return { ok: true };
+});

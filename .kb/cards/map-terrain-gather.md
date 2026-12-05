@@ -2,7 +2,7 @@
 title: Procedural map & terrain: resources, movement rules, spawn, map/action routes
 slug: map-terrain-gather
 status: done
-updated: 2026-10-21
+updated: 2026-12-04
 files:
   - src/game/terrain.ts
   - src/game/humanMap.ts
@@ -13,10 +13,11 @@ files:
   - src/routes/map.ts
   - src/routes/actions.ts
   - src/routes/inventory.ts
+  - src/game/resources3.ts
+  - src/game/levels.ts
 symbols:
   - src/game/terrain.ts:terrain
   - src/game/terrain.ts:noiseAt
-  - src/game/terrain.ts:inSafeZone
   - src/game/terrain.ts:FEATURES
   - src/game/resources.ts:RES_BY_ID
   - src/game/burn.ts:ignite
@@ -26,49 +27,56 @@ symbols:
   - src/game/movement.ts:actor
   - src/game/spawn.ts:freeCell
   - src/game/spawn.ts:spawn
+  - src/game/spawn.ts:hourlySpawns
   - src/routes/map.ts:mapRoutes
   - src/routes/actions.ts:actions
+  - src/game/harvest.ts:harvestMissing
+  - src/game/levels.ts:heightParts
+  - src/game/movement.ts:mountPassives
 tests:
+  - test/integration/mapDetails.test.ts
   - test/rules.test.ts
   - test/world.test.ts
   - test/integration/map-gather.test.ts
+  - test/flyingSummon.test.ts
+  - test/integration/bagResources.test.ts
+  - test/levels.test.ts
+  - test/integration/heightVision.test.ts
+  - test/integration/appearance.test.ts
 ---
 ## Purpose
-The world model of the game: **the Human world (map 1) is a hand-drawn 200×200 grid** (RLE-encoded in `humanMap.ts`) while the other worlds keep the original procedural noise. Every cell carries a kind (9 of them: plain/forest/mountain/arid/snow/ether/volcano/shallow/deep), a movement cost, a harvestable resource from a stable catalog and a burn flag (volcano). It defines the movement rules (on foot / ground mount / aquatic / flying), travel + energy payment, spawn, the "no PvP around the capital" safe zone, and the HTTP surface exposing a map area to clients (`/map/*`) and the move/gather/approach actions (`/actions/*`). The front keeps a byte-equivalent mirror for client-side previews.
+Modèle du monde : Monde des Hommes (carte 1, grille 200×200 dessinée), autres mondes générés ; chaque case a un type (9),
+un coût, une ressource récoltable et un drapeau de brûlure. Règles de déplacement, de récolte, d'apparition, zone sacrée,
+et API des cartes (`/map/*`) et actions (`/actions/*`). Le front en garde un miroir identique.
 
-## How it works
-- `humanMap.ts` (generated): `W×H` RLE rows decoded once into a `Uint8Array` of codes; `CODES` maps each code to `[kind, resourceId]` (e.g. `Y` = yggdrasil in forest, `v` = volcano/verre_dragon). `FEATURES` locates the hotel (100,100, `safeRadius` 10), the 4 portals and the Minotaure tree.
-- `terrain.ts`: for map 1 each cell is a frozen `{kind, cost, resourceId, resource (catalog display name), burn}`; elevation per kind (`VR` ranges) feeds `noiseAt(x, y, mapId)` (a 0..1 scalar, bilinearly interpolated, exact on integer cells). Other maps: the original `procNoise` (lattice 8), kind from thresholds, resource = deterministic hash-pick from the per-kind `POOL` (e.g. deep → `granit_marin/corail_abyssal/sable_noir/perle_ecume`). `KIND_COST` (plain 1, forest 2, mountain 3, arid 2, snow/ether/volcano 3, shallow 4, deep 99), `inSafeZone` (Chebyshev ≤ 10 of the hotel, map 1 only), `setWorld` (the front's "current world"; back always passes `mapId` explicitly).
-- `resources.ts` (generated): `RESOURCES` catalog (id/name/group/color/rarity/where/count), `GROUPS` (bois→forest, minerai→mountain, abysses→deep, eaux→shallow, plaines→plain, arides→arid), `RES_BY_ID`. Harvesting stores the **stable id** (not the name) in `characters.resources`.
-- `movement.ts`: `actor(db, ch)` = controlled summon (its own stats, no mount) or hero + active mount (bonus_see/bonus_range). `stepCost`: flying = 1 everywhere; aquatic = 1 on water / Infinity on land; on foot/ground = deep → Infinity, else the cell cost. `travel` walks the 8-direction straight line, enforces map bounds (409), refuses paths crossing an occupied cell (`item_id IS NULL` filter, 409 `Chemin bloqué`), stops at `stopAt`, pays via `spend()` (summon pays all; mount pays travel, hero pays actions; 409 when short), updates `positions`, and — new — **ignites the hero if the path crossed a volcano cell** (`ignite`: `burn_until = now()+3h`; `hourlyTick` then deals `BURN_DAMAGE=10`/h, HP floor 1).
-- `actions.ts`: `POST /actions/move` = `travel` + log + WS `moved`. `POST /actions/gather` = harvest the target cell's resource in place (4 energy) or at range (travel first, +4): the water rule fires **before** travel (deep on foot → 409 `Rien à récolter ici`, deterministic), then `characters.resources = jsonb_set(resources, {resourceId}, +1)`. `POST /actions/approach` = `travel(stopAt=1)`.
-- `map.ts`: one big join over `positions`; `GET /map/{id}/area` (r ≤ 25), `GET /map/{id}/cell` returns `{terrain(x, y, mapId), safe: inSafeZone(...), entity}` (+ `visibleGear` when `details=1`), `GET /map/{id}/landmarks`. `pub()` strips exact HP (4-level public state).
-- Safe zone (PvP): `combat.ts` and `spells.ts` refuse any non-monster target when **either** side is inside a safe zone (403 `Zone sacrée : aucun combat entre joueurs`).
-- `spawn.ts`: `freeCell` scans random cells around the race capital, refusing water **and volcano** cells; the radius expands by 2 per round when saturated (only a fully-occupied map fails 503). `spawn` places the character in a `positions` row.
+## Business rules
+- (2026-12-04) /map/{m}/cell?details=1 (« Plus d'informations », `details`) : joueur → équipement visible ; monstre → état, rang, équipement (le sien et celui de son prototype), personnage lié ; invocation → état, maître, équipement (propre + type) ; structure → état (sauf invulnérable), rareté, armures, zones, propriétaire. Personne : pseudo, race, rang (palier), guilde.
+- Types de case : plain, forest, mountain, arid, snow, ether, volcano, shallow, deep. Coût d'un pas = coût du type DANS CE MONDE (admin « Cases », card `tile-types`), défaut `KIND_COST` (1, 2, 3, 2, 3, 3, 3, 4, 99).
+- Coût réel (`stepCost`) : volant (invocation montée, ou créature contrôlée dont le type a la locomotion `air`, `summonLoco`) = 1 partout ; aquatique = 1 sur l'eau ; terre ferme impossible si l'invocation montée n'est pas terrestre (combinaisons, card `summon-ride`) ; à pied / monture terrestre = coût de la case, eau profonde impossible.
+- Déplacement en ligne droite (8 directions, Chebyshev), sans contournement : une case occupée sur le trajet bloque tout le déplacement (409 « Chemin bloqué ») ; hors carte → 409.
+- Paiement : l'invocation contrôlée paie tout ; sinon l'invocation montée paie le trajet et le héros les actions ; énergie insuffisante → 409.
+- Traverser une case de lave enflamme le HÉROS (pas les invocations) : `burn_until = now + 3 h`, 10 PV/h au tick, jamais mortel (PV min 1).
+- Récolte : 4 énergie, sur place ou à distance (trajet d'abord) ; eau profonde à pied → 409 « Rien à récolter ici » AVANT tout trajet ; stockée sous l'id STABLE du catalogue.
+- Zone sacrée codée en dur retirée le 2026-11-28 : les zones sans combat se règlent sur chaque structure (`peace_radius`, card `gates-structures`).
+- Apparition d'un personnage : zone de sa race (card `races-spawn-clock`), sinon capitale ; case libre jamais sur eau ni lave, rayon élargi par pas de 2 si plein (503 seulement si la carte est pleine).
+- Les réponses de carte ne donnent jamais de PV exacts (état public sur 4 niveaux) ; `/map/{id}/area` limité à r ≤ 25.
+- Inventaire : verrou de 12 h au déséquipement, compatibilité slot/objet, arme à deux mains (`two_handed`, card `item-stats`) en main principale seulement et l'autre main libre, 5 emplacements spéciaux pour un humain (4 sinon), sac de 20.
+- Un bâtiment occupable ne bloque pas le trajet (`BLOCKING`) ; son occupant reçoit ses bonus de vue / portée (card `buildings-occupy`).
+- Récolte sur une case couverte par un gisement : sa ressource, son stock et son rendement priment (card `deposits`) ; `/map/{id}/cell` expose `deposit`.
+- `/map/{id}/area` et `/cell` : `flying` = invocation montée volante du cavalier, ou monstre / invocation dont la locomotion comprend `air` (affichage au niveau du ciel côté front).
+- Créature contrôlée : sa locomotion vient de son type de monstre (`actor().loco`, exposée dans `actor.loco` de `/characters/{id}`) ; aquatique = 1 sur l'eau, terre ferme interdite sans `land` ; récolte en eau profonde possible si volante ou aquatique.
+- Royaume des Morts (carte 3, et tout monde généré) : AUCUNE ressource des autres mondes ; 3 ressources uniques (`resources3` : asphodèle spectrale / plaine, saule des Lamentations / forêt, âme cristallisée / massif) sur ≈ 0,5 % des cases de leur type (`RARE3`, hash fixe) ; les autres cases n'ont rien à récolter.
+- Récolte : refus 409 « Sac plein » AVANT tout trajet / toute dépense si la quantité récoltée demande un emplacement de plus que la place libre.
+- `/map/{id}/cell?characterId=` (personnage du joueur) : `harvestMissing` = null (récolte libre), [] (rien ne manque) ou une ligne par option de ce qui manque (objets équipés comptés).
+- Vision et portée du héros (`actor`) : +1 par niveau de HAUTEUR (`game/levels.ts`, miroir de `front/lib/levels.js`) — sol de la case (jamais négatif, sommet = +5) + taille de l'invocation montée terrestre / aquatique (1 à 3) ; montée volante = +6 quel que soit le sol ; + capacités PASSIVES des sorts du type de la monture (stats see / range) ; + bâtiment occupé. Les anciens `bonus_see` / `bonus_range` des montures ne comptent plus. `actor().extra` détaille ces apports (fiche, survol).
 
-## Entry points
-- `POST /actions/move|gather|approach` (`routes/actions.ts`) — front `TileCard` action menu.
-- `GET /map/{id}/area|cell|landmarks` (`routes/map.ts`) — front `GameCanvas` re-fetches on every WS event + 8 s poll.
-- `spawn()` from `routes/characters.ts`; `freeCell` from `routes/divine.ts` (summon, r=3), `routes/admin.ts` (r=2), `game/divine.ts` (resurrection on map 3, r=20); `buildings.ts` reuses the same water/volcano check for placement.
-- `travel`/`spend`/`actor` shared by `combat.ts` (long-range attacks) and `spells.ts`.
-- `terrain.setWorld` is called by the front `GameCanvas` on every `me` refresh so the mirror defaults to the right world.
-- Realtime: move/gather/approach broadcast `{type:'moved'}` via Redis `map:{id}` (multi-instance fan-out).
-
-## Data flow
-Reads: `positions` (placement of everything), `maps` (bounds), `characters/monsters/summons/buildings/character_mounts+mounts`, `specializations` (public health state). Writes: `positions` (travel endpoint), `characters.resources` JSONB (+1 per harvest, **keyed by stable catalog id**), `characters.burn_until` (volcano crossing), `history_action` (log, trimmed at 100). No per-cell storage: map 1 is the decoded `humanMap` grid, the other worlds are pure functions of (x, y).
+- `GET /map/{id}/area` renvoie aussi `rank` (palier de rang du personnage) et `building_race` (race d'une capitale) : allure 3D selon le rang et Hôtel de ville selon la race.
+- `GET /map/{id}/area` : `model`, `icon`, `locomotion`, `size` des monstres (repli sur le prototype) et invocations ; `mount_model`, `mount_icon`, `mount_loco`, `mount_size` de l'invocation montée d'un personnage (`characters.riding_summon_id`).
+## Gotchas
+- Terrain dupliqué back ⇄ front (fichiers générés : modifier les scripts `tools/gen_*`, jamais les fichiers générés).
+- Le coût 99 de l'eau profonde n'est qu'affiché : ne jamais additionner `t.cost` pour un trajet, passer par `stepCost`.
+- Toujours passer `mapId` à `terrain()` côté back (sans lui, c'est le monde « courant » du front).
+- Tout consommateur de `characters.resources` doit utiliser l'id du catalogue, pas le nom affiché.
 
 ## Tests
-- `test/rules.test.ts` (unit): stat tiers, 8-direction walk, terrain determinism, **catalog name ⇄ stable id on all 3 maps**, resource group follows the terrain kind on procedural worlds, new kinds (arid cost 2, volcano burn = 10 = `BURN_DAMAGE`), water rules (shallow 4 on foot, deep forbidden, aquatic/flying mounts), damage/armor/pact/divine-energy rules.
-- `test/world.test.ts` (unit, generated invariants): hotel exactly at (100,100) on a plain; safe radius 10 (map 1 only) with plain/forest only inside; 4 portals on firm land; every catalog resource present on the map; Yggdrasil = exactly 8 cells; `verre_dragon` only on volcano cells; shallow=4/deep=99 costs; elevation coherence with the original noise thresholds; procedural worlds deterministic.
-- `test/integration/map-gather.test.ts` (skipped without `DATABASE_URL` + `REDIS_URL`; runs in CI and `stack exec backend`): full journey — create a human, move to a free plain cell (out-of-map 409), in-place + ranged gather (stable `resourceId` lands in `resources` via `/inventory`), deep-water gather on foot → 409 `Rien à récolter ici`, **safe zone: two fresh humans cannot fight each other (403 `Zone sacrée`) and `/cell` exposes `safe: true`**, and the privacy rule (no exact HP, `visibleGear` only).
-
-## Gotchas
-- **The terrain is duplicated in two repos** (`back/src/game/terrain.ts` ⇄ `front/src/lib/terrain.js`, plus the generated `humanMap`/`resources` pairs): any change must be mirrored in both repos; the generated files say so at the top — edit `tools/gen_human_map.py`, never the generated files. `test/rules.test.ts` (back) + `test/lib.test.js`/`test/world.test.js` (front) lock the mapping.
-- `terrain(x, y)` without `mapId` uses the front's global `setWorld` state — the back always passes `mapId` explicitly; the front must `setWorld` on every `me` refresh (a character crossing worlds changes everything).
-- `deep` cost 99 is display-only; the effective rule is `stepCost` (Infinity on foot). Never sum `t.cost` for travel.
-- Harvest stores the **resource id** (e.g. `perle_ecume`), not the display name; the log line shows the name. Any new consumer of `characters.resources` must key by catalog id.
-- Volcano: crossing a cell ignites the **hero only** (summons don't burn: `if (lava && !a.sm)`); `burn_until` is renewed on each crossing and the hourly tick deals 10/h with HP floor 1 — the burn is never lethal.
-- The safe zone is purely positional (Chebyshev ≤ 10 of the hotel, map 1): both the attacker's and the target's position are checked, monsters are exempt; the front `TileCard` hides the attack option on the same rule — keep both in sync.
-- `freeCell` refuses water **and volcano** cells; its radius now expands (saturated dev DBs) — don't rely on a character spawning near the capital.
-- `/map/{id}/area` caps `r` at 25; map payloads never carry exact HP (rule enforced in `pub()`, see `combat-realtime`).
-- 8-direction walk is a straight Chebyshev line — no pathfinding around obstacles: a blocked cell blocks the whole move.
+`test/rules.test.ts` (déterminisme, id ⇄ nom sur les 3 cartes, règles de l'eau, lave = 10) ; `test/world.test.ts` (invariants générés : hôtel, zone sacrée, portails, ressources) ; `test/integration/map-gather.test.ts` (déplacement, récolte, eau profonde, zone sacrée, confidentialité).

@@ -7,7 +7,7 @@ describe.skipIf(!process.env.DATABASE_URL)('guilde : suppression et transfert du
   let app: any; const u = `gfm${Date.now()}`;
   beforeAll(async () => { app = (await import('../../src/app')).app; });
   const call = async (path: string, body?: any, tk?: string) => { const r = await app.request(path, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', ...(tk ? { authorization: `Bearer ${tk}` } : {}) }, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, j: await r.json().catch(() => null) }; };
-  const mk = async (n: string) => { const e = `${n}${u}@x.fr`, r = await call('/auth/register', { email: e, password: 'password1' }); const c = await call('/characters', { pseudo: `${n}${u}`, race: 'human' }, r.j.token); if (c.status !== 200) throw new Error(JSON.stringify(c.j)); return { tk: r.j.token, id: c.j.id, pseudo: `${n}${u}` }; };
+  const mk = async (n: string) => { const e = `${n}${u}@x.fr`, r = await call('/auth/register', { email: e, password: 'Lune-Brisee-2026!' }); const c = await call('/characters', { pseudo: `${n}${u}`, race: 'human' }, r.j.token); if (c.status !== 200) throw new Error(JSON.stringify(c.j)); return { tk: r.j.token, id: c.j.id, pseudo: `${n}${u}` }; };
   const st = async (id: number, tk: string) => (await call(`/guilds/${id}`, undefined, tk)).j;
   let a: any, b: any, c: any, d: any, e: any; let F1: number, F2: number, F3: number, T1: number, T2: number, T3: number, T4: number, SECR: number, GARD: number;
   const inviteJoin = async (j: any) => {
@@ -31,7 +31,10 @@ describe.skipIf(!process.env.DATABASE_URL)('guilde : suppression et transfert du
     F3 = (await call('/guilds/folders', { characterId: a.id, name: 'Caveau', visibleRanks: ['Chef', 'Officier', 'Membre'], writeRanks: ['Membre'] }, a.tk)).j.id;
     T1 = (await call('/guilds/topics', { characterId: c.id, folderId: F1, title: 'Métier', body: 'Premier message' }, c.tk)).j.id;
     expect((await call('/guilds/posts', { characterId: c.id, topicId: T1, body: 'Deuxième message' }, c.tk)).status).toBe(200);
+    // créer un sujet exige create_topics (migration 69) : accordé à Secrétariat le temps de créer T2
+    await call(`/guilds/ranks/${SECR}/permission`, { characterId: a.id, permission: 'create_topics', value: true }, a.tk);
     T2 = (await call('/guilds/topics', { characterId: d.id, folderId: F2, title: 'Ressource', body: 'Stockage' }, d.tk)).j.id;
+    await call(`/guilds/ranks/${SECR}/permission`, { characterId: a.id, permission: 'create_topics', value: false }, a.tk);
     T3 = (await call('/guilds/topics', { characterId: a.id, folderId: F2, title: 'Coffre', body: 'Or' }, a.tk)).j.id;
     T4 = (await call('/guilds/topics', { characterId: b.id, folderId: F3, title: 'Échos', body: 'Murailles' }, b.tk)).j.id;
     expect((await call(`/guilds/topics/${b.id}/${T1}`, undefined, b.tk)).status).toBe(200); // b acquitte T1 (état de lecture créé)
