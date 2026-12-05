@@ -30,7 +30,7 @@ accordé UNIQUEMENT par le webhook signé.
 ## Business rules
 - Variables d'environnement : `ID_STRIPE` (clé publiable, info), `KEY_STRIPE` (clé secrète ; `sk_test_` = mode test), `STRIPE_ENDPOINT_SECRET` (secret du webhook). Aucune n'est jamais renvoyée par l'API (`GET /admin/shop` dit seulement présent / absent).
 - Sans `KEY_STRIPE` + `STRIPE_ENDPOINT_SECRET` : `payable=false`, achat payant → 503 ; les articles gratuits restent utilisables.
-- Stripe sans SDK : `POST {STRIPE_API|https://api.stripe.com}/v1/checkout/sessions` (form-encoded, `Idempotency-Key: pay-<id>`), montant et devise venant de la base, `metadata[payment_id]` + `client_reference_id`, `customer_email` = email du compte.
+- Stripe sans SDK : `POST {STRIPE_API|https://api.stripe.com}/v1/checkout/sessions` (form-encoded, SANS clé d’idempotence : les n° de paiement repartent de 1 dans chaque base et Stripe garde une clé 24 h sur tout le compte → refus « same parameters »), montant et devise venant de la base, `metadata[payment_id]` + `client_reference_id`, `customer_email` = email du compte.
 - URL de retour : `baseUrl(c)` (PUBLIC_URL sinon en-têtes du proxy) + `/?paiement=ok|annule&p=<id>` ; le retour du navigateur n'accorde RIEN.
 - Webhook `POST /pay/webhook` (public, corps brut) : signature `t=…,v1=…` = HMAC-SHA256(secret, `${t}.${corps}`), comparaison à temps constant, fraîcheur 5 min ; invalide → 400. Valide → toujours 200.
 - Événement accordé si `checkout.session.completed` ou `async_payment_succeeded` avec `payment_status=paid`, session = `payments.stripe_session`, `amount_total` et `currency` = ceux du paiement (sinon statut `failed`). `expired` / `async_payment_failed` → statut seulement.

@@ -17,7 +17,8 @@ export async function createCheckout(o: { label: string; amountCents: number; cu
     'line_items[0][price_data][product_data][name]': o.label,
   });
   if (o.email) f.set('customer_email', o.email);
-  const r = await fetch(`${s.api}/v1/checkout/sessions`, { method: 'POST', headers: { authorization: `Bearer ${s.secret}`, 'content-type': 'application/x-www-form-urlencoded', 'idempotency-key': `pay-${o.paymentId}` }, body: f });
+  const r = await fetch(`${s.api}/v1/checkout/sessions`, { method: 'POST', headers: { authorization: `Bearer ${s.secret}`, 'content-type': 'application/x-www-form-urlencoded' }, body: f });
+  // Pas de clé d'idempotence : un seul appel par paiement, et « pay-<n°> » entrait en collision entre bases (n° repartant de 1).
   const j: any = await r.json().catch(() => ({}));
   if (!r.ok || !j.id || !j.url) fail(502, `Stripe a refusé la session : ${j?.error?.message ?? r.status}`);
   return { id: j.id as string, url: j.url as string };

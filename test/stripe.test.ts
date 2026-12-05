@@ -1,5 +1,5 @@
-import { describe, test, expect } from 'vitest';
-import { verifyWebhook, signWebhook } from '../src/lib/stripe';
+import { describe, test, expect, vi } from 'vitest';
+import { verifyWebhook, signWebhook, createCheckout } from '../src/lib/stripe';
 import { slotLimit, tierPrice } from '../src/game/shop';
 describe('Webhook Stripe : signature', () => {
   const raw = JSON.stringify({ id: 'evt_1', type: 'checkout.session.completed', data: { object: { id: 'cs_1' } } }), sec = 'whsec_test', now = 1_800_000_000;
@@ -25,4 +25,14 @@ describe('Places de personnage', () => {
     expect(tierPrice(t, 1)).toBe(300); expect(tierPrice(t, 2)).toBe(300); expect(tierPrice(t, 3)).toBe(900); expect(tierPrice(t, 7)).toBe(900); expect(tierPrice([], 1)).toBeNull();
     expect(tierPrice([{ slot: 2, price_cents: 100 }], 1)).toBeNull();
   });
+});
+
+// Les n° de paiement repartent de 1 dans chaque base (dev recréée, stack de test) alors que Stripe garde une clé
+// d'idempotence 24 h sur tout le compte : une clé « pay-<n°> » faisait refuser la session (« same parameters »).
+test('Checkout : aucune clé d\'idempotence dérivée du n° de paiement', async () => {
+  process.env.KEY_STRIPE = 'sk_test_x';
+  const f = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ id: 'cs_1', url: 'https://pay' })));
+  await createCheckout({ label: 'A', amountCents: 149, currency: 'eur', paymentId: 6, successUrl: 'https://s', cancelUrl: 'https://c' });
+  expect(JSON.stringify(f.mock.calls[0][1]?.headers)).not.toMatch(/pay-6/);
+  f.mockRestore(); delete process.env.KEY_STRIPE;
 });
