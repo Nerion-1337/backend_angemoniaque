@@ -1,0 +1,50 @@
+import { def, router, z, P } from '../../lib/route.js'; import { pool, tx, fail } from '../../lib/db.js'; import { audit } from '../../lib/audit.js';
+import { stripeCfg, stripeReady, testMode } from '../../lib/stripe.js'; import { baseUrl } from '../google.js';
+/**
+ * Admin « Boutique » (migration 71) : état de Stripe (sans jamais renvoyer une clé), cosmétiques par race et leur prix,
+ * places de personnage par palier et plafond absolu, derniers paiements.
+ */
+export const shopAdminRoutes = router();
+const Image = z.string().max(400_000, 'Image trop lourde (300 Ko max)').regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/, 'Image PNG, JPEG ou WebP attendue');
+const Cos = z.object({ kind: z.enum(['avatar', 'crest', 'look']), race: z.string().max(40).nullable().optional(), name: z.string().min(1).max(60), image: Image.nullable().optional(),
+  model: z.string().regex(/^[a-z0-9_]{1,40}$/, 'apparence inconnue').nullable().optional(), price_cents: z.number().int().min(0).max(1_000_000), active: z.boolean().optional(), sort_order: z.number().int().min(-1000).max(1000).optional() });
+const checkCos = async (b: any) => {
+  if (b.race && !(await pool.query('SELECT 1 FROM races WHERE key=$1', [b.race])).rowCount) fail(404, `Race inconnue : ${b.race}`);
+  if (b.kind === 'look' ? !b.model : !b.image) fail(400, b.kind === 'look' ? 'Apparence 3D requise' : 'Image requise');
+};
+def(shopAdminRoutes, 'get', '/admin/shop', null, async c => {
+  const s = stripeCfg();
+  return { stripe: { ready: stripeReady(), test: testMode(), publishable: !!s.publishable, secret: !!s.secret, webhookSecret: !!s.whsec }, webhookUrl: `${baseUrl(c)}/api/pay/webhook`,
+    settings: (await pool.query('SELECT max_characters, currency FROM pay_settings WHERE id=1')).rows[0],
+    tiers: (await pool.query('SELECT slot, price_cents FROM char_slot_prices ORDER BY slot')).rows,
+    cosmetics: (await pool.query(`SELECT c.*, (SELECT count(*)::int FROM cosmetic_owned o WHERE o.cosmetic_id=c.id) + (SELECT count(*)::int FROM guild_crests g WHERE g.cosmetic_id=c.id) sold
+      FROM cosmetics c ORDER BY kind, race NULLS FIRST, sort_order, id`)).rows };
+});
+def(shopAdminRoutes, 'post', '/admin/shop/cosmetics', Cos, async (c, b) => {
+  await checkCos(b);
+  const { rows: [r] } = await pool.query('INSERT INTO cosmetics(kind,race,name,image,model,price_cents,active,sort_order) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
+    [b.kind, b.race ?? null, b.name, b.kind === 'look' ? null : b.image, b.kind === 'look' ? b.model : null, b.price_cents, b.active ?? true, b.sort_order ?? 0]);
+  await audit(c, 'shop.cosmetic.create', 'cosmetic', r.id, null, { ...b, image: undefined }); return r;
+});
+def(shopAdminRoutes, 'put', '/admin/shop/cosmetics/{id}', Cos.omit({ kind: true }).partial(), async (c, b) => {
+  const { rows: [old] } = await pool.query('SELECT * FROM cosmetics WHERE id=$1', [P(c, 'id')]); if (!old) fail(404, 'Article inconnu');
+  const n = { ...old, ...Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined)) }; await checkCos(n);
+  const { rows: [r] } = await pool.query('UPDATE cosmetics SET race=$2,name=$3,image=$4,model=$5,price_cents=$6,active=$7,sort_order=$8 WHERE id=$1 RETURNING *',
+    [old.id, n.race, n.name, old.kind === 'look' ? null : n.image, old.kind === 'look' ? n.model : null, n.price_cents, n.active, n.sort_order]);
+  await audit(c, 'shop.cosmetic.update', 'cosmetic', old.id, null, { ...b, image: b.image ? '(image)' : undefined }); return r;
+});
+/** Supprimer : les acquéreurs perdent l'article (avatar / blason déjà appliqués restent affichés). Préférer « inactif » pour le retirer de la vente. */
+def(shopAdminRoutes, 'delete', '/admin/shop/cosmetics/{id}', null, async c => {
+  const r = await pool.query('DELETE FROM cosmetics WHERE id=$1', [P(c, 'id')]); if (!r.rowCount) fail(404, 'Article inconnu');
+  await audit(c, 'shop.cosmetic.delete', 'cosmetic', P(c, 'id'), null, null); return { ok: true };
+});
+def(shopAdminRoutes, 'put', '/admin/shop/slots', z.object({ maxCharacters: z.number().int().min(0).max(1000).nullable(), currency: z.string().regex(/^[a-z]{3}$/, 'Devise ISO en minuscules (eur)').optional(),
+  tiers: z.array(z.object({ slot: z.number().int().min(1).max(1000), price_cents: z.number().int().min(1).max(1_000_000) })).max(100) }), (c, b) => tx(async db => {
+  if (new Set(b.tiers.map(t => t.slot)).size !== b.tiers.length) fail(400, 'Palier en double');
+  await db.query('UPDATE pay_settings SET max_characters=$1, currency=COALESCE($2,currency) WHERE id=1', [b.maxCharacters, b.currency ?? null]);
+  await db.query('DELETE FROM char_slot_prices');
+  for (const t of b.tiers) await db.query('INSERT INTO char_slot_prices(slot,price_cents) VALUES ($1,$2)', [t.slot, t.price_cents]);
+  await audit(c, 'shop.slots', 'shop', undefined, null, b); return { ok: true };
+}));
+def(shopAdminRoutes, 'get', '/admin/shop/payments', null, async () => (await pool.query(`SELECT p.id, p.kind, p.label, p.amount_cents, p.currency, p.status, p.created_at, p.paid_at, a.email
+  FROM payments p LEFT JOIN accounts a ON a.id=p.account_id ORDER BY p.id DESC LIMIT 100`)).rows);

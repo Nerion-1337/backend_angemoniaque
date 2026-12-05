@@ -1,0 +1,76 @@
+import { def, router, z } from '../lib/route.js'; import { pool, tx, ownChar, fail } from '../lib/db.js';
+import { stripeCfg, stripeReady, createCheckout, verifyWebhook } from '../lib/stripe.js'; import { baseUrl } from './google.js';
+import { KINDS, cosmetic, usable, applyCosmetic, raceOk, slotState, grantPayment } from '../game/shop.js'; import { member } from './guilds.js';
+/**
+ * Boutique (migration 71) : avatars, blasons de guilde, apparences 3D, places de personnage.
+ * Paiement : Stripe Checkout ; l'achat n'est accordé que par `POST /pay/webhook` (signature Stripe vérifiée, montant et devise contrôlés).
+ */
+export const shop = router();
+const Kind = z.enum(KINDS);
+/** Cible d'un cosmétique : personnage (avatar, apparence) ou sa guilde (blason : Chef ou droit « manage_crest »). */
+async function target(db: any, c: any, characterId: number, kind: string) {
+  if (kind !== 'crest') return { ch: await ownChar(db, c, characterId), guildId: null as number | null };
+  const m = await member(db, c, characterId); if (!m.can('manage_crest')) fail(403, 'Réservé au Chef ou au rang autorisé à choisir le blason');
+  return { ch: m.me, guildId: m.me.guild_id as number };
+}
+def(shop, 'get', '/shop/cosmetics', null, async c => {
+  const q = c.req.query(), kind = Kind.parse(q.kind), ch = await ownChar(pool, c, Number(q.characterId));
+  const { rows } = await pool.query('SELECT id,kind,race,name,image,model,price_cents FROM cosmetics WHERE kind=$1 AND active AND (race IS NULL OR race=$2) ORDER BY sort_order, price_cents, id', [kind, ch.race]);
+  const owned = new Set((kind === 'crest'
+    ? await pool.query('SELECT cosmetic_id FROM guild_crests WHERE guild_id=$1', [ch.guild_id ?? 0])
+    : await pool.query('SELECT cosmetic_id FROM cosmetic_owned WHERE account_id=$1', [c.get('acc').sub])).rows.map((r: any) => r.cosmetic_id));
+  const current = kind === 'avatar' ? ch.avatar_id : kind === 'look' ? ch.look : (await pool.query('SELECT crest_id FROM guilds WHERE id=$1', [ch.guild_id ?? 0])).rows[0]?.crest_id ?? null;
+  const { rows: [s] } = await pool.query('SELECT currency FROM pay_settings WHERE id=1');
+  return { currency: s?.currency ?? 'eur', payable: stripeReady(), current,
+    items: rows.map((r: any) => ({ ...r, owned: r.price_cents === 0 || owned.has(r.id), current: kind === 'look' ? r.model === current : r.id === current })) };
+});
+/** Choisir un cosmétique acquis ou gratuit (null = retour au défaut). */
+def(shop, 'post', '/shop/use', z.object({ characterId: z.number(), kind: Kind, cosmeticId: z.number().nullable() }), (c, b) => tx(async db => {
+  const t = await target(db, c, b.characterId, b.kind);
+  if (b.cosmeticId == null) { await applyCosmetic(db, b.kind, null, { characterId: t.ch.id, guildId: t.guildId }); return { ok: true }; }
+  const cos = await cosmetic(db, b.cosmeticId);
+  if (cos.kind !== b.kind || !cos.active || !raceOk(cos, t.ch.race)) fail(400, 'Article indisponible pour ce personnage');
+  if (!(await usable(db, cos, c.get('acc').sub, t.guildId))) fail(402, `${cos.name} n'est pas encore acquis`);
+  await applyCosmetic(db, b.kind, cos, { characterId: t.ch.id, guildId: t.guildId }); return { ok: true };
+}));
+def(shop, 'get', '/shop/slots', null, async c => slotState(pool, c.get('acc').sub));
+def(shop, 'get', '/shop/payments', null, async c => (await pool.query('SELECT id,kind,label,amount_cents,currency,status,created_at,paid_at FROM payments WHERE account_id=$1 ORDER BY id DESC LIMIT 20', [c.get('acc').sub])).rows);
+/** Achat : cosmétique (`cosmeticId` + `characterId`) ou place de personnage (`slot: true`). Gratuit → appliqué ; sinon URL Stripe Checkout. */
+def(shop, 'post', '/shop/checkout', z.object({ characterId: z.number().optional(), cosmeticId: z.number().optional(), slot: z.boolean().optional() }), (c, b) => tx(async db => {
+  const acc = c.get('acc').sub, { rows: [s] } = await db.query('SELECT currency FROM pay_settings WHERE id=1'), currency = s?.currency ?? 'eur';
+  let row: any;
+  if (b.slot) {
+    const st = await slotState(db, acc); if (!st.next) fail(409, st.base == null ? 'Aucune limite de personnages : rien à acheter' : 'Aucune place supplémentaire en vente (plafond atteint)');
+    row = { kind: 'slot', slot: st.next.slot, label: `Place de personnage n°${(st.base ?? 0) + st.next.slot}`, amount: st.next.price_cents };
+  } else {
+    if (b.cosmeticId == null || b.characterId == null) fail(400, 'Article et personnage requis');
+    const cos = await cosmetic(db, b.cosmeticId!), t = await target(db, c, b.characterId!, cos.kind);
+    if (!cos.active || !raceOk(cos, t.ch.race)) fail(400, 'Article indisponible pour ce personnage');
+    if (await usable(db, cos, acc, t.guildId)) { await applyCosmetic(db, cos.kind, cos, { characterId: t.ch.id, guildId: t.guildId }); return { applied: true }; }   // gratuit ou déjà acquis
+    row = { kind: 'cosmetic', cosmetic_id: cos.id, character_id: t.ch.id, guild_id: t.guildId, label: `${{ avatar: 'Avatar', crest: 'Blason', look: 'Apparence' }[cos.kind as 'avatar']} « ${cos.name} »`, amount: cos.price_cents };
+  }
+  if (!stripeReady()) fail(503, 'Paiement indisponible pour le moment');
+  const { rows: [p] } = await db.query('INSERT INTO payments(account_id,kind,cosmetic_id,character_id,guild_id,slot,label,amount_cents,currency) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id',
+    [acc, row.kind, row.cosmetic_id ?? null, row.character_id ?? null, row.guild_id ?? null, row.slot ?? null, row.label, row.amount, currency]);
+  const email = (await db.query('SELECT email FROM accounts WHERE id=$1', [acc])).rows[0]?.email, base = baseUrl(c);
+  const ses = await createCheckout({ label: row.label, amountCents: row.amount, currency, paymentId: p.id, email, successUrl: `${base}/?paiement=ok&p=${p.id}`, cancelUrl: `${base}/?paiement=annule&p=${p.id}` });
+  await db.query('UPDATE payments SET stripe_session=$2 WHERE id=$1', [p.id, ses.id]);
+  return { url: ses.url, paymentId: p.id };
+}));
+/** Webhook Stripe (public, corps brut signé). Accorde l'achat payé ; expire / échoue sinon. Toujours 200 une fois la signature valide. */
+shop.post('/pay/webhook', async c => {
+  const raw = await c.req.text(), ev = verifyWebhook(raw, c.req.header('stripe-signature'), stripeCfg().whsec);
+  if (!ev) return c.json({ error: 'Signature invalide' }, 400);
+  const o = ev.data?.object ?? {}, id = Number(o.metadata?.payment_id ?? o.client_reference_id);
+  if (!Number.isInteger(id) || id <= 0 || o.object !== 'checkout.session') return c.json({ received: true });
+  await tx(async db => {
+    const { rows: [p] } = await db.query('SELECT * FROM payments WHERE id=$1 FOR UPDATE', [id]);
+    if (!p || p.stripe_session !== o.id) return;   // session inconnue ou d'un autre paiement : ignorée
+    if ((ev.type === 'checkout.session.completed' || ev.type === 'checkout.session.async_payment_succeeded') && o.payment_status === 'paid') {
+      if (Number(o.amount_total) !== p.amount_cents || String(o.currency).toLowerCase() !== p.currency) { await db.query("UPDATE payments SET status='failed' WHERE id=$1 AND status<>'paid'", [id]); return; }
+      await grantPayment(db, id);
+    } else if (ev.type === 'checkout.session.expired') await db.query("UPDATE payments SET status='expired' WHERE id=$1 AND status='pending'", [id]);
+    else if (ev.type === 'checkout.session.async_payment_failed') await db.query("UPDATE payments SET status='failed' WHERE id=$1 AND status='pending'", [id]);
+  });
+  return c.json({ received: true });
+});

@@ -1,6 +1,6 @@
 import { OpenAPIHono } from '@hono/zod-openapi'; import { def, router, z, P } from '../lib/route.js'; import { pool, tx, ownChar, posOf, fail } from '../lib/db.js'; import { summonStats } from '../game/summonGear.js'; import { attackCost } from './combat.js';
 import { statUpgradeCost, upgradeTier, multisOf } from '../game/rules.js'; import { applySpec } from '../game/divine.js'; import { spawn } from '../game/spawn.js'; import { Kit, startRank, grantKit } from '../game/startKit.js'; import { nextRank, rankUp, MODES } from '../game/rankUp.js'; import { activeMount, actor } from '../game/movement.js'; import { gearStats, maxSummons, statBreakdown } from '../game/stats.js'; import { weaponReach, attackRange } from '../game/reach.js'; import { chestLimits } from './market.js'; import { canUseDivineEnergy } from '../game/rules.js';
-import { dbRole } from '../middleware/auth.js'; import { cfgAll } from '../game/content.js'; import { evolutions, evolve, deleteCharacter } from '../game/raceEvolution.js'; import { gainXp, rankCombat } from '../game/xp.js'; import { log } from '../lib/db.js';
+import { dbRole } from '../middleware/auth.js'; import { cfgAll } from '../game/content.js'; import { evolutions, evolve, deleteCharacter } from '../game/raceEvolution.js'; import { gainXp, rankCombat } from '../game/xp.js'; import { log } from '../lib/db.js'; import { slotLimit, slotState } from '../game/shop.js';
 export const characters = router();
 /**
  * Règles de création (vérifiées côté serveur) : race existante, active et dotée d'un premier rang ;
@@ -15,7 +15,8 @@ export async function checkCreation(db: any, acc: any, race: string) {
   if (acc?.dbRole === 'admin') return r;   // rôle relu en base (jamais celui du jeton)
   const { rows: mine } = await db.query('SELECT race FROM characters WHERE account_id=$1', [acc.sub]);
   if (mine.some((m: any) => m.race !== race)) fail(400, 'Tous vos personnages partagent la même race');
-  if (r.max_per_account != null && mine.length >= r.max_per_account) fail(409, `${r.max_per_account} personnage(s) ${r.name} maximum par compte`);
+  const st = await slotState(db, acc.sub), lim = slotLimit(r.max_per_account, st.extra, st.cap);   // places achetées (migration 71), plafond absolu
+  if (lim != null && mine.length >= lim) fail(409, `${lim} personnage(s) ${r.name} maximum par compte${st.next ? ' : achetez une place supplémentaire' : ''}`);
   if (r.max_total != null && (await db.query('SELECT count(*)::int n FROM characters WHERE race=$1', [race])).rows[0].n >= r.max_total) fail(409, `Population maximale atteinte pour la race ${r.name}`);
   return r;
 }
@@ -23,7 +24,7 @@ export async function checkCreation(db: any, acc: any, race: string) {
 def(characters, 'get', '/characters/races', null, async c => {
   const acc = c.get('acc'), admin = (await dbRole(c)) === 'admin';
   const { rows: mine } = await pool.query('SELECT race FROM characters WHERE account_id=$1', [acc.sub]);
-  const locked = admin ? null : mine[0]?.race ?? null;
+  const locked = admin ? null : mine[0]?.race ?? null, st = await slotState(pool, acc.sub);
   const { rows } = await pool.query(`SELECT r.key, r.name, r.color, r.max_per_account, r.max_total, r.selectable,
       (SELECT count(*)::int FROM characters ch WHERE ch.race=r.key) population,
       EXISTS (SELECT 1 FROM specializations s WHERE s.race=r.key) has_rank
@@ -32,10 +33,10 @@ def(characters, 'get', '/characters/races', null, async c => {
     const reason = !r.has_rank ? 'Pas encore de rang' : admin ? null
       : r.selectable === false ? 'Accessible par transformation seulement'
       : locked && locked !== r.key ? 'Une seule race par compte'
-      : r.max_per_account != null && mine.length >= r.max_per_account ? `${r.max_per_account} personnage(s) maximum`
+      : slotLimit(r.max_per_account, st.extra, st.cap) != null && mine.length >= slotLimit(r.max_per_account, st.extra, st.cap)! ? `${slotLimit(r.max_per_account, st.extra, st.cap)} personnage(s) maximum`
       : r.max_total != null && r.population >= r.max_total ? 'Population maximale atteinte' : null;
-    return { key: r.key, name: r.name, color: r.color, max: admin ? null : r.max_per_account, allowed: !reason, reason };
-  }) };
+    return { key: r.key, name: r.name, color: r.color, max: admin ? null : slotLimit(r.max_per_account, st.extra, st.cap), allowed: !reason, reason };
+  }), slots: admin ? null : st };
 });
 def(characters, 'get', '/characters', null, async c => (await pool.query('SELECT c.id,c.pseudo,c.race,p.map_id,p.coord_x x,p.coord_y y FROM characters c LEFT JOIN positions p ON p.character_id=c.id WHERE c.account_id=$1 ORDER BY c.id', [c.get('acc').sub])).rows);
 def(characters, 'post', '/characters', z.object({ pseudo: z.string().min(3, '3 caractères minimum').max(20, '20 caractères maximum').regex(/^[\p{L}0-9_-]+$/u, 'lettres, chiffres, _ et - uniquement'), race: z.string().max(40) }), (c, b) => tx(async db => {
@@ -75,7 +76,7 @@ def(characters, 'get', '/characters/{id}', null, (c) => tx(async db => {
   await db.query('UPDATE accounts SET last_character_id=$2 WHERE id=$1 AND last_character_id IS DISTINCT FROM $2', [ch.account_id, ch.id]);   // dernier personnage joué (forum, migration 67)
   const g = await gearStats(db, ch); const au: any = a.aura ?? (await actor(db, { ...ch, controlled_summon_id: null })).aura ?? {};   // auras des structures où se tient le héros
   const st = { ...g, armor: g.armor + (au.armor ?? 0), magicArmor: g.magicArmor + (au.magicArmor ?? 0), strength: g.strength + (au.strength ?? 0), agility: g.agility + (au.agility ?? 0) };
-  const { rows: [s] } = await db.query('SELECT name rank_name,current_rank FROM specializations WHERE id=$1', [ch.specialization_id]);
+  const { rows: [s] } = await db.query('SELECT s.name rank_name,s.current_rank,COALESCE(s.look,r.look) default_look FROM specializations s LEFT JOIN races r ON r.key=s.race WHERE s.id=$1', [ch.specialization_id]);
   const rc = await rankCombat(db, ch.id); Object.assign(s, { train_energy: rc.train_energy, train_xp: rc.train_xp });   // rang, sinon valeur générale
   const { rows: [m] } = await db.query('SELECT width,height FROM maps WHERE id=$1', [a.mp.map_id]); const { rows: [hp] } = await db.query('SELECT * FROM positions WHERE character_id=$1', [ch.id]);
   // Invocations : position (aucune si montée), montable / montée, allure et déplacement de leur type (migration 43).
@@ -123,9 +124,7 @@ def(characters, 'post', '/characters/{id}/upgrade/{stat}', null, (c) => tx(async
   await db.query(`UPDATE characters SET xp=xp-$2, ${stat}=${stat}+1${pool_}, upgrades=jsonb_set(upgrades,$3,$4::jsonb) WHERE id=$1`, [ch.id, cost, `{${stat}}`, String(bought + 1)]);
   return { ok: true, cost };
 }));
-def(characters, 'post', '/characters/{id}/portrait', z.object({ data: z.string().max(200_000) }), (c, b) => tx(async db => {
-  const ch = await ownChar(db, c, P(c, 'id')); await db.query('UPDATE characters SET portrait=$2 WHERE id=$1', [ch.id, b.data]); return { ok: true };
-}));
+// Avatar : choisi dans la boutique (/shop/use, /shop/checkout), plus de téléversement (migration 71).
 def(characters, 'get', '/characters/{id}/history', null, (c) => tx(async db => {
   const ch = await ownChar(db, c, P(c, 'id')); return (await db.query('SELECT action,created_at FROM history_action WHERE character_id=$1 ORDER BY id DESC LIMIT 100', [ch.id])).rows;
 }));

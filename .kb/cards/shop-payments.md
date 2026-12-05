@@ -1,0 +1,52 @@
+---
+title: Options payantes (Stripe Checkout + webhook signé) : cosmétiques, places de personnage, admin Boutique
+slug: shop-payments
+status: done
+updated: 2026-12-05
+files:
+  - src/lib/stripe.ts
+  - src/game/shop.ts
+  - src/routes/shop.ts
+  - src/routes/admin/shop.ts
+symbols:
+  - src/lib/stripe.ts:createCheckout
+  - src/lib/stripe.ts:verifyWebhook
+  - src/lib/stripe.ts:signWebhook
+  - src/game/shop.ts:grantPayment
+  - src/game/shop.ts:applyCosmetic
+  - src/game/shop.ts:usable
+  - src/game/shop.ts:slotState
+  - src/game/shop.ts:slotLimit
+  - src/game/shop.ts:tierPrice
+tests:
+  - test/stripe.test.ts
+  - test/integration/shop.test.ts
+---
+## Purpose
+Ce qui est payant (migrations 71, 72) : avatars et blasons de guilde (images importées en admin, par race), apparences 3D du
+personnage (clé du catalogue du front), places de personnage au-delà de la limite de la race. Paiement par Stripe Checkout,
+accordé UNIQUEMENT par le webhook signé.
+
+## Business rules
+- Variables d'environnement : `ID_STRIPE` (clé publiable, info), `KEY_STRIPE` (clé secrète ; `sk_test_` = mode test), `STRIPE_ENDPOINT_SECRET` (secret du webhook). Aucune n'est jamais renvoyée par l'API (`GET /admin/shop` dit seulement présent / absent).
+- Sans `KEY_STRIPE` + `STRIPE_ENDPOINT_SECRET` : `payable=false`, achat payant → 503 ; les articles gratuits restent utilisables.
+- Stripe sans SDK : `POST {STRIPE_API|https://api.stripe.com}/v1/checkout/sessions` (form-encoded, `Idempotency-Key: pay-<id>`), montant et devise venant de la base, `metadata[payment_id]` + `client_reference_id`, `customer_email` = email du compte.
+- URL de retour : `baseUrl(c)` (PUBLIC_URL sinon en-têtes du proxy) + `/?paiement=ok|annule&p=<id>` ; le retour du navigateur n'accorde RIEN.
+- Webhook `POST /pay/webhook` (public, corps brut) : signature `t=…,v1=…` = HMAC-SHA256(secret, `${t}.${corps}`), comparaison à temps constant, fraîcheur 5 min ; invalide → 400. Valide → toujours 200.
+- Événement accordé si `checkout.session.completed` ou `async_payment_succeeded` avec `payment_status=paid`, session = `payments.stripe_session`, `amount_total` et `currency` = ceux du paiement (sinon statut `failed`). `expired` / `async_payment_failed` → statut seulement.
+- `grantPayment` idempotent : seul le passage pending|expired|failed → paid accorde (rejeu sans effet ; paiement tardif d'une session expirée accordé).
+- Accord : place → `accounts.extra_slots = GREATEST(extra_slots, slot)` ; cosmétique → `cosmetic_owned` (compte) ou `guild_crests` (blason, guilde) PUIS appliqué d'office au personnage / à la guilde de l'achat.
+- Utilisable = prix 0 OU acquis (compte ; guilde pour un blason). Article d'une autre race → 400 ; non acquis → 402 ; déjà acquis à l'achat → appliqué sans paiement (`{ applied: true }`).
+- Appliquer : avatar → `characters.avatar_id` + copie de l'image dans `portrait` (servie par /ranking/portrait) ; apparence → `characters.look` ; blason → `guilds.crest_id` + copie dans `logo`. `cosmeticId: null` = retour au défaut.
+- Blason : Chef ou rang avec le droit `manage_crest` (guilds.ts) ; hors guilde → 403.
+- Places : limite = `races.max_per_account` + `extra_slots`, bornée par `pay_settings.max_characters` mais jamais sous la base (`slotLimit`) ; base NULL = illimité, rien à vendre. Prix de la n-ième place = palier n sinon dernier palier < n (`tierPrice`) ; aucun palier → rien à vendre (409). Plafond atteint → `next=null`. Le trigger SQL `chk_char_limit` applique la même règle.
+- Admin `/admin/shop*` : statut, cosmétiques (image data URL png/jpeg/webp ≤ 300 Ko, apparence = clé `^[a-z0-9_]{1,40}$`, race existante ou null), paliers (sans doublon) + plafond + devise, 100 derniers paiements. Suppression d'un article : les acquéreurs le perdent (préférer inactif).
+- Limite de débit : `POST /shop/checkout` 20 / 10 min par compte.
+
+## Gotchas
+- Le webhook est exempté de l'authentification (`middleware/auth.ts`) : ne jamais y faire confiance sans `verifyWebhook`.
+- `payments.stripe_session` est posé après la création de la session, dans la même transaction.
+- Le back doit pouvoir joindre api.stripe.com : impossible dans la stack de test (réseau interne) → tests avec `fetch` simulé ; essai réel via la stack dev + ngrok (infra).
+
+## Tests
+`test/stripe.test.ts` (signature : valide, corps modifié, mauvais secret, trop vieille, plusieurs v1 ; `slotLimit`, `tierPrice`) ; `test/integration/shop.test.ts` (admin sans fuite de clé, validations, liste par race, 402 avant paiement, session au montant serveur, webhook : mauvais secret 400, montant falsifié, autre session, unpaid, accord + rejeu idempotent, application d'office, expiré puis payé, apparence visible sur la carte ; places : paliers, achat, plafond, limite de création).

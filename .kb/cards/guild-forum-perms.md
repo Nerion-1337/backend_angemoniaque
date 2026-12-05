@@ -16,6 +16,7 @@ Droits du forum de guilde par rang : lecture (`visible_ranks`) et écriture (`wr
 avec héritage sujet ← catégorie, filtrage des listes, refus des écritures sans droit, compteurs de non-lus.
 
 ## Business rules
+- (migration 71) Droit de rang `manage_crest` : choisir / acheter le blason de la guilde (Chef toujours) ; `/guilds/presentation` ne prend plus de `logo`.
 - (2026-12-04) GET /guilds/{c} : chaque sujet expose `author_race`, `posts`, `created_at` (1er message), `last_at`, `last_author` (cartes au style du forum global ; catégorie : totaux calculés par le front).
 - (2026-12-04) GET /guilds/topics/{c}/{t} : chaque message expose aussi `race`, `game_rank`, `game_rank_name` de l'auteur (carte de message au style du forum global).
 - Catégorie : lecture vide à la création → `[rang du Chef]` ; écriture omise → égale à la lecture (« qui voit écrit ») ; écriture `[]` = personne sauf le Chef.

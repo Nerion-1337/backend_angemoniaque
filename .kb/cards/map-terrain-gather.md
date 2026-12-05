@@ -2,7 +2,7 @@
 title: Procedural map & terrain: resources, movement rules, spawn, map/action routes
 slug: map-terrain-gather
 status: done
-updated: 2026-12-04
+updated: 2026-12-05
 files:
   - src/game/terrain.ts
   - src/game/humanMap.ts
@@ -50,6 +50,7 @@ un coût, une ressource récoltable et un drapeau de brûlure. Règles de dépla
 et API des cartes (`/map/*`) et actions (`/actions/*`). Le front en garde un miroir identique.
 
 ## Business rules
+- (migration 71) Entité personnage de la carte : `look` = `characters.look`, sinon apparence du rang, sinon de la race (rendu 3D du front).
 - (2026-12-04) /map/{m}/cell?details=1 (« Plus d'informations », `details`) : joueur → équipement visible ; monstre → état, rang, équipement (le sien et celui de son prototype), personnage lié ; invocation → état, maître, équipement (propre + type) ; structure → état (sauf invulnérable), rareté, armures, zones, propriétaire. Personne : pseudo, race, rang (palier), guilde.
 - Types de case : plain, forest, mountain, arid, snow, ether, volcano, shallow, deep. Coût d'un pas = coût du type DANS CE MONDE (admin « Cases », card `tile-types`), défaut `KIND_COST` (1, 2, 3, 2, 3, 3, 3, 4, 99).
 - Coût réel (`stepCost`) : volant (invocation montée, ou créature contrôlée dont le type a la locomotion `air`, `summonLoco`) = 1 partout ; aquatique = 1 sur l'eau ; terre ferme impossible si l'invocation montée n'est pas terrestre (combinaisons, card `summon-ride`) ; à pied / monture terrestre = coût de la case, eau profonde impossible.

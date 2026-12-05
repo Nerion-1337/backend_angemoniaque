@@ -2,7 +2,7 @@
 title: Races (apparition, limites, équipement de départ, races libres, admin sans limite) et horloge du monde persistante
 slug: races-spawn-clock
 status: done
-updated: 2026-11-26
+updated: 2026-12-05
 files:
   - src/game/clock.ts
   - src/routes/characters.ts
@@ -29,6 +29,7 @@ Races : zone d'apparition, limites de personnages, équipement de départ et rac
 Horloge du monde persistante : le temps de jeu avance même serveur arrêté.
 
 ## Business rules
+- (migration 71) Limite par compte = `max_per_account` + places achetées (`accounts.extra_slots`), bornée par `pay_settings.max_characters` sans descendre sous la base ; `/characters/races` renvoie `max` effectif et `slots` (card `shop-payments`).
 - Horloge : un tick horaire par heure PLEINE écoulée depuis `game_clock.last_tick_at`, rattrapé au démarrage puis chaque minute ; l'horloge avance d'1 h après chaque tick (le reste < 1 h est conservé).
 - Un tick en échec arrête le rattrapage sans compter cette heure ; au-delà de 30 jours d'arrêt, seules les 30 dernières journées sont rejouées.
 - Un verrou Postgres sérialise le rattrapage : jamais deux instances en même temps, jamais une heure comptée deux fois.
