@@ -2,7 +2,7 @@
 title: Zone et portée des structures — effets par sorts liés (continu / après activation), portée choisie par le propriétaire, portails reliés
 slug: struct-zone
 status: done
-updated: 2026-12-04
+updated: 2026-12-05
 files:
   - src/routes/market.ts
   - src/routes/guilds.ts
@@ -37,6 +37,7 @@ tests:
 Migration 61 (2026-12-04) : plus de bonus généraux sur les structures ; tout effet passe par des sorts liés, appliqués à tous les personnages de la zone selon la portée choisie par le propriétaire.
 
 ## Business rules
+- (2026-12-04) GET /buildings/{id}/state : `shields` (nom, énergie, max, régénération /h, `left_s`, null = sans fin ; `shieldsOf`) seulement pour qui peut interagir (`can_interact`).
 - (migration 68) Deux coffres par personnage : capitale de race (`chest_size`, `chest_gold`, `chest_resources`, objets `chest_kind='race'`) et capitale de guilde (`guild_chest_*`, `chest_kind='guild'`). `atCapital(db, ch, place?)` renvoie la capitale à portée (`place` = celle ouverte par le joueur, envoyé par le front ; sinon la race d'abord). Chaque route du coffre et du marché prend `place`. Réglages du coffre de guilde : `data` de la capitale de CETTE guilde. Le propriétaire qui quitte la guilde verse son coffre DE GUILDE au Chef ; son coffre de race n'est jamais touché.
 - (migration 68) Marché : `market_listings.guild_id` NULL = toute la race ; sinon réservé à cette guilde, déposé seulement à la capitale de guilde (`guildOnly`, 409 ailleurs). Visibles / achetables : celles de la race, plus à la capitale de guilde celles de sa guilde (404 sinon).
 - (2026-12-04) Bouclier d'une structure : un sort lié avec `shield` protège LA STRUCTURE (jamais sa zone). En continu : posé au tick s'il manque (`keepShield`, jamais rechargé par le sort : sa régénération le fait ; brisé sans régénération, il revient l'heure suivante). Après activation : posé / renouvelé sur elle à chaque activation. Les autres effets du sort gardent la zone.

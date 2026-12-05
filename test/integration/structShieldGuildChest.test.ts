@@ -43,6 +43,8 @@ describe.skipIf(!process.env.DATABASE_URL)('Boucliers de structure, coffre de gu
     const mine = await tower(T.c, T.at.x + 1, T.at.y);
     const r = await call('/spells/cast', { characterId: T.c, spellId: sh, x: T.at.x + 1, y: T.at.y }, T.tk); expect(r.status, JSON.stringify(r.j)).toBe(200);
     expect((await shieldOf('building', mine))[0]).toMatchObject({ energy: 30, energy_max: 30 });
+    // sa fenêtre (propriétaire) : état, régénération, durée du bouclier
+    const stt = (await call(`/buildings/${mine}/state/${T.c}`, undefined, T.tk)).j; expect(stt.shields?.[0], JSON.stringify(stt).slice(0, 200)).toMatchObject({ name: `Rempart${s}`, energy: 30, energy_max: 30, regen_per_h: 0 }); expect(stt.shields[0].left_s).toBeGreaterThan(3000);
     // la structure encaisse par son bouclier d'abord
     const { applyDamage, loadTarget } = await import('../../src/game/combatlib');
     const { rows: [p] } = await pool.query('SELECT * FROM positions WHERE building_id=$1', [mine]);

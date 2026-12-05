@@ -33,3 +33,7 @@ export async function keepShield(db: any, buildingId: number, spellId: number, m
 export const shieldsBuilding = (affects: string, caster: { id: number; race?: string; guild_id?: number | null }, b: { owner_id?: number | null; orace?: string | null; oguild?: number | null; data?: any }) =>
   affects === 'all' || (affects === 'allies' && (b.owner_id === caster.id || (caster.guild_id != null && (b.oguild === caster.guild_id || Number(b.data?.guild_id) === caster.guild_id))
     || (b.owner_id != null ? b.orace === caster.race : b.data?.race === caster.race)));
+/** Boucliers en cours d'une cible (nom du sort, énergie, max, régénération /h, `left_s` ; null = sans fin) : barre du haut, fenêtre de structure. */
+export const shieldsOf = async (db: any, kind: string, id: number) => (await db.query(`SELECT COALESCE(s.name, 'Bouclier') name, sh.energy, sh.energy_max, sh.regen_per_h,
+    CASE WHEN sh.until IS NULL THEN NULL ELSE GREATEST(0, EXTRACT(EPOCH FROM sh.until - now()))::int END left_s
+  FROM shields sh LEFT JOIN spells s ON s.id=sh.spell_id WHERE sh.target_kind=$1 AND sh.target_id=$2 AND (sh.until IS NULL OR sh.until > now()) ORDER BY sh.until NULLS LAST, sh.id`, [kind, id])).rows;

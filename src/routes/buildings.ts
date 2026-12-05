@@ -59,6 +59,7 @@ def(buildings, 'get', '/buildings/{id}/state/{characterId}', null, c => tx(async
     const all = await doors(db), d = all.find((x: any) => x.id === bd.id), face = bd.realm === 'dead' || bd.realm == null ? [] : facing(all, d);
     Object.assign(out, { door: true, facing: face.map(pubDoor), can_cross: bd.realm === 'dead' || bd.realm == null || face.some((f: any) => f.open) });
   }
+  if (out.can_interact) out.shields = await (await import('../game/shields.js')).shieldsOf(db, 'building', bd.id);   // bouclier : état, régénération, durée (qui peut interagir)
   return out;
 }));
 /**

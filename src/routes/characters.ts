@@ -94,8 +94,7 @@ def(characters, 'get', '/characters/{id}', null, (c) => tx(async db => {
     dots: (await db.query(`SELECT COALESCE(s.name, 'Prix d''un sort ou d''un objet') name, d.damage_per_h, d.heal_per_h, GREATEST(0, EXTRACT(EPOCH FROM d.until - now()))::int left_s
       FROM spell_dots d LEFT JOIN spells s ON s.id=d.spell_id WHERE d.target_kind=$1 AND d.target_id=$2 AND d.until > now() ORDER BY d.until`, [sm ? 'summon' : 'character', sm ? sm.id : ch.id])).rows,
     // boucliers sur l'acteur (2026-12-04) : énergie, régénération, temps restant (null = sans fin)
-    shields: (await db.query(`SELECT COALESCE(s.name, 'Bouclier') name, sh.energy, sh.energy_max, sh.regen_per_h, CASE WHEN sh.until IS NULL THEN NULL ELSE GREATEST(0, EXTRACT(EPOCH FROM sh.until - now()))::int END left_s
-      FROM shields sh LEFT JOIN spells s ON s.id=sh.spell_id WHERE sh.target_kind=$1 AND sh.target_id=$2 AND (sh.until IS NULL OR sh.until > now()) ORDER BY sh.until NULLS LAST, sh.id`, [sm ? 'summon' : 'character', sm ? sm.id : ch.id])).rows,
+    shields: await (await import('../game/shields.js')).shieldsOf(db, sm ? 'summon' : 'character', sm ? sm.id : ch.id),
     hourly: await (await import('./tick.js')).hourlyGains(db, ch.id),   // gains par heure (XP, or) et leur détail
     weapon: w, attack_cost: await attackCost(db, ch, a), attack_range: sm ? a.range : attackRange(a.range, w),
     breakdown: await statBreakdown(db, ch, st, sm ? await actor(db, { ...ch, controlled_summon_id: null }) : a, mount) };

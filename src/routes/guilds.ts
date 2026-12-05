@@ -58,7 +58,12 @@ def(guilds, 'get', '/guilds/{characterId}', null, c => tx(async db => {
   const m = await member(db, c, P(c, 'characterId')), gid = m.me.guild_id; const { rows: [g] } = await db.query('SELECT id,name,tag,logo,mantra,description,default_rank_id FROM guilds WHERE id=$1', [gid]);
   const vis = (r: any) => m.leader || (r.visible_ranks ?? []).includes(m.rank.name);
   const folders = (await db.query('SELECT id,name,description,visible_ranks,write_ranks FROM guild_folders WHERE guild_id=$1 ORDER BY sort_order,id', [gid])).rows.filter(vis);
-  for (const f of folders) f.topics = (await db.query('SELECT t.id,t.title,t.description,t.visible_ranks,t.write_ranks,t.author_id,ch.pseudo author FROM guild_topics t LEFT JOIN characters ch ON ch.id=t.author_id WHERE t.folder_id=$1 ORDER BY t.sort_order,t.id', [f.id])).rows.filter(t => m.leader || effRead(t, f).includes(m.rank.name));
+  for (const f of folders) f.topics = (await db.query(`SELECT t.id,t.title,t.description,t.visible_ranks,t.write_ranks,t.author_id,ch.pseudo author,ch.race author_race,
+      st.posts, st.created_at, st.last_at, lp.pseudo last_author   -- carte au style du forum global (réponses, dernier message)
+    FROM guild_topics t LEFT JOIN characters ch ON ch.id=t.author_id
+    LEFT JOIN LATERAL (SELECT count(*)::int posts, min(p.created_at) created_at, max(p.created_at) last_at, max(p.id) last_id FROM guild_posts p WHERE p.topic_id=t.id) st ON true
+    LEFT JOIN guild_posts lpp ON lpp.id=st.last_id LEFT JOIN characters lp ON lp.id=lpp.author_id
+    WHERE t.folder_id=$1 ORDER BY t.sort_order,t.id`, [f.id])).rows.filter(t => m.leader || effRead(t, f).includes(m.rank.name));
   // Messages non lus (niveaux sujet + cumul catégorie) ; seuls les sujets visibles comptent.
   const visT = new Set(folders.flatMap(f => (f.topics ?? []).map((t: any) => t.id)));
   const unread: any = { topics: {}, folders: {} };
