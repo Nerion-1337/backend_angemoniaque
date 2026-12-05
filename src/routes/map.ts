@@ -1,5 +1,5 @@
 import { def, router, P } from '../lib/route.js'; import { pool, tx, fail } from '../lib/db.js'; import { cfgAll } from '../game/content.js'; import { terrain } from '../game/terrain.js'; import { zoneAt } from '../game/gates.js'; import { getPublicHealthState } from '../game/rules.js'; import { shieldState } from '../game/shields.js';
-import { loadTiles, tilePublic, TILE_KINDS } from '../game/tileTypes.js'; import { depositAt, depositPublic } from '../game/deposits.js'; import { harvestNeeds, harvestMissing } from '../game/harvest.js'; import { ownChar } from '../lib/db.js';
+import { loadTiles, tilePublic, TILE_KINDS } from '../game/tileTypes.js'; import { depositAt, depositPublic } from '../game/deposits.js'; import { harvestNeeds, harvestMissing } from '../game/harvest.js'; import { ownChar } from '../lib/db.js'; import { cellStock, cellStockPublic } from '../game/cellStock.js';
 export const mapRoutes = router();
 const SEL = `SELECT p.coord_x x,p.coord_y y, p.air, CASE WHEN p.character_id IS NOT NULL THEN 'character' WHEN p.monsters_id IS NOT NULL THEN 'monster' WHEN p.summon_id IS NOT NULL THEN 'summon' WHEN p.building_id IS NOT NULL THEN 'building' ELSE 'item' END kind,
   COALESCE(ch.pseudo,mo.name,sm.name,b.name) name, ch.race, ch.id char_id, mo.id monster_id, sm.id summon_id, b.id building_id, b.kind building_kind, b.model building_model, b.icon building_icon, b.data->>'race' building_race, b.invulnerable, b.occupiable building_occupiable, CASE WHEN (b.data->>'guildCapital')::boolean THEN (b.data->>'guild_id')::int END building_guild, b.owner_id building_owner, bo.race building_owner_race,
@@ -55,7 +55,7 @@ def(mapRoutes, 'get', '/map/{mapId}/cell', null, async c => {
   if (q.details) for (const e of all) Object.assign(e, await details(e));
   await loadTiles(); const t = terrain(x, y, P(c, 'mapId'));
   const dep = await depositAt(pool, P(c, 'mapId'), x, y);
-  return { x, y, terrain: t, tile: tilePublic(P(c, 'mapId'), t.kind), deposit: depositPublic(dep), harvestNeeds: await harvestNeeds(pool, dep?.resource ?? t.resourceId),
+  return { x, y, terrain: t, tile: tilePublic(P(c, 'mapId'), t.kind), deposit: depositPublic(dep), cellStock: dep ? null : cellStockPublic(await cellStock(pool, P(c, 'mapId'), x, y, t.resourceId)), harvestNeeds: await harvestNeeds(pool, dep?.resource ?? t.resourceId),
     harvestMissing: q.characterId ? await harvestMissing(pool, await ownChar(pool, c, Number(q.characterId)), dep?.resource ?? t.resourceId) : undefined, peace: await zoneAt(pool, 'peace_radius', P(c, 'mapId'), x, y), entity: out, entities: all,
     ground: (await pool.query('SELECT i.id item_id, i.name, i.rarity, count(*)::int n FROM positions p JOIN items i ON i.id=p.item_id WHERE p.map_id=$1 AND p.coord_x=$2 AND p.coord_y=$3 GROUP BY i.id ORDER BY i.name', [P(c, 'mapId'), x, y])).rows };   // objets au sol (équipement d'une invocation morte)
 });

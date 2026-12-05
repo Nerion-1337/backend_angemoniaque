@@ -2,14 +2,17 @@
 title: Secteurs de ressources (parts %, type de case, stock) et conditions de récolte (objets / sort)
 slug: deposits
 status: done
-updated: 2026-11-25
+updated: 2026-12-05
 files:
+  - src/game/cellStock.ts
   - src/game/deposits.ts
   - src/routes/admin/deposits.ts
   - src/routes/actions.ts
   - src/game/harvest.ts
   - src/routes/map.ts
 symbols:
+  - src/game/cellStock.ts:cellStock
+  - src/game/cellStock.ts:takeCell
   - src/game/deposits.ts:depositAt
   - src/game/deposits.ts:pickShare
   - src/game/deposits.ts:cellRoll
@@ -19,6 +22,7 @@ symbols:
   - src/game/harvest.ts:checkHarvest
   - src/game/harvest.ts:harvestNeeds
 tests:
+  - test/integration/cellStock.test.ts
   - test/deposits.test.ts
   - test/integration/deposits.test.ts
 ---
@@ -27,6 +31,9 @@ Secteurs de ressources placés en admin : une zone d'un monde qui contient une o
 part de cases, un type de case éventuel et son propre stock (vidé à la récolte, régénéré chaque heure).
 
 ## Business rules
+- Stock PAR CASE du terrain naturel (migration 70, `game/cellStock.ts`) : `resource_rules.cell_stock` (NULL = illimité, défaut) et `cell_regen_per_h` ; une case jamais récoltée est pleine ; régénération calculée à la lecture (`amount` fractionnaire + heures × repousse, bornée au max), pas de tick. Ne s'applique PAS aux secteurs (ils ont leur stock).
+- Récolte sur case naturelle limitée : case vide → 409 « Case épuisée » AVANT tout trajet ; sinon -1 après la récolte, `left` renvoyé ; `/map/{id}/cell` expose `cellStock` { left, max, regenPerH } (null = illimité ou case de secteur).
+- Admin `PUT /admin/content/resource-cell/{resource}` { cellStock: 1..1e6 | null, regenPerH: 0..1e6 } ; ressource inconnue → 404 ; GET resource-rules renvoie `cell_stock`, `cell_regen_per_h`.
 - Secteur = rectangle dans les bornes du monde (400 sinon), nom, actif ; au moins une ressource, chacune du catalogue (404 sinon), sans doublon (400).
 - Chaque ressource : part des cases `percent` (1–100), type de case `kind` optionnel (ex. bois → forest), stock / maximum, régénération par heure, quantité par récolte.
 - Somme des parts ≤ 100 % POUR CHAQUE type de case (une ressource sans type compte sur tous) ; sinon 400 « Parts supérieures à 100 % : forêt 110 % ».

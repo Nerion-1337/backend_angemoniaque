@@ -85,6 +85,15 @@ def(depositRoutes, 'put', '/admin/content/resource-rules/{resource}', Activation
   return { resource: res, harvest: b };
 });
 
+/** Stock par case du terrain naturel (migration 70) : `cellStock` null = illimité (défaut) ; `regenPerH` = quantité regagnée par heure. */
+def(depositRoutes, 'put', '/admin/content/resource-cell/{resource}', z.object({ cellStock: z.number().int().min(1).max(1000000).nullable(), regenPerH: z.number().int().min(0).max(1000000) }), async (c, b) => {
+  const res = c.req.param('resource');
+  if (!resourceExists(res)) fail(404, `Ressource inconnue : ${res}`);
+  await pool.query('INSERT INTO resource_rules(resource,cell_stock,cell_regen_per_h) VALUES ($1,$2,$3) ON CONFLICT (resource) DO UPDATE SET cell_stock=EXCLUDED.cell_stock, cell_regen_per_h=EXCLUDED.cell_regen_per_h', [res, b.cellStock, b.regenPerH]);
+  await bumpContent(); await audit(c, 'resource.cell', 'resource', undefined, null, { resource: res, ...b });
+  return { resource: res, cell_stock: b.cellStock, cell_regen_per_h: b.regenPerH };
+});
+
 /** Quantité d'une ressource par emplacement du sac et du coffre (migration 33, défaut 20). */
 def(depositRoutes, 'put', '/admin/content/resource-stack/{resource}', z.object({ stackMax: z.number().int().min(1).max(100000) }), async (c, b) => {
   const res = c.req.param('resource');
