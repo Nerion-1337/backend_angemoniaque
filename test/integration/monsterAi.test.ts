@@ -53,7 +53,9 @@ describe.skipIf(!process.env.DATABASE_URL)('IA des monstres', () => {
   test('hors aggro sans l\'avoir attaqué : ignoré ; attaquant : poursuivi dans la zone de combat, oublié au-delà', async () => {
     await put(T.b, 3, 0); await tick(); expect(await mpos()).toEqual(T.at);   // 3 > aggro 2
     await put(T.b, 1, 0); expect((await call('/combat/attack', { characterId: T.b, targetMonsterId: T.m }, T.btk)).status).toBe(200);
+    const e0 = (await pool.query('SELECT energy_current e FROM monsters WHERE id=$1', [T.m])).rows[0].e;
     await put(T.b, 4, 0); await tick(); expect(await mpos()).toEqual({ x: T.at.x + 1, y: T.at.y });   // poursuite
+    expect((await pool.query('SELECT energy_current e FROM monsters WHERE id=$1', [T.m])).rows[0].e).toBeLessThan(e0);   // le pas coûte de l'énergie, comme pour un joueur
     await put(T.b, 6, 0); await tick();   // sorti de la zone de combat (4) : menace oubliée, retour
     expect((await pool.query('SELECT 1 FROM monster_threats WHERE monster_id=$1', [T.m])).rowCount).toBe(0);
     expect(await mpos()).toEqual(T.at);

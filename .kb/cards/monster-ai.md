@@ -10,6 +10,7 @@ files:
   - src/routes/admin/monsters.ts
   - src/routes/admin/bestiary.ts
   - src/index.ts
+  - src/game/structZone.ts
 symbols:
   - src/game/monsterAi.ts:decide
   - src/game/monsterAi.ts:perceive
@@ -32,7 +33,7 @@ perceive (base → observation) → decide (pur) → act (base). `decide` est la
 - Cible : rang le plus faible (`specializations.current_rank`), puis état public le plus mauvais, puis le plus proche ; prioritaire hors d'atteinte et pas de pas possible → il frappe qui il peut.
 - Observation : le monstre connaît exactement SES caractéristiques et leur état ; d'un ennemi seulement rang, état de forme PUBLIC (`getPublicHealthState`), position, « m'a attaqué », « à portée » — jamais ses PV (`toEnemy`).
 - Fuite : vie ≤ fleeHp % (0 = jamais) → pas qui éloigne le plus de l'ennemi le plus proche, sans quitter la zone de fuite ; acculé : se défend si un ennemi est à portée, sinon reste.
-- Poursuite : pas vers la cible sans quitter la zone de combat. Sans ennemi : retour pas à pas au point d'attache. Un pas = 1 case (8 voisines), couche du monstre, terrain selon `locomotion` (terrestre : ni eau ni volcan ; aquatique : eau ; volant : tout), jamais hors carte.
+- Poursuite : pas vers la cible sans quitter la zone de combat. Sans ennemi : retour pas à pas au point d'attache. Un pas = 1 case (8 voisines), couche du monstre, jamais hors carte, MÊMES RÈGLES qu'un joueur : coût `stepCost` (type de case du monde, volant 1 partout, aquatique 1 sur l'eau, eau profonde interdite à pied), énergie divine des cases spéciales ; case non payable = pas impossible ; effets d'entrée des zones de structure (`zoneEntry(…, 'monster')`, migration 75). Comme une invocation, pas de brûlure du volcan.
 - Attaque par défaut (en attendant les sorts) : coûte l'énergie d'une attaque de joueur — `energy_cost` de l'arme portée (main principale d'abord, la sienne ou celle du type), sinon 5 —, payée même esquivée ; énergie insuffisante → pas d'attaque (il reste à côté ou s'approche) ; l'équilibrage passe par `energy_max` / `recovery` du type (régénération horaire) ; toucher = `hitChanceOn(agilité)` ; dégâts = arme portée (la sienne ou celle du type) × (Force − Force requise), sinon Force (≥ 1) ; − armure ; portée `range` (distance 3D) ; refusée en zone de paix (monstre ou cible) et selon les modes d'attaque (`range` > 1 = distance, sinon corps à corps).
 - Coup reçu : journal « Attaqué par … », événement `combat` public, sorts `on_struck` des objets portés ; mort = `die()` sans tueur (objets divins libérés). Pas d'XP d'esquive contre un monstre.
 - N'agissent pas : monstre mort / en attente de réincarnation, lié à un personnage (`character_monster`), invocations (table `summons`).
@@ -41,7 +42,7 @@ perceive (base → observation) → decide (pur) → act (base). `decide` est la
 - Une erreur sur un monstre est journalisée et n'arrête pas les autres (une transaction par monstre).
 - `monsterAiTick(ids)` (tests) agit sur ces monstres même IA coupée : les tests ne doivent pas activer l'IA générale (la stack la ferait tourner en parallèle).
 - Les sorts actifs des monstres ne sont pas encore lancés (partie 2).
-- Type sans `energy_max` (NULL) : énergie 0, le monstre n'attaque jamais. Les déplacements ne coûtent pas d'énergie.
+- Type sans `energy_max` (NULL) : énergie 0, le monstre n'attaque jamais.
 
 ## Tests
 `test/monsterAi.test.ts` (décision : aggro, combat, rang le plus faible, fuite bornée, acculé, état public) ; `test/integration/monsterAi.test.ts` (réglages admin, attaque à l'aggro, poursuite puis oubli, fuite bornée, monstre lié inactif).

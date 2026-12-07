@@ -1,65 +1,64 @@
 # Graph Report - back  (2026-12-07)
 
 ## Corpus Check
-- 208 files · ~158,265 words
+- 208 files · ~158,425 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 4 file(s) not represented in the graph (top: (none) 4)
 
 ## Summary
-- 1072 nodes · 3437 edges · 45 communities (44 shown, 1 thin omitted)
+- 1073 nodes · 3448 edges · 45 communities (41 shown, 4 thin omitted)
 - Extraction: 100% EXTRACTED · 0% INFERRED · 0% AMBIGUOUS · INFERRED: 10 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `29c0ba88`
+- Built from commit: `12508ebd`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
-- db.ts
-- gates.ts
+- monsterAi.ts
 - market.ts
-- characters.ts
+- gates.ts
+- db.ts
 - with
-- combatlib.ts
-- package.json
-- admin/monsters.ts
-- world2.ts
-- routes/auth.ts
-- forum.ts
 - terrain.ts
+- forum.ts
+- route.ts
+- routes/auth.ts
+- routes/buildings.ts
+- world2.ts
+- admin/monsters.ts
+- package.json
 - fail
 - spells.ts
-- admin.ts
-- monsterAi.ts
-- structZone.ts
+- routes/shop.ts
+- combatlib.ts
+- characters.ts
 - pool
-- combat.ts
-- movement.ts
-- spellTick.ts
-- monsterDetails.ts
-- route.ts
-- bugReports.ts
+- summonGear.ts
+- admin/faithPact.ts
+- structZone.ts
 - spellEffects.ts
-- craft.ts
-- tileTypes.ts
+- inventory.ts
+- bugReports.ts
+- admin.ts
+- spellTick.ts
 - ws.ts
-- routes/buildings.ts
-- xp.ts
+- craft.ts
+- combat.ts
 - guilds.ts
-- attackModes.ts
-- structActivation.ts
-- ranking.ts
-- compilerOptions
-- routes/divine.ts
-- admin/deposits.ts
 - rules.test.ts
+- structTypes.ts
+- compilerOptions
+- admin/deposits.ts
 - clock.ts
-- google.ts
-- act
+- levels.ts
+- heightVision.test.ts
 - AGENTS.md — ia_agent / back
+- scripts
+- avatars.ts
 - game/entity.ts
-- computeCharacterDamage
+- batchDec4.test.ts
 
 ## God Nodes (most connected - your core abstractions)
 1. `fail()` - 142 edges
@@ -78,211 +77,199 @@
   test/rules.test.ts → src/game/terrain.ts
 - `all()` --calls--> `terrain()`  [EXTRACTED]
   test/world2.test.ts → src/game/terrain.ts
+- `find()` --calls--> `terrain()`  [EXTRACTED]
+  test/levels.test.ts → src/game/terrain.ts
 - `all()` --calls--> `terrain()`  [EXTRACTED]
   test/world.test.ts → src/game/terrain.ts
 - `mapUpgradePrice()` --calls--> `cfgNum()`  [EXTRACTED]
   src/routes/market.ts → src/game/content.ts
-- `find()` --calls--> `levelAt()`  [EXTRACTED]
-  test/levels.test.ts → src/game/levels.ts
 
 ## Import Cycles
 - None detected.
 
-## Communities (45 total, 1 thin omitted)
+## Communities (45 total, 4 thin omitted)
 
-### Community 0 - "db.ts"
+### Community 0 - "monsterAi.ts"
 Cohesion: 0.05
-Nodes (17): vitest, FLY_LEVEL, heightParts(), levelAt(), memo, ring(), ROCK, StatRule (+9 more)
+Nodes (70): actorEnt(), checkModes(), Ent, modeBlock(), monsterModes(), restrictions(), ATTACK_LABEL, AttackKind (+62 more)
 
-### Community 1 - "gates.ts"
-Cohesion: 0.05
-Nodes (70): enforceCaps(), cfgAll(), regenDeposits(), applyBuff(), Blessing, blessingCost(), CARD_SQL, defaultMaxPacts() (+62 more)
+### Community 1 - "market.ts"
+Cohesion: 0.06
+Nodes (62): activate(), describeActivation(), Group, groupMissing(), GroupT, hasActivation(), bagState(), chestCols() (+54 more)
 
-### Community 2 - "market.ts"
-Cohesion: 0.07
-Nodes (57): activate(), Activation, describeActivation(), Group, groupMissing(), GroupT, hasActivation(), bagState() (+49 more)
+### Community 2 - "gates.ts"
+Cohesion: 0.06
+Nodes (62): cfgAll(), regenDeposits(), applyBuff(), Blessing, blessingCost(), CARD_SQL, defaultMaxPacts(), expireBuffs() (+54 more)
 
-### Community 3 - "characters.ts"
+### Community 3 - "db.ts"
 Cohesion: 0.08
-Nodes (43): applySpec(), deleteCharacter(), bagOf(), Cond, CondT, hasReq(), missingFor(), Mode (+35 more)
+Nodes (4): vitest, StatRule, HttpError, messages
 
 ### Community 4 - "with"
 Cohesion: 0.05
 Nodes (45): DATABASE_URL, PGPASSWORD, POSTGRES_DB, POSTGRES_PASSWORD, POSTGRES_USER, REDIS_URL, jobs, publish (+37 more)
 
-### Community 5 - "combatlib.ts"
-Cohesion: 0.11
-Nodes (24): applyDamage(), monsterDeath(), scheduleRespawn(), cfgNum(), equipLockH(), DEAD_MAP, deathLoss(), die() (+16 more)
-
-### Community 6 - "package.json"
+### Community 5 - "terrain.ts"
 Cohesion: 0.08
-Nodes (32): dependencies, hono@^4, @hono/node-server@^1, @hono/node-ws@^1, @hono/zod-openapi@^0.16, ioredis@^5, pg@^8, zod@^3 (+24 more)
+Nodes (25): BURN_HOURS, CODES, FEATURES, H, ROWS, W, BURN_DAMAGE, BY_CODE (+17 more)
 
-### Community 7 - "admin/monsters.ts"
+### Community 6 - "forum.ts"
 Cohesion: 0.09
-Nodes (27): RarityKey, colsOf(), extras(), jsonable(), kindOf(), requireRow(), safeInsert(), safeUpdate() (+19 more)
+Nodes (31): ANON, Cat, invisibleTo(), isStaff(), postDenied(), readDenied(), Viewer, signToken() (+23 more)
 
-### Community 8 - "world2.ts"
-Cohesion: 0.11
-Nodes (27): FEATURES2, H2, ROWS2, W2, RES2_BY_ID, RESOURCES2, SIDES, ZONES2 (+19 more)
+### Community 7 - "route.ts"
+Cohesion: 0.12
+Nodes (25): audit(), tx(), def(), P(), router(), RESCATALOG, SCROLL, Edit (+17 more)
 
-### Community 9 - "routes/auth.ts"
+### Community 8 - "routes/auth.ts"
 Cohesion: 0.12
 Nodes (26): b64(), botCheck(), clientIp(), COMMON, hit(), issueChallenge(), leadingZeroBits(), matches() (+18 more)
 
-### Community 10 - "forum.ts"
+### Community 9 - "routes/buildings.ts"
 Cohesion: 0.11
-Nodes (23): ANON, Cat, invisibleTo(), isStaff(), postDenied(), readDenied(), Viewer, Body (+15 more)
+Nodes (27): ActElem, ActElemT, activateWith(), Activations, checkActivations(), consumed(), describe(), maxTimes() (+19 more)
 
-### Community 11 - "terrain.ts"
+### Community 10 - "world2.ts"
+Cohesion: 0.11
+Nodes (26): FEATURES2, H2, ROWS2, W2, RES2_BY_ID, RESOURCES2, SIDES, ZONES2 (+18 more)
+
+### Community 11 - "admin/monsters.ts"
+Cohesion: 0.11
+Nodes (24): colsOf(), extras(), jsonable(), kindOf(), requireRow(), safeInsert(), safeUpdate(), TABLE (+16 more)
+
+### Community 12 - "package.json"
 Cohesion: 0.10
-Nodes (23): CODES, FEATURES, H, ROWS, W, GROUPS, RES_BY_ID, RESOURCES (+15 more)
+Nodes (27): dependencies, hono@^4, @hono/node-server@^1, @hono/node-ws@^1, @hono/zod-openapi@^0.16, ioredis@^5, pg@^8, zod@^3 (+19 more)
 
-### Community 12 - "fail"
-Cohesion: 0.11
-Nodes (26): checkActivation(), guildOf(), checkReq(), Requirements, checkKit(), grantKit(), Kit, KitT (+18 more)
+### Community 13 - "fail"
+Cohesion: 0.12
+Nodes (24): checkActivation(), checkReq(), checkKit(), grantKit(), Kit, KitT, resourceExists(), startRank() (+16 more)
 
-### Community 13 - "spells.ts"
-Cohesion: 0.17
-Nodes (24): bagRoom(), checkPeace(), peaceMsg(), cellTaken(), isAirLoco(), CAPITAL, freeCell(), freeCellRect() (+16 more)
+### Community 14 - "spells.ts"
+Cohesion: 0.18
+Nodes (22): bagRoom(), checkBuildable(), checkPeace(), peaceMsg(), zoneAt(), cellTaken(), isAirLoco(), CAPITAL (+14 more)
 
-### Community 14 - "admin.ts"
-Cohesion: 0.11
-Nodes (21): audit(), adminRoutes, bestiaryRoutes, coreRoutes, RESCATALOG, SCROLL, faithPactRoutes, monsterDetailRoutes (+13 more)
+### Community 15 - "routes/shop.ts"
+Cohesion: 0.16
+Nodes (22): applyCosmetic(), cosmetic(), grantPayment(), KINDS, raceOk(), slotLimit(), slotState(), tierPrice() (+14 more)
 
-### Community 15 - "monsterAi.ts"
-Cohesion: 0.13
-Nodes (23): Target, Action, AI_DEFAULTS, AiCfg, AiConfig, aiConfig(), ATTACK_COST, Cell (+15 more)
+### Community 16 - "combatlib.ts"
+Cohesion: 0.21
+Nodes (17): applyDamage(), monsterDeath(), scheduleRespawn(), targetAt(), cfgNum(), DEAD_MAP, deathLoss(), die() (+9 more)
 
-### Community 16 - "structZone.ts"
-Cohesion: 0.24
-Nodes (17): affectsTargets(), isHarmful(), acts(), affected(), AFFECTS, Aud, audOf(), AURA_STATS (+9 more)
+### Community 17 - "characters.ts"
+Cohesion: 0.14
+Nodes (19): bagOf(), Cond, CondT, hasReq(), missingFor(), Mode, MODES, nextRank() (+11 more)
 
-### Community 17 - "pool"
-Cohesion: 0.20
+### Community 18 - "pool"
+Cohesion: 0.19
 Nodes (12): pool, bumpContent(), divineCap(), attachDivine(), divineHeld(), inCirculation(), respawnBlockers(), RespawnLimit (+4 more)
 
-### Community 18 - "combat.ts"
-Cohesion: 0.23
-Nodes (16): targetAt(), noteThreat(), summonLoco(), actorElevation(), attackRange(), dist3(), groundReach(), mountElevation() (+8 more)
+### Community 19 - "summonGear.ts"
+Cohesion: 0.18
+Nodes (15): enforceCaps(), equipLockH(), computeCharacterDamage(), gearStats(), maxSummons(), statBreakdown(), equipSummon(), fitSlots() (+7 more)
 
-### Community 19 - "movement.ts"
-Cohesion: 0.21
-Nodes (15): BURN_HOURS, ignite(), actorAir(), blockedMsg(), isWater(), mountPassives(), onLand(), pathCost() (+7 more)
-
-### Community 20 - "spellTick.ts"
-Cohesion: 0.19
-Nodes (10): loadTarget(), checkBuildable(), zoneAt(), perceive(), shieldsBuilding(), shieldTick(), applyEffects(), triggerItemSpells() (+2 more)
-
-### Community 21 - "monsterDetails.ts"
+### Community 20 - "admin/faithPact.ts"
 Cohesion: 0.13
-Nodes (15): checkCap(), Cond, CondT, hasCond(), missingCond(), payCond(), checkSummon(), LINK_TBL (+7 more)
+Nodes (12): assertRarity(), DEFAULT_RARITIES, Rarities, rarities(), RarityKey, REQUIRED_RARITIES, COLS, dup() (+4 more)
 
-### Community 22 - "route.ts"
+### Community 21 - "structZone.ts"
 Cohesion: 0.26
-Nodes (11): @hono/zod-openapi, tx(), def(), P(), router(), checkCos(), Cos, Image (+3 more)
+Nodes (16): affectsTargets(), acts(), affected(), AFFECTS, Aud, audOf(), AURA_STATS, auras() (+8 more)
 
-### Community 23 - "bugReports.ts"
+### Community 22 - "spellEffects.ts"
+Cohesion: 0.18
+Nodes (14): Target, AllyCfg, allyCfgs(), Base, Effects, EffectsT, hasEffects(), isAlly() (+6 more)
+
+### Community 23 - "inventory.ts"
+Cohesion: 0.17
+Nodes (15): charRank(), COMBAT_KEYS, CombatXp, DEFAULT_RANK_DIFF, gainXp(), hitXp(), rankCombat(), rankPercent() (+7 more)
+
+### Community 24 - "bugReports.ts"
 Cohesion: 0.15
 Nodes (12): admin(), auth(), bearer(), dbRole(), mod(), Body, bugReports, MAX_BYTES (+4 more)
 
-### Community 24 - "spellEffects.ts"
-Cohesion: 0.18
-Nodes (12): AllyCfg, allyCfgs(), Base, EffectsT, hasEffects(), isAlly(), keepTarget(), pickTargets() (+4 more)
+### Community 25 - "admin.ts"
+Cohesion: 0.13
+Nodes (14): adminRoutes, bestiaryRoutes, coreRoutes, checkSummon(), LINK_TBL, monsterDetailRoutes, requireMonster(), SLOTS (+6 more)
 
-### Community 25 - "craft.ts"
-Cohesion: 0.15
-Nodes (11): INHERIT, instanceBody(), J, ownData(), placeFromType(), propagate(), SPELLS_OF, templateOf() (+3 more)
-
-### Community 26 - "tileTypes.ts"
-Cohesion: 0.25
-Nodes (13): KIND_COST, KIND_LABEL, applyTileSpells(), invalidateTiles(), key(), loadTiles(), setTilesForTest(), TILE_KINDS (+5 more)
+### Community 26 - "spellTick.ts"
+Cohesion: 0.22
+Nodes (8): loadTarget(), shieldsBuilding(), shieldTick(), applyEffects(), timed(), triggerItemSpells(), hourlyBuildingSpells(), hourlySpellEffects()
 
 ### Community 27 - "ws.ts"
-Cohesion: 0.18
+Cohesion: 0.19
 Nodes (10): app, env, WEAK, { injectWebSocket, upgradeWebSocket }, broadcastAll(), joinMap(), leave(), pub (+2 more)
 
-### Community 28 - "routes/buildings.ts"
-Cohesion: 0.23
-Nodes (11): partialRepair(), repairCost(), AFFECTS_LABEL, canInteract(), ownerOnly(), SCOPE_LABEL, SCOPES, buildings (+3 more)
+### Community 28 - "craft.ts"
+Cohesion: 0.16
+Nodes (10): checkCap(), Cond, CondT, hasCond(), missingCond(), payCond(), CAPS, POOLS (+2 more)
 
-### Community 29 - "xp.ts"
-Cohesion: 0.22
-Nodes (13): charRank(), COMBAT_KEYS, combatDefaults(), CombatXp, DEFAULT_RANK_DIFF, gainXp(), hitXp(), rankCombat() (+5 more)
+### Community 29 - "combat.ts"
+Cohesion: 0.33
+Nodes (12): actorElevation(), attackRange(), dist3(), groundReach(), mountElevation(), powerAt(), powered(), targetElevation() (+4 more)
 
 ### Community 30 - "guilds.ts"
 Cohesion: 0.14
 Nodes (10): ALL, checkPerms(), DEFAULT_RANKS, guilds, joinRank(), lowestRank(), need(), PERMS (+2 more)
 
-### Community 31 - "attackModes.ts"
-Cohesion: 0.23
-Nodes (11): actorEnt(), checkModes(), Ent, modeBlock(), monsterModes(), restrictions(), ATTACK_LABEL, AttackKind (+3 more)
+### Community 31 - "rules.test.ts"
+Cohesion: 0.18
+Nodes (11): RARE3, RES3_BY_ID, RESOURCES3, GROUPS, RES_BY_ID, RESOURCES, canUseDivineEnergy(), pathEnergy() (+3 more)
 
-### Community 32 - "structActivation.ts"
-Cohesion: 0.26
-Nodes (11): ActElem, ActElemT, activateWith(), Activations, checkActivations(), consumed(), describe(), maxTimes() (+3 more)
+### Community 32 - "structTypes.ts"
+Cohesion: 0.25
+Nodes (10): buildFrom(), INHERIT, instanceBody(), J, ownData(), placeFromType(), propagate(), SPELLS_OF (+2 more)
 
-### Community 33 - "ranking.ts"
-Cohesion: 0.24
-Nodes (5): COLOR, DATA_URL, PATHS, raceSvg(), ranking
-
-### Community 34 - "compilerOptions"
+### Community 33 - "compilerOptions"
 Cohesion: 0.18
 Nodes (10): compilerOptions, esModuleInterop, module, moduleResolution, noImplicitAny, outDir, skipLibCheck, strict (+2 more)
 
-### Community 35 - "routes/divine.ts"
-Cohesion: 0.29
-Nodes (9): structureBonus(), actor(), dist(), posOf(), near(), divine, doorNear(), pubDoor() (+1 more)
+### Community 34 - "admin/deposits.ts"
+Cohesion: 0.25
+Nodes (7): Activation, depositRoutes, KIND_FR, named(), one(), Sector, Share
 
-### Community 36 - "admin/deposits.ts"
-Cohesion: 0.24
-Nodes (8): shareTotals(), check(), depositRoutes, KIND_FR, named(), one(), Sector, Share
-
-### Community 37 - "rules.test.ts"
-Cohesion: 0.24
-Nodes (8): pactAmount(), RARE3, RES3_BY_ID, RESOURCES3, canUseDivineEnergy(), pathEnergy(), find(), r
-
-### Community 38 - "clock.ts"
+### Community 35 - "clock.ts"
 Cohesion: 0.36
 Nodes (5): catchUp(), hoursDue(), MAX_CATCHUP_H, startClock(), state
 
-### Community 39 - "google.ts"
-Cohesion: 0.33
-Nodes (8): signToken(), bootstrapRole(), baseUrl(), callbackUrl(), googleAccount(), googleCfg(), googleRoutes, session()
+### Community 36 - "levels.ts"
+Cohesion: 0.39
+Nodes (7): FLY_LEVEL, heightParts(), levelAt(), memo, ring(), ROCK, find()
 
-### Community 40 - "act"
-Cohesion: 0.33
-Nodes (5): act(), applyArmor(), computeHitChance(), hitChanceOn(), combatEvent()
-
-### Community 41 - "AGENTS.md — ia_agent / back"
+### Community 38 - "AGENTS.md — ia_agent / back"
 Cohesion: 0.33
 Nodes (5): AGENTS.md — ia_agent / back, Conventions de code et architecture des routes, Rôle de ce dépôt, Stack et commandes, Travail dans ce dépôt
 
-### Community 42 - "game/entity.ts"
+### Community 39 - "scripts"
+Cohesion: 0.33
+Nodes (6): scripts, build, dev, start, test, typecheck
+
+### Community 40 - "avatars.ts"
+Cohesion: 0.40
+Nodes (4): COLOR, DATA_URL, PATHS, raceSvg()
+
+### Community 41 - "game/entity.ts"
 Cohesion: 0.53
 Nodes (3): assertCap(), checkEntityCost(), monsterOnMap()
 
-### Community 43 - "computeCharacterDamage"
-Cohesion: 0.50
-Nodes (5): monsterDamage(), computeCharacterDamage(), gearStats(), summonStats(), attacker()
-
 ## Knowledge Gaps
-- **1 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **4 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `fail()` connect `fail` to `db.ts`, `gates.ts`, `market.ts`, `characters.ts`, `combatlib.ts`, `admin/monsters.ts`, `routes/auth.ts`, `forum.ts`, `spells.ts`, `admin.ts`, `structZone.ts`, `pool`, `combat.ts`, `movement.ts`, `spellTick.ts`, `monsterDetails.ts`, `route.ts`, `bugReports.ts`, `craft.ts`, `routes/buildings.ts`, `guilds.ts`, `attackModes.ts`, `structActivation.ts`, `ranking.ts`, `routes/divine.ts`, `admin/deposits.ts`, `google.ts`, `game/entity.ts`?**
-  _High betweenness centrality (0.153) - this node is a cross-community bridge._
-- **Should `db.ts` be split into smaller, more focused modules?**
-  _Cohesion score 0.053737373737373736 - nodes in this community are weakly interconnected._
-- **Why does `vitest` connect `db.ts` to `gates.ts`, `market.ts`, `characters.ts`, `combatlib.ts`, `package.json`, `world2.ts`, `routes/auth.ts`, `forum.ts`, `terrain.ts`, `monsterAi.ts`, `structZone.ts`, `pool`, `combat.ts`, `movement.ts`, `spellTick.ts`, `spellEffects.ts`, `tileTypes.ts`, `routes/buildings.ts`, `xp.ts`, `ranking.ts`, `rules.test.ts`, `clock.ts`, `act`, `game/entity.ts`?**
-  _High betweenness centrality (0.061) - this node is a cross-community bridge._
-- **Should `gates.ts` be split into smaller, more focused modules?**
-  _Cohesion score 0.05182072829131653 - nodes in this community are weakly interconnected._
-- **Why does `terrain()` connect `db.ts` to `market.ts`, `rules.test.ts`, `world2.ts`, `terrain.ts`, `spells.ts`, `monsterAi.ts`, `pool`, `movement.ts`, `craft.ts`, `tileTypes.ts`, `routes/buildings.ts`?**
-  _High betweenness centrality (0.028) - this node is a cross-community bridge._
+- **Why does `fail()` connect `fail` to `monsterAi.ts`, `market.ts`, `gates.ts`, `db.ts`, `forum.ts`, `route.ts`, `routes/auth.ts`, `routes/buildings.ts`, `admin/monsters.ts`, `spells.ts`, `routes/shop.ts`, `combatlib.ts`, `characters.ts`, `pool`, `summonGear.ts`, `admin/faithPact.ts`, `structZone.ts`, `inventory.ts`, `bugReports.ts`, `admin.ts`, `craft.ts`, `combat.ts`, `guilds.ts`, `structTypes.ts`, `admin/deposits.ts`, `game/entity.ts`?**
+  _High betweenness centrality (0.159) - this node is a cross-community bridge._
+- **Should `monsterAi.ts` be split into smaller, more focused modules?**
+  _Cohesion score 0.051131354687040845 - nodes in this community are weakly interconnected._
+- **Why does `vitest` connect `db.ts` to `monsterAi.ts`, `market.ts`, `gates.ts`, `terrain.ts`, `forum.ts`, `routes/auth.ts`, `routes/buildings.ts`, `world2.ts`, `package.json`, `routes/shop.ts`, `combatlib.ts`, `pool`, `structZone.ts`, `spellEffects.ts`, `inventory.ts`, `spellTick.ts`, `combat.ts`, `rules.test.ts`, `clock.ts`, `levels.ts`, `heightVision.test.ts`, `avatars.ts`, `game/entity.ts`, `batchDec4.test.ts`, `test/monsterDetails.test.ts`?**
+  _High betweenness centrality (0.066) - this node is a cross-community bridge._
 - **Should `market.ts` be split into smaller, more focused modules?**
-  _Cohesion score 0.06627175120325805 - nodes in this community are weakly interconnected._
-- **Should `characters.ts` be split into smaller, more focused modules?**
-  _Cohesion score 0.07673469387755102 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.05759493670886076 - nodes in this community are weakly interconnected._
+- **Why does `pool` connect `pool` to `monsterAi.ts`, `market.ts`, `gates.ts`, `db.ts`, `forum.ts`, `route.ts`, `routes/auth.ts`, `admin/monsters.ts`, `fail`, `routes/shop.ts`, `characters.ts`, `admin/faithPact.ts`, `bugReports.ts`, `admin.ts`, `spellTick.ts`, `ws.ts`, `craft.ts`, `admin/deposits.ts`, `clock.ts`?**
+  _High betweenness centrality (0.021) - this node is a cross-community bridge._
+- **Should `gates.ts` be split into smaller, more focused modules?**
+  _Cohesion score 0.05829420970266041 - nodes in this community are weakly interconnected._
+- **Should `db.ts` be split into smaller, more focused modules?**
+  _Cohesion score 0.08134920634920635 - nodes in this community are weakly interconnected._

@@ -9,7 +9,7 @@ import { z } from '../lib/route.js';
 import { pool, tx, log, dist } from '../lib/db.js'; import { cfgAll } from './content.js';
 import { getPublicHealthState, hitChanceOn, rng, applyArmor, computeCharacterDamage } from './rules.js';
 import { loadTarget, applyDamage, type Target } from './combatlib.js'; import { dist3, targetElevation } from './reach.js';
-import { modeBlock } from './attackModes.js'; import { zoneAt } from './gates.js'; import { terrain } from './terrain.js';
+import { modeBlock } from './attackModes.js'; import { zoneAt } from './gates.js'; import { terrain } from './terrain.js'; import { stepCost } from './movement.js'; import { loadTiles, tileOf } from './tileTypes.js';
 import { broadcast } from '../realtime/ws.js'; import { combatEvent } from '../lib/events.js'; import { triggerItemSpells } from './spellSummon.js';
 
 export const AiConfig = z.object({
@@ -78,16 +78,20 @@ const ACTORS = `SELECT m.*, p.id pos_id, p.map_id, p.coord_x, p.coord_y, p.air, 
 const NEAR = `EXISTS (SELECT 1 FROM positions cp JOIN characters c ON c.id=cp.character_id WHERE cp.map_id=a.map_id AND NOT c.blocked AND c.hp_current > 0
   AND GREATEST(abs(cp.coord_x-a.hx), abs(cp.coord_y-a.hy)) <= GREATEST(a.z_aggro, a.z_combat, a.z_flee) + 1)`;
 
-/** Cases voisines libres et praticables (couche du monstre, terrain selon son déplacement), dans la carte. */
-async function freeMoves(db: any, m: any): Promise<Cell[]> {
+/** Cases voisines libres, praticables et payables : mêmes règles qu'un joueur (stepCost : coût du type de case, volant 1 partout,
+ *  aquatique 1 sur l'eau, eau profonde interdite à pied ; énergie divine des cases spéciales). Le coût est payé au pas. */
+type Move = Cell & { cost: number; divine: number };
+async function freeMoves(db: any, m: any): Promise<Move[]> {
+  await loadTiles();
   const { rows } = await db.query(`SELECT coord_x x, coord_y y FROM positions WHERE map_id=$1 AND coord_x BETWEEN $2 AND $3 AND coord_y BETWEEN $4 AND $5
     AND item_id IS NULL AND id<>$6 AND (building_id IS NOT NULL OR air=$7)`, [m.map_id, m.coord_x - 1, m.coord_x + 1, m.coord_y - 1, m.coord_y + 1, m.pos_id, m.air]);
-  const taken = new Set(rows.map((r: any) => `${r.x},${r.y}`)), loco: string[] = m.loco ?? ['land'], out: Cell[] = [];
+  const taken = new Set(rows.map((r: any) => `${r.x},${r.y}`)), l: string[] = m.loco?.length ? m.loco : ['land'], out: Move[] = [];
+  const a = { mp: { map_id: m.map_id }, loco: { flying: l.includes('air'), aquatic: l.includes('water'), terrestrial: l.includes('land') } };
   for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
     const x = m.coord_x + dx, y = m.coord_y + dy;
     if ((!dx && !dy) || x < 0 || y < 0 || x >= m.map_w || y >= m.map_h || taken.has(`${x},${y}`)) continue;
-    const k = terrain(x, y, m.map_id).kind, water = k === 'shallow' || k === 'deep';
-    if (loco.includes('air') || (water ? loco.includes('water') : k !== 'volcano' && loco.includes('land'))) out.push({ x, y });
+    const t = terrain(x, y, m.map_id), cost = stepCost(t, a), divine = tileOf(m.map_id, t.kind)?.divine_energy_cost ?? 0;
+    if (isFinite(cost) && cost <= (m.energy_current ?? 0) && divine <= (m.divine_energy_current ?? 0)) out.push({ x, y, cost, divine });
   }
   return out;
 }
@@ -130,7 +134,12 @@ export async function perceive(db: any, m: any) {
 
 /** Exécute l'action ; renvoie la carte à rafraîchir pour un déplacement. */
 async function act(db: any, m: any, a: Action, targets: Map<number, Target>, self: Target, gear: { dmg: number; cost: number }) {
-  if (a.kind === 'move') { await db.query('UPDATE positions SET coord_x=$2, coord_y=$3 WHERE id=$1', [m.pos_id, a.to.x, a.to.y]); return true; }
+  if (a.kind === 'move') {   // pas payé comme celui d'un joueur ; effets d'entrée des zones de structure
+    const mv = (a.to as Move);
+    await db.query('UPDATE monsters SET energy_current=energy_current-$2, divine_energy_current=divine_energy_current-$3 WHERE id=$1', [m.id, mv.cost ?? 0, mv.divine ?? 0]);
+    await db.query('UPDATE positions SET coord_x=$2, coord_y=$3 WHERE id=$1', [m.pos_id, a.to.x, a.to.y]);
+    await (await import('./structZone.js')).zoneEntry(db, 'monster', m.id); return true;
+  }
   if (a.kind !== 'attack') return false;
   await db.query('UPDATE monsters SET energy_current=energy_current-$2 WHERE id=$1', [m.id, gear.cost]);   // payé même si l'attaque est esquivée
   const t = targets.get(a.target)!, hit = hitChanceOn(m.agility ?? 0, t);
