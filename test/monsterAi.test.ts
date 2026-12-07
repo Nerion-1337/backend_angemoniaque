@@ -3,8 +3,8 @@ import { decide, toEnemy, pickTarget, AiConfig, type Obs, type Enemy } from '../
 // IA des monstres, partie 1 (migration 74) : décision pure à partir d'une observation.
 const ring = (x: number, y: number) => [-1, 0, 1].flatMap(dx => [-1, 0, 1].map(dy => ({ x: x + dx, y: y + dy }))).filter(c => c.x !== x || c.y !== y);
 const obs = (o: Partial<Obs['self']> = {}, enemies: Enemy[] = []): Obs => {
-  const self = { id: 1, x: 10, y: 10, home: { x: 10, y: 10 }, hp: 100, hpMax: 100, energy: 0, energyMax: 0, strength: 5, agility: 5, armor: 0, magicArmor: 0,
-    range: 1, rank: 1, zones: { aggro: 3, combat: 6, flee: 8 }, fleeHp: 20, ...o };
+  const self = { id: 1, x: 10, y: 10, home: { x: 10, y: 10 }, hp: 100, hpMax: 100, energyMax: 50, strength: 5, agility: 5, armor: 0, magicArmor: 0,
+    range: 1, rank: 1, attackCost: 5, energy: 50, zones: { aggro: 3, combat: 6, flee: 8 }, fleeHp: 20, ...o };
   return { self, enemies, moves: ring(self.x, self.y) };
 };
 const foe = (id: number, x: number, y: number, e: Partial<Enemy> = {}): Enemy => ({ id, x, y, rank: 1, health: 'En pleine forme', attackedMe: false, canHit: false, ...e });
@@ -24,6 +24,11 @@ describe('IA des monstres : décision', () => {
     expect(decide(obs({ x: 16, y: 10 }, [foe(7, 18, 10, { attackedMe: true })]))).toMatchObject({ kind: 'move', why: 'return' });   // 18 > combat 6
     const edge = decide(obs({ x: 16, y: 10 }, [foe(7, 16, 13, { attackedMe: true })]));   // cible dans la zone, pas de pas hors zone (x ≤ 16)
     expect(edge.kind === 'move' && edge.to.x <= 16).toBe(true);
+  });
+  test('sans assez d\'énergie : n\'attaque pas (il reste, ou s\'approche)', () => {
+    const o = obs({ energy: 4 }, [foe(7, 11, 10, { canHit: true })]); o.moves = o.moves.filter(c => c.x !== 11 || c.y !== 10);   // case de la cible occupée
+    expect(decide(o)).toEqual({ kind: 'idle' });
+    expect(decide(obs({ energy: 5 }, [foe(7, 11, 10, { canHit: true })]))).toEqual({ kind: 'attack', target: 7 });
   });
   test('plusieurs attaquants : vise le rang le plus faible, même plus loin', () => {
     const a = decide(obs({}, [foe(1, 11, 10, { rank: 5, canHit: true, attackedMe: true }), foe(2, 9, 9, { rank: 2, canHit: true, attackedMe: true }), foe(3, 11, 11, { rank: 3, canHit: true })]));

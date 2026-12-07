@@ -16,7 +16,7 @@ describe.skipIf(!process.env.DATABASE_URL)('IA des monstres', () => {
     T.adm = await login(process.env.ADMIN_EMAIL ?? 'admin@ange.local');
     T.atk = await login(`ia${s}@x.fr`); T.a = (await call('/characters', { pseudo: `ia${s}`, race: 'human' }, T.atk)).j.id;
     T.btk = await login(`ib${s}@x.fr`); T.b = (await call('/characters', { pseudo: `ib${s}`, race: 'demon' }, T.btk)).j.id;
-    T.type = (await call('/admin/content/monsters', { name: `Loup${s}`, hp_max: 100, hp_current: 100, strength: 3, agility: 10, range: 1, ai_aggro: 2, ai_combat: 4, ai_flee: 5, ai_flee_hp: 30 }, T.adm)).j;
+    T.type = (await call('/admin/content/monsters', { name: `Loup${s}`, hp_max: 100, hp_current: 100, energy_max: 100, strength: 3, agility: 10, range: 1, ai_aggro: 2, ai_combat: 4, ai_flee: 5, ai_flee_hp: 30 }, T.adm)).j;
     for (let i = 0; i < 300 && !T.m; i++) {   // zone libre de 13×13 sur le Monde des Morts, case de pose praticable
       const x = 20 + ((s + i * 37) % 100), y = 20 + ((s * 3 + i * 11) % 100);
       if ((await pool.query('SELECT 1 FROM positions WHERE map_id=3 AND coord_x BETWEEN $1 AND $2 AND coord_y BETWEEN $3 AND $4', [x - 6, x + 6, y - 6, y + 6])).rowCount) continue;
@@ -42,7 +42,11 @@ describe.skipIf(!process.env.DATABASE_URL)('IA des monstres', () => {
   });
   test('zone d\'aggro : attaque le personnage qui y entre (attaque par défaut = sa Force)', async () => {
     await put(T.a, 1, 0); const before = await hp(T.a);
-    expect(await tick()).toBe(1); expect(await hp(T.a)).toBe(before - 3);
+    const en = async () => (await pool.query('SELECT energy_current e FROM monsters WHERE id=$1', [T.m])).rows[0].e;
+    expect(await tick()).toBe(1); expect(await hp(T.a)).toBe(before - 3); expect(await en()).toBe(95);   // attaque à mains nues : 5 d'énergie
+    await pool.query('UPDATE monsters SET energy_current=4 WHERE id=$1', [T.m]);
+    await tick(); expect(await hp(T.a)).toBe(before - 3); expect(await en()).toBe(4);   // plus assez d'énergie : il n'attaque pas
+    await pool.query('UPDATE monsters SET energy_current=100 WHERE id=$1', [T.m]);
     expect((await pool.query('SELECT action FROM history_action WHERE character_id=$1 ORDER BY id DESC LIMIT 1', [T.a])).rows[0].action).toMatch(/Attaqué par Loup.* -3 PV/);
     await put(T.a, 6, 6);
   });

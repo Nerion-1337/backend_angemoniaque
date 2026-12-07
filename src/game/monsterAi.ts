@@ -24,7 +24,7 @@ type Cell = { x: number; y: number };
 export type Enemy = { id: number; x: number; y: number; rank: number; health: string; attackedMe: boolean; canHit: boolean };
 export type Obs = {
   self: { id: number; x: number; y: number; home: Cell; hp: number; hpMax: number; energy: number; energyMax: number; strength: number; agility: number;
-    armor: number; magicArmor: number; range: number; rank: number; zones: { aggro: number; combat: number; flee: number }; fleeHp: number };
+    armor: number; magicArmor: number; range: number; rank: number; attackCost: number; zones: { aggro: number; combat: number; flee: number }; fleeHp: number };
   enemies: Enemy[]; moves: Cell[];
 };
 export type Action = { kind: 'attack'; target: number } | { kind: 'move'; to: Cell; why: 'chase' | 'flee' | 'return' } | { kind: 'idle' };
@@ -46,7 +46,8 @@ const toward = (moves: Cell[], me: Cell, to: Cell) => moves.filter(c => cheb(c, 
 /** Décision (pure) : combat contre les ennemis légitimes, fuite sous le seuil de vie, sinon retour au point d'attache. */
 export function decide(o: Obs): Action {
   const s = o.self, me = { x: s.x, y: s.y }, combat = Math.max(s.zones.combat, s.zones.aggro);
-  const foes = o.enemies.filter(e => cheb(e, s.home) <= s.zones.aggro || (e.attackedMe && cheb(e, s.home) <= combat));
+  const hits = s.energy >= s.attackCost;   // une attaque coûte de l'énergie, comme pour un joueur
+  const foes = o.enemies.map(e => (hits ? e : { ...e, canHit: false })).filter(e => cheb(e, s.home) <= s.zones.aggro || (e.attackedMe && cheb(e, s.home) <= combat));
   if (!foes.length) { const to = toward(o.moves, me, s.home); return to ? { kind: 'move', to, why: 'return' } : { kind: 'idle' }; }
   if (s.fleeHp > 0 && s.hp * 100 <= s.fleeHp * s.hpMax) {   // fuite : s'éloigner du plus proche, sans quitter la zone de fuite
     const gap = (c: Cell) => Math.min(...foes.map(f => cheb(c, f)));
@@ -92,12 +93,15 @@ async function freeMoves(db: any, m: any): Promise<Cell[]> {
 }
 /** Dégâts du monstre : son arme (la sienne ou celle de son type) × (Force − Force requise), sinon sa Force (au moins 1). */
 async function monsterDamage(db: any, m: any) {
-  const { rows } = await db.query(`SELECT i.weapon_damage, i.req_strength, i.strength_bonus, me.slot FROM monster_equips me JOIN items i ON i.id=me.item_id
+  const { rows } = await db.query(`SELECT i.weapon_damage, i.req_strength, i.strength_bonus, me.slot, i.energy_cost FROM monster_equips me JOIN items i ON i.id=me.item_id
     WHERE me.monster_id = ANY($1::int[])`, [[m.id, Number(m.data?.prototype) || -1]]);
   const str = (m.strength ?? 0) + rows.reduce((s: number, r: any) => s + (r.strength_bonus ?? 0), 0);
   const w = rows.find((r: any) => r.slot === 'weapon_main' && r.weapon_damage > 0) ?? rows.find((r: any) => r.weapon_damage > 0);
-  return w ? computeCharacterDamage(str, rows.reduce((s: number, r: any) => s + (r.req_strength ?? 0), 0), w.weapon_damage) : Math.max(1, str);
+  const c = rows.filter((r: any) => r.energy_cost != null && /^weapon_/.test(r.slot)).sort((a: any, b: any) => Number(b.slot === 'weapon_main') - Number(a.slot === 'weapon_main'))[0];
+  return { dmg: w ? computeCharacterDamage(str, rows.reduce((s: number, r: any) => s + (r.req_strength ?? 0), 0), w.weapon_damage) : Math.max(1, str),
+    cost: c ? Number(c.energy_cost) : ATTACK_COST };   // coût : celui de l'arme portée (main principale d'abord), sinon 5 — comme attackCost du joueur
 }
+export const ATTACK_COST = 5;
 
 /** Observation d'un monstre (et cibles complètes, gardées côté serveur pour agir). Efface les menaces sorties de la zone de combat. */
 export async function perceive(db: any, m: any) {
@@ -118,18 +122,20 @@ export async function perceive(db: any, m: any) {
     const canHit = inRange && !peaceHere && !(await zoneAt(db, 'peace_radius', m.map_id, r.coord_x, r.coord_y)) && !(await modeBlock(db, self, t, mode));
     enemies.push(toEnemy({ id: t.id, x: r.coord_x, y: r.coord_y, rank: r.rank, hp: r.hp_current, hpMax: r.hp_max, attackedMe: r.attacked, canHit }));
   }
-  const obs: Obs = { self: { id: m.id, x: m.coord_x, y: m.coord_y, home, hp: m.hp_current, hpMax: m.hp_max ?? m.hp_current, energy: m.energy_current ?? 0, energyMax: m.energy_max ?? 0,
+  const gear = await monsterDamage(db, m);
+  const obs: Obs = { self: { attackCost: gear.cost, id: m.id, x: m.coord_x, y: m.coord_y, home, hp: m.hp_current, hpMax: m.hp_max ?? m.hp_current, energy: m.energy_current ?? 0, energyMax: m.energy_max ?? 0,
     strength: m.strength ?? 0, agility: m.agility ?? 0, armor: m.armor ?? 0, magicArmor: m.magic_armor ?? 0, range, rank: m.rank ?? 1, zones, fleeHp: m.flee_hp }, enemies, moves: await freeMoves(db, m) };
-  return { obs, targets, self };
+  return { obs, targets, self, gear };
 }
 
 /** Exécute l'action ; renvoie la carte à rafraîchir pour un déplacement. */
-async function act(db: any, m: any, a: Action, targets: Map<number, Target>, self: Target) {
+async function act(db: any, m: any, a: Action, targets: Map<number, Target>, self: Target, gear: { dmg: number; cost: number }) {
   if (a.kind === 'move') { await db.query('UPDATE positions SET coord_x=$2, coord_y=$3 WHERE id=$1', [m.pos_id, a.to.x, a.to.y]); return true; }
   if (a.kind !== 'attack') return false;
+  await db.query('UPDATE monsters SET energy_current=energy_current-$2 WHERE id=$1', [m.id, gear.cost]);   // payé même si l'attaque est esquivée
   const t = targets.get(a.target)!, hit = hitChanceOn(m.agility ?? 0, t);
   if (rng.roll() >= hit) { await log(db, t.id, `Esquive l'attaque de ${m.name}`); broadcast(m.map_id, combatEvent(t.id, false, true)); return false; }
-  const dmg = applyArmor(await monsterDamage(db, m), t.armor), r = await applyDamage(db, t, dmg, null as any);
+  const dmg = applyArmor(gear.dmg, t.armor), r = await applyDamage(db, t, dmg, null as any);
   await log(db, t.id, `Attaqué par ${m.name} : -${dmg} PV${r.killed ? ' (vaincu)' : ''}`);
   if (!r.killed) { const out = await triggerItemSpells(db, t.row, self, 'on_struck'); if (out.length) await log(db, t.id, out.join(' ; ').slice(0, 300)); }   // armure / bouclier portés
   broadcast(m.map_id, combatEvent(t.id, r.killed)); return false;
@@ -145,9 +151,9 @@ export async function monsterAiTick(only?: number[]): Promise<number> {   // `on
     try {
       await tx(async db => {
         if (m.ai_home_x == null) await db.query('UPDATE monsters SET ai_home_x=$2, ai_home_y=$3 WHERE id=$1', [m.id, m.hx, m.hy]);
-        const { obs, targets, self } = await perceive(db, m), a = decide(obs);
+        const { obs, targets, self, gear } = await perceive(db, m), a = decide(obs);
         if (a.kind !== 'idle') n++;
-        if (await act(db, m, a, targets, self)) moved.add(m.map_id);
+        if (await act(db, m, a, targets, self, gear)) moved.add(m.map_id);
       });
     } catch (e: any) { console.error(`IA du monstre ${m.id} :`, e.message); }
   }
