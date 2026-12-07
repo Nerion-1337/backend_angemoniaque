@@ -6,6 +6,8 @@ updated: 2026-12-07
 files:
   - src/game/monsterAi.ts
   - src/routes/combat.ts
+  - src/game/combatlib.ts
+  - src/game/spawn.ts
   - src/routes/spells.ts
   - src/routes/admin/monsters.ts
   - src/routes/admin/bestiary.ts
@@ -28,9 +30,11 @@ Les monstres posés / apparus agissent seuls (migration 74) : boucle de fond `st
 perceive (base → observation) → decide (pur) → act (base). `decide` est la pièce à remplacer par un modèle appris (partie 2).
 
 ## Business rules
-- Réglages généraux `game_config.monster_ai` { enabled, intervalS 2–3600, aggro, combat, flee (cases 0–50), fleeHp (% 0–100) } ; `GET|PUT /admin/content/monster-ai` ; aggro > combat → 400. Désactivé par défaut (migration).
+- IA attribuée PAR MONSTRE posé (`monsters.ai_enabled`, défaut faux, migration 77) : `PUT /admin/bestiary/ai/{monsterId}` { enabled, homeX, homeY, aggro|combat|flee|fleeHp (null = type) } ; ancrage dans la carte du monstre, jamais sur l'eau (volcan : volant ou insensible), sinon 400. Plus d'interrupteur général. Sauvages (règles d'apparition) : IA non attribuée.
+- Réglages généraux `game_config.monster_ai` { intervalS 2–3600 = une action par monstre en combat toutes les N s, aggro, combat, flee (cases 0–50), fleeHp (% 0–100) } ; `GET|PUT /admin/content/monster-ai` ; aggro > combat → 400.
 - Réglages du TYPE : `monsters.ai_aggro|ai_combat|ai_flee|ai_flee_hp`, NULL = valeur générale ; un monstre posé / apparu suit son prototype (sa propre valeur d'abord si renseignée). Zone de combat effective = max(combat, aggro).
-- Zones en cases (Chebyshev, 8 directions) autour du POINT D'ATTACHE (`ai_home_x/y`, posé au premier pas = case actuelle ; effacé quand l'admin déplace le monstre).
+- Zones en cases (Chebyshev, 8 directions) autour du POINT D'ANCRAGE (`ai_home_x/y`) : case de pose (admin), réglable ; déplacement admin sur une autre carte = nouvel ancrage, même carte = ancrage gardé. Hors combat : immobile sur l'ancrage (il y revient après un combat).
+- Réapparition (régénération immédiate ou réincarnation) : `returnHome` le replace sur son ancrage si la case est libre sur sa couche.
 - Ennemis = personnages (non bloqués, vivants) de la carte ; legitimes : dans la zone d'aggro, ou qui l'ont attaqué (`monster_threats`) et sont dans la zone de combat. Menace effacée dès que l'attaquant sort de la zone de combat / de la carte.
 - Attaque (coup, raté, sort offensif) d'un personnage sur un monstre → `noteThreat` (combat.ts, spells.ts), même via son invocation contrôlée (le personnage est visé).
 - Cible : rang le plus faible (`specializations.current_rank`), puis état public le plus mauvais, puis le plus proche ; prioritaire hors d'atteinte et pas de pas possible → il frappe qui il peut.
@@ -45,7 +49,7 @@ perceive (base → observation) → decide (pur) → act (base). `decide` est la
 
 ## Gotchas
 - Une erreur sur un monstre est journalisée et n'arrête pas les autres (une transaction par monstre).
-- `monsterAiTick(ids)` (tests) agit sur ces monstres même IA coupée : les tests ne doivent pas activer l'IA générale (la stack la ferait tourner en parallèle).
+- `monsterAiTick(ids)` (tests) agit sur ces monstres même sans IA attribuée : les tests laissent `ai_enabled` faux (la boucle de la stack tournerait en parallèle).
 - Les sorts actifs des monstres ne sont pas encore lancés (partie 2).
 - Type sans `energy_max` (NULL) : énergie 0, le monstre n'attaque jamais.
 

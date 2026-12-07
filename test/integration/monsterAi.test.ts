@@ -82,9 +82,23 @@ describe.skipIf(!process.env.DATABASE_URL)('IA des monstres', () => {
     await pool.query('UPDATE monsters SET hp_current=100, burn_until=NULL WHERE id=$1', [T.m]);
     expect((await call(`/admin/content/monsters/${T.type.id}`, { ground_immune: true }, T.adm, 'PUT')).j.ground_immune).toBe(true);
   });
+  test('IA attribuée par monstre : sans elle, la boucle ne le fait pas agir', async () => {
+    await put(T.b, -6, -6); await put(T.a, 1, 1); const before = await hp(T.a);
+    await ai.monsterAiTick(); expect(await hp(T.a)).toBe(before);   // ai_enabled faux (défaut)
+  });
+  test('ancrage réglé en admin : centre des zones et case de réapparition', async () => {
+    const body = { enabled: false, homeX: T.at.x + 2, homeY: T.at.y, aggro: 1, combat: null, flee: null, fleeHp: null };
+    expect((await call(`/admin/bestiary/ai/${T.m}`, { ...body, homeX: -1 }, T.adm, 'PUT')).status).toBe(400);
+    expect((await call(`/admin/bestiary/ai/${T.m}`, body, T.adm, 'PUT')).status).toBe(200);
+    const st = (await call('/admin/bestiary/status', undefined, T.adm)).j.instances.find((i: any) => i.id === T.m);
+    expect(st).toMatchObject({ ai_enabled: false, ai_home_x: T.at.x + 2, ai_home_y: T.at.y });
+    await put(T.a, 6, 6); await put(T.b, -1, 0); await pool.query('UPDATE monsters SET hp_current=1, ground_immune=false WHERE id=$1', [T.m]);
+    const r = await call('/combat/attack', { characterId: T.b, targetMonsterId: T.m }, T.btk); expect(r.j.killed).toBe(true);
+    expect(await mpos()).toEqual({ x: T.at.x + 2, y: T.at.y });   // réapparu (régénération immédiate) sur son ancrage
+  });
   test('monstre lié à un personnage : n\'agit pas', async () => {
     await pool.query('INSERT INTO character_monster(character_id,monster_id) VALUES ($1,$2)', [T.a, T.m]);
-    await put(T.b, -6, -6); await put(T.a, 2, 2); expect(await tick()).toBe(0);
+    await put(T.b, -6, -6); await put(T.a, 3, 1); expect(await tick()).toBe(0);
     await pool.query('DELETE FROM character_monster WHERE monster_id=$1', [T.m]);
   });
 });

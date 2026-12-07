@@ -77,6 +77,7 @@ async function monsterDeath(db: any, t: Target, killerCharId: number) {
     await scheduleRespawn(db, t.id, delayH);
   } else {
     await db.query('UPDATE monsters SET hp_current=hp_max WHERE id=$1', [t.id]);
+    await (await import('./monsterAi.js')).returnHome(db, t.id);   // réapparaît sur son point d'ancrage (migration 77)
   }
   if (drops.length) await log(db, killerCharId, `Butin de ${t.name} : ${drops.join(' ; ')}`);
   await refreshSurcharge(db, killerCharId);

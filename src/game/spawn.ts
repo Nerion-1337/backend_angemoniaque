@@ -73,6 +73,7 @@ export async function reincarnateDue(db: any) {
     if ((await respawnBlockers(db, r)).length) continue;   // réglages de CE monstre (migration 35)
     if (r.divine_family && !(await attachDivine(db, { id: r.monster_id, divine_family: r.divine_family }))) continue;   // aucun exemplaire disponible : attend
     await db.query('UPDATE monsters SET hp_current=hp_max WHERE id=$1', [r.monster_id]);
+    await (await import('./monsterAi.js')).returnHome(db, r.monster_id);   // sur son point d'ancrage (migration 77)
     await db.query('DELETE FROM monster_respawns WHERE monster_id=$1', [r.monster_id]); n++;
   }
   return n;

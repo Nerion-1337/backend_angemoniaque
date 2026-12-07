@@ -12,7 +12,7 @@ def(bestiaryRoutes, 'get', '/admin/bestiary/status', null, async c => {
     `SELECT m.id, m.name, m.hp_current, m.hp_max, p.id pos_id, p.map_id, p.coord_x x, p.coord_y y,
        (m.data->>'spawned')::boolean spawned, (m.data->>'placed')::boolean placed,
        (m.data->>'prototype')::int prototype, m.guards_item, m.gold_current gold,
-       m.reincarnate_delay_h reincarnate_h, m.respawn, m.respawn_limits, m.divine_family, m.xp_reward, m.rank,
+       m.reincarnate_delay_h reincarnate_h, m.ai_enabled, m.ai_home_x, m.ai_home_y, m.respawn, m.respawn_limits, m.divine_family, m.xp_reward, m.rank,
        (SELECT count(*)::int FROM divine_items di WHERE di.guardian_monster_id=m.id AND di.holder_character_id IS NULL) divine_carried,
        mr.due_at respawn_due_at,
        EXISTS (SELECT 1 FROM character_monster cm WHERE cm.monster_id=m.id) linked,
@@ -74,6 +74,7 @@ def(bestiaryRoutes, 'post', '/admin/bestiary/place', Place, async (c, b) => {
     copies++;
   }
   await pool.query('INSERT INTO positions(map_id,coord_x,coord_y,monsters_id) VALUES ($1,$2,$3,$4)', [b.mapId, b.x, b.y, ins.id]);
+  await pool.query('UPDATE monsters SET ai_home_x=$2, ai_home_y=$3 WHERE id=$1', [ins.id, b.x, b.y]);   // point d'ancrage = case de pose (migration 77)
   await bumpContent(); await audit(c, 'monster.place', 'monster', ins.id, null, b);
   return { id: ins.id, name, mapId: b.mapId, x: b.x, y: b.y, gold: b.gold ?? proto.gold_current ?? 0, dropsCopied: copies };
 });
@@ -92,9 +93,23 @@ def(bestiaryRoutes, 'put', '/admin/bestiary/place/{posId}', z.object({ mapId: z.
   if (badCell(terrain(b.x, b.y, mapId).kind, mo)) fail(400, 'Case invadable (eau/volcan)');
   if (await cellTaken(pool, mapId, b.x, b.y, p.air, p.id)) fail(409, 'Case occupée');   // même couche (sol / airs) que le monstre déplacé
   await pool.query('UPDATE positions SET map_id=$1, coord_x=$2, coord_y=$3 WHERE id=$4', [mapId, b.x, b.y, p.id]);
-  await pool.query('UPDATE monsters SET ai_home_x=NULL, ai_home_y=NULL WHERE id=$1', [p.monsters_id]);   // nouveau point d'attache (IA, migration 74)
+  if (mapId !== p.map_id) await pool.query('UPDATE monsters SET ai_home_x=$2, ai_home_y=$3 WHERE id=$1', [p.monsters_id, b.x, b.y]);   // autre carte : nouvel ancrage ; même carte : ancrage gardé
   await audit(c, 'monster.move', 'position', p.id, null, b);
   return { ok: true, mapId, x: b.x, y: b.y };
+});
+/** IA d'un monstre posé (migration 77) : attribuée ou non, point d'ancrage (centre des zones et case de réapparition), zones propres
+ *  (null = celles du type). L'ancrage reste sur la carte du monstre, jamais sur l'eau (volcan : type volant ou insensible). */
+const InstAi = z.object({ enabled: z.boolean(), homeX: z.number().int(), homeY: z.number().int(),
+  aggro: z.number().int().min(0).max(50).nullable(), combat: z.number().int().min(0).max(50).nullable(), flee: z.number().int().min(0).max(50).nullable(), fleeHp: z.number().int().min(0).max(100).nullable() });
+def(bestiaryRoutes, 'put', '/admin/bestiary/ai/{monsterId}', InstAi, async (c, b) => {
+  const { rows: [m] } = await pool.query(`SELECT m.id, p.map_id, mp.width w, mp.height h, (m.ground_immune OR COALESCE(pr.ground_immune, false)) ground_immune, COALESCE(pr.locomotion, m.locomotion) locomotion
+    FROM monsters m JOIN positions p ON p.monsters_id=m.id JOIN maps mp ON mp.id=p.map_id LEFT JOIN monsters pr ON pr.id=NULLIF(m.data->>'prototype','')::int WHERE m.id=$1`, [P(c, 'monsterId')]);
+  if (!m) fail(404, 'Monstre absent des cartes');
+  if (b.homeX < 0 || b.homeY < 0 || b.homeX >= m.w || b.homeY >= m.h) fail(400, 'Ancrage hors de la carte');
+  if (badCell(terrain(b.homeX, b.homeY, m.map_id).kind, m)) fail(400, 'Ancrage sur une case invadable (eau/volcan)');
+  await pool.query('UPDATE monsters SET ai_enabled=$2, ai_home_x=$3, ai_home_y=$4, ai_aggro=$5, ai_combat=$6, ai_flee=$7, ai_flee_hp=$8 WHERE id=$1',
+    [m.id, b.enabled, b.homeX, b.homeY, b.aggro, b.combat, b.flee, b.fleeHp]);
+  await audit(c, 'monster.ai', 'monster', m.id, null, b); return { ok: true };
 });
 /** Retire un placement (case libérée) ; l'instance placée/sauvage est supprimée avec son butin. */
 def(bestiaryRoutes, 'delete', '/admin/bestiary/place/{posId}', null, async c => {

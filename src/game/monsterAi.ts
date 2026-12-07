@@ -13,12 +13,12 @@ import { modeBlock } from './attackModes.js'; import { zoneAt } from './gates.js
 import { broadcast } from '../realtime/ws.js'; import { combatEvent } from '../lib/events.js'; import { triggerItemSpells } from './spellSummon.js';
 
 export const AiConfig = z.object({
-  enabled: z.boolean(), intervalS: z.number().int().min(2).max(3600),
+  intervalS: z.number().int().min(2).max(3600),
   aggro: z.number().int().min(0).max(50), combat: z.number().int().min(0).max(50), flee: z.number().int().min(0).max(50), fleeHp: z.number().int().min(0).max(100)
 }).refine(c => c.aggro <= c.combat, { message: 'La zone d\'aggro doit tenir dans la zone de combat' });
 export type AiCfg = z.infer<typeof AiConfig>;
-export const AI_DEFAULTS: AiCfg = { enabled: false, intervalS: 10, aggro: 3, combat: 6, flee: 8, fleeHp: 20 };
-export const aiConfig = async (): Promise<AiCfg> => { const r = AiConfig.safeParse({ ...AI_DEFAULTS, ...((await cfgAll()).monster_ai ?? {}) }); return r.success ? r.data : AI_DEFAULTS; };
+export const AI_DEFAULTS: AiCfg = { intervalS: 10, aggro: 3, combat: 6, flee: 8, fleeHp: 20 };
+export const aiConfig = async (): Promise<AiCfg> => { const { enabled: _old, ...c } = (await cfgAll()).monster_ai ?? {}, r = AiConfig.safeParse({ ...AI_DEFAULTS, ...c }); return r.success ? r.data : AI_DEFAULTS; };
 
 type Cell = { x: number; y: number };
 export type Enemy = { id: number; x: number; y: number; rank: number; health: string; attackedMe: boolean; canHit: boolean };
@@ -137,6 +137,13 @@ export async function stepEffects(db: any, m: { id: number; map_id: number; air:
   if (!m.air && !m.immune && terrain(to.x, to.y, m.map_id).burn) await (await import('./burn.js')).igniteMonster(db, m.id);
   await (await import('./structZone.js')).zoneEntry(db, 'monster', m.id);
 }
+/** Réapparition (monstre ancré) : il revient sur son point d'ancrage si la case est libre sur sa couche, sinon reste où il est. */
+export async function returnHome(db: any, monsterId: number) {
+  const { rows: [p] } = await db.query('SELECT p.*, m.ai_home_x hx, m.ai_home_y hy FROM positions p JOIN monsters m ON m.id=p.monsters_id WHERE m.id=$1', [monsterId]);
+  if (!p || p.hx == null || (p.coord_x === p.hx && p.coord_y === p.hy)) return false;
+  if ((await db.query(`SELECT 1 FROM positions WHERE map_id=$1 AND coord_x=$2 AND coord_y=$3 AND item_id IS NULL AND id<>$4 AND (building_id IS NOT NULL OR air=$5)`, [p.map_id, p.hx, p.hy, p.id, p.air])).rowCount) return false;
+  await db.query('UPDATE positions SET coord_x=$2, coord_y=$3 WHERE id=$1', [p.id, p.hx, p.hy]); return true;
+}
 /** Exécute l'action ; renvoie la carte à rafraîchir pour un déplacement. */
 async function act(db: any, m: any, a: Action, targets: Map<number, Target>, self: Target, gear: { dmg: number; cost: number }) {
   if (a.kind === 'move') {   // pas payé comme celui d'un joueur ; effets d'entrée des zones de structure
@@ -156,9 +163,9 @@ async function act(db: any, m: any, a: Action, targets: Map<number, Target>, sel
 }
 
 /** Un pas de tous les monstres concernés. Renvoie le nombre de monstres qui ont agi. */
-export async function monsterAiTick(only?: number[]): Promise<number> {   // `only` (tests) : ces monstres seulement, même IA coupée
-  const cfg = await aiConfig(); if (!cfg.enabled && !only) return 0;
-  const { rows } = await pool.query(`SELECT * FROM (${ACTORS}) a WHERE (${NEAR} OR (a.coord_x, a.coord_y) <> (a.hx, a.hy)) AND ($5::int[] IS NULL OR a.id = ANY($5))`,
+export async function monsterAiTick(only?: number[]): Promise<number> {   // `only` (tests) : ces monstres seulement, même sans IA attribuée
+  const cfg = await aiConfig();
+  const { rows } = await pool.query(`SELECT * FROM (${ACTORS}) a WHERE (${NEAR} OR (a.coord_x, a.coord_y) <> (a.hx, a.hy)) AND ($5::int[] IS NULL AND a.ai_enabled OR a.id = ANY($5))`,
     [cfg.aggro, cfg.combat, cfg.flee, cfg.fleeHp, only ?? null]);
   const moved = new Set<number>(); let n = 0;
   for (const m of rows) {

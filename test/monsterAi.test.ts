@@ -54,7 +54,7 @@ describe('IA des monstres : décision', () => {
     expect(JSON.stringify(e)).not.toMatch(/37/);
   });
   test('réglages généraux : aggro dans la zone de combat', () => {
-    expect(AiConfig.safeParse({ enabled: true, intervalS: 10, aggro: 7, combat: 6, flee: 8, fleeHp: 20 }).success).toBe(false);
-    expect(AiConfig.safeParse({ enabled: true, intervalS: 10, aggro: 3, combat: 6, flee: 8, fleeHp: 20 }).success).toBe(true);
+    expect(AiConfig.safeParse({ intervalS: 10, aggro: 7, combat: 6, flee: 8, fleeHp: 20 }).success).toBe(false);
+    expect(AiConfig.safeParse({ intervalS: 10, aggro: 3, combat: 6, flee: 8, fleeHp: 20 }).success).toBe(true);
   });
 });
