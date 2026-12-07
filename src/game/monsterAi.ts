@@ -1,0 +1,164 @@
+/**
+ * Comportement des monstres (partie 1 : règles, sans apprentissage ; migration 74).
+ * Boucle : perceive (base → observation) → decide (pur, remplaçable plus tard par un modèle) → act (base).
+ * L'observation ne contient que ce qu'un joueur pourrait savoir des ennemis : rang, état de forme PUBLIC
+ * (jamais les PV exacts), position, « m'a attaqué ». Le monstre connaît exactement SES caractéristiques.
+ * Zones (cases, 8 directions) autour du point d'attache : aggro ⊂ combat ; fuite à part.
+ */
+import { z } from '../lib/route.js';
+import { pool, tx, log, dist } from '../lib/db.js'; import { cfgAll } from './content.js';
+import { getPublicHealthState, hitChanceOn, rng, applyArmor, computeCharacterDamage } from './rules.js';
+import { loadTarget, applyDamage, type Target } from './combatlib.js'; import { dist3, targetElevation } from './reach.js';
+import { modeBlock } from './attackModes.js'; import { zoneAt } from './gates.js'; import { terrain } from './terrain.js';
+import { broadcast } from '../realtime/ws.js'; import { combatEvent } from '../lib/events.js'; import { triggerItemSpells } from './spellSummon.js';
+
+export const AiConfig = z.object({
+  enabled: z.boolean(), intervalS: z.number().int().min(2).max(3600),
+  aggro: z.number().int().min(0).max(50), combat: z.number().int().min(0).max(50), flee: z.number().int().min(0).max(50), fleeHp: z.number().int().min(0).max(100)
+}).refine(c => c.aggro <= c.combat, { message: 'La zone d\'aggro doit tenir dans la zone de combat' });
+export type AiCfg = z.infer<typeof AiConfig>;
+export const AI_DEFAULTS: AiCfg = { enabled: false, intervalS: 10, aggro: 3, combat: 6, flee: 8, fleeHp: 20 };
+export const aiConfig = async (): Promise<AiCfg> => { const r = AiConfig.safeParse({ ...AI_DEFAULTS, ...((await cfgAll()).monster_ai ?? {}) }); return r.success ? r.data : AI_DEFAULTS; };
+
+type Cell = { x: number; y: number };
+export type Enemy = { id: number; x: number; y: number; rank: number; health: string; attackedMe: boolean; canHit: boolean };
+export type Obs = {
+  self: { id: number; x: number; y: number; home: Cell; hp: number; hpMax: number; energy: number; energyMax: number; strength: number; agility: number;
+    armor: number; magicArmor: number; range: number; rank: number; zones: { aggro: number; combat: number; flee: number }; fleeHp: number };
+  enemies: Enemy[]; moves: Cell[];
+};
+export type Action = { kind: 'attack'; target: number } | { kind: 'move'; to: Cell; why: 'chase' | 'flee' | 'return' } | { kind: 'idle' };
+
+const cheb = (a: Cell, b: Cell) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+/** Du plus mal en point au mieux portant (états publics de getPublicHealthState). */
+export const HEALTH_ORDER = ['Souffrant', 'Blessé', 'Bon état', 'En pleine forme'];
+/** Ennemi vu par le monstre : état de forme public, jamais les PV. */
+export const toEnemy = (r: { id: number; x: number; y: number; rank: number | null; hp: number; hpMax: number; attackedMe: boolean; canHit: boolean }): Enemy =>
+  ({ id: r.id, x: r.x, y: r.y, rank: r.rank ?? 1, health: getPublicHealthState(r.hp, r.hpMax), attackedMe: r.attackedMe, canHit: r.canHit });
+/** Cible : le rang le plus faible, puis le plus mal en point, puis le plus proche. */
+export function pickTarget(foes: Enemy[], me: Cell) {
+  return [...foes].sort((a, b) => a.rank - b.rank || HEALTH_ORDER.indexOf(a.health) - HEALTH_ORDER.indexOf(b.health) || cheb(a, me) - cheb(b, me) || a.id - b.id)[0];
+}
+/** Case voisine (parmi `moves`) qui rapproche le plus de `to` ; aucune si on ne se rapproche pas. */
+const eu2 = (a: Cell, b: Cell) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;   // départage : la ligne la plus droite
+const toward = (moves: Cell[], me: Cell, to: Cell) => moves.filter(c => cheb(c, to) < cheb(me, to)).sort((a, b) => cheb(a, to) - cheb(b, to) || eu2(a, to) - eu2(b, to))[0];
+
+/** Décision (pure) : combat contre les ennemis légitimes, fuite sous le seuil de vie, sinon retour au point d'attache. */
+export function decide(o: Obs): Action {
+  const s = o.self, me = { x: s.x, y: s.y }, combat = Math.max(s.zones.combat, s.zones.aggro);
+  const foes = o.enemies.filter(e => cheb(e, s.home) <= s.zones.aggro || (e.attackedMe && cheb(e, s.home) <= combat));
+  if (!foes.length) { const to = toward(o.moves, me, s.home); return to ? { kind: 'move', to, why: 'return' } : { kind: 'idle' }; }
+  if (s.fleeHp > 0 && s.hp * 100 <= s.fleeHp * s.hpMax) {   // fuite : s'éloigner du plus proche, sans quitter la zone de fuite
+    const gap = (c: Cell) => Math.min(...foes.map(f => cheb(c, f)));
+    const out = o.moves.filter(c => cheb(c, s.home) <= s.zones.flee && gap(c) > gap(me)).sort((a, b) => gap(b) - gap(a) || cheb(a, s.home) - cheb(b, s.home))[0];
+    if (out) return { kind: 'move', to: out, why: 'flee' };
+    const near = pickTarget(foes.filter(f => f.canHit), me);   // acculé : il se défend, sinon il reste à l'abri
+    return near ? { kind: 'attack', target: near.id } : { kind: 'idle' };
+  }
+  const t = pickTarget(foes, me);
+  if (t.canHit) return { kind: 'attack', target: t.id };
+  const to = toward(o.moves.filter(c => cheb(c, s.home) <= combat), me, t);
+  if (to) return { kind: 'move', to, why: 'chase' };
+  const any = pickTarget(foes.filter(f => f.canHit), me);   // cible prioritaire hors d'atteinte : il frappe qui il peut
+  return any ? { kind: 'attack', target: any.id } : { kind: 'idle' };
+}
+
+/** Un personnage attaque un monstre (coup, raté, sort offensif) : le monstre le poursuivra dans sa zone de combat. */
+export const noteThreat = (db: any, monsterId: number, charId: number) =>
+  db.query('INSERT INTO monster_threats(monster_id,character_id) VALUES ($1,$2) ON CONFLICT (monster_id,character_id) DO UPDATE SET at=now()', [monsterId, charId]);
+
+/** Monstres qui ont quelque chose à faire : vivants, non liés à un joueur, un personnage près du point d'attache ou loin de chez eux. */
+const ACTORS = `SELECT m.*, p.id pos_id, p.map_id, p.coord_x, p.coord_y, p.air, mp.width map_w, mp.height map_h,
+  COALESCE(m.ai_home_x, p.coord_x) hx, COALESCE(m.ai_home_y, p.coord_y) hy,
+  COALESCE(m.ai_aggro, pr.ai_aggro, $1) z_aggro, COALESCE(m.ai_combat, pr.ai_combat, $2) z_combat, COALESCE(m.ai_flee, pr.ai_flee, $3) z_flee, COALESCE(m.ai_flee_hp, pr.ai_flee_hp, $4) flee_hp,
+  COALESCE(pr.locomotion, m.locomotion) loco
+  FROM monsters m JOIN positions p ON p.monsters_id=m.id JOIN maps mp ON mp.id=p.map_id LEFT JOIN monsters pr ON pr.id=NULLIF(m.data->>'prototype','')::int
+  WHERE m.hp_current > 0 AND m.id NOT IN (SELECT monster_id FROM monster_respawns) AND m.id NOT IN (SELECT monster_id FROM character_monster)`;
+const NEAR = `EXISTS (SELECT 1 FROM positions cp JOIN characters c ON c.id=cp.character_id WHERE cp.map_id=a.map_id AND NOT c.blocked AND c.hp_current > 0
+  AND GREATEST(abs(cp.coord_x-a.hx), abs(cp.coord_y-a.hy)) <= GREATEST(a.z_aggro, a.z_combat, a.z_flee) + 1)`;
+
+/** Cases voisines libres et praticables (couche du monstre, terrain selon son déplacement), dans la carte. */
+async function freeMoves(db: any, m: any): Promise<Cell[]> {
+  const { rows } = await db.query(`SELECT coord_x x, coord_y y FROM positions WHERE map_id=$1 AND coord_x BETWEEN $2 AND $3 AND coord_y BETWEEN $4 AND $5
+    AND item_id IS NULL AND id<>$6 AND (building_id IS NOT NULL OR air=$7)`, [m.map_id, m.coord_x - 1, m.coord_x + 1, m.coord_y - 1, m.coord_y + 1, m.pos_id, m.air]);
+  const taken = new Set(rows.map((r: any) => `${r.x},${r.y}`)), loco: string[] = m.loco ?? ['land'], out: Cell[] = [];
+  for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+    const x = m.coord_x + dx, y = m.coord_y + dy;
+    if ((!dx && !dy) || x < 0 || y < 0 || x >= m.map_w || y >= m.map_h || taken.has(`${x},${y}`)) continue;
+    const k = terrain(x, y, m.map_id).kind, water = k === 'shallow' || k === 'deep';
+    if (loco.includes('air') || (water ? loco.includes('water') : k !== 'volcano' && loco.includes('land'))) out.push({ x, y });
+  }
+  return out;
+}
+/** Dégâts du monstre : son arme (la sienne ou celle de son type) × (Force − Force requise), sinon sa Force (au moins 1). */
+async function monsterDamage(db: any, m: any) {
+  const { rows } = await db.query(`SELECT i.weapon_damage, i.req_strength, i.strength_bonus, me.slot FROM monster_equips me JOIN items i ON i.id=me.item_id
+    WHERE me.monster_id = ANY($1::int[])`, [[m.id, Number(m.data?.prototype) || -1]]);
+  const str = (m.strength ?? 0) + rows.reduce((s: number, r: any) => s + (r.strength_bonus ?? 0), 0);
+  const w = rows.find((r: any) => r.slot === 'weapon_main' && r.weapon_damage > 0) ?? rows.find((r: any) => r.weapon_damage > 0);
+  return w ? computeCharacterDamage(str, rows.reduce((s: number, r: any) => s + (r.req_strength ?? 0), 0), w.weapon_damage) : Math.max(1, str);
+}
+
+/** Observation d'un monstre (et cibles complètes, gardées côté serveur pour agir). Efface les menaces sorties de la zone de combat. */
+export async function perceive(db: any, m: any) {
+  const home = { x: m.hx, y: m.hy }, zones = { aggro: m.z_aggro, combat: Math.max(m.z_combat, m.z_aggro), flee: m.z_flee }, far = Math.max(zones.combat, zones.flee) + 1;
+  await db.query(`DELETE FROM monster_threats t WHERE t.monster_id=$1 AND NOT EXISTS (SELECT 1 FROM positions cp JOIN characters c ON c.id=cp.character_id
+    WHERE c.id=t.character_id AND cp.map_id=$2 AND NOT c.blocked AND c.hp_current > 0 AND GREATEST(abs(cp.coord_x-$3), abs(cp.coord_y-$4)) <= $5)`, [m.id, m.map_id, home.x, home.y, zones.combat]);
+  const { rows } = await db.query(`SELECT cp.*, c.hp_current, c.hp_max, s.current_rank rank, EXISTS (SELECT 1 FROM monster_threats t WHERE t.monster_id=$1 AND t.character_id=c.id) attacked
+    FROM positions cp JOIN characters c ON c.id=cp.character_id LEFT JOIN specializations s ON s.id=c.specialization_id
+    WHERE cp.map_id=$2 AND NOT c.blocked AND c.hp_current > 0 AND cp.coord_x BETWEEN $3 AND $4 AND cp.coord_y BETWEEN $5 AND $6`,
+    [m.id, m.map_id, home.x - far, home.x + far, home.y - far, home.y + far]);
+  const self: Target = { kind: 'monster', id: m.id, row: m, pos: { map_id: m.map_id, coord_x: m.coord_x, coord_y: m.coord_y }, armor: m.armor ?? 0, magicArmor: m.magic_armor ?? 0, agility: m.agility ?? 0, name: m.name };
+  const range = Math.max(1, m.range ?? 1), mode = range > 1 ? 'ranged' : 'melee', myH = await targetElevation(db, self);
+  const peaceHere = !!(await zoneAt(db, 'peace_radius', m.map_id, m.coord_x, m.coord_y));
+  const targets = new Map<number, Target>(), enemies: Enemy[] = [];
+  for (const r of rows) {
+    const t = (await loadTarget(db, r))!; targets.set(t.id, t);
+    const inRange = dist3(dist(self.pos, r), Math.abs(myH - await targetElevation(db, t))) <= range;
+    const canHit = inRange && !peaceHere && !(await zoneAt(db, 'peace_radius', m.map_id, r.coord_x, r.coord_y)) && !(await modeBlock(db, self, t, mode));
+    enemies.push(toEnemy({ id: t.id, x: r.coord_x, y: r.coord_y, rank: r.rank, hp: r.hp_current, hpMax: r.hp_max, attackedMe: r.attacked, canHit }));
+  }
+  const obs: Obs = { self: { id: m.id, x: m.coord_x, y: m.coord_y, home, hp: m.hp_current, hpMax: m.hp_max ?? m.hp_current, energy: m.energy_current ?? 0, energyMax: m.energy_max ?? 0,
+    strength: m.strength ?? 0, agility: m.agility ?? 0, armor: m.armor ?? 0, magicArmor: m.magic_armor ?? 0, range, rank: m.rank ?? 1, zones, fleeHp: m.flee_hp }, enemies, moves: await freeMoves(db, m) };
+  return { obs, targets, self };
+}
+
+/** Exécute l'action ; renvoie la carte à rafraîchir pour un déplacement. */
+async function act(db: any, m: any, a: Action, targets: Map<number, Target>, self: Target) {
+  if (a.kind === 'move') { await db.query('UPDATE positions SET coord_x=$2, coord_y=$3 WHERE id=$1', [m.pos_id, a.to.x, a.to.y]); return true; }
+  if (a.kind !== 'attack') return false;
+  const t = targets.get(a.target)!, hit = hitChanceOn(m.agility ?? 0, t);
+  if (rng.roll() >= hit) { await log(db, t.id, `Esquive l'attaque de ${m.name}`); broadcast(m.map_id, combatEvent(t.id, false, true)); return false; }
+  const dmg = applyArmor(await monsterDamage(db, m), t.armor), r = await applyDamage(db, t, dmg, null as any);
+  await log(db, t.id, `Attaqué par ${m.name} : -${dmg} PV${r.killed ? ' (vaincu)' : ''}`);
+  if (!r.killed) { const out = await triggerItemSpells(db, t.row, self, 'on_struck'); if (out.length) await log(db, t.id, out.join(' ; ').slice(0, 300)); }   // armure / bouclier portés
+  broadcast(m.map_id, combatEvent(t.id, r.killed)); return false;
+}
+
+/** Un pas de tous les monstres concernés. Renvoie le nombre de monstres qui ont agi. */
+export async function monsterAiTick(only?: number[]): Promise<number> {   // `only` (tests) : ces monstres seulement, même IA coupée
+  const cfg = await aiConfig(); if (!cfg.enabled && !only) return 0;
+  const { rows } = await pool.query(`SELECT * FROM (${ACTORS}) a WHERE (${NEAR} OR (a.coord_x, a.coord_y) <> (a.hx, a.hy)) AND ($5::int[] IS NULL OR a.id = ANY($5))`,
+    [cfg.aggro, cfg.combat, cfg.flee, cfg.fleeHp, only ?? null]);
+  const moved = new Set<number>(); let n = 0;
+  for (const m of rows) {
+    try {
+      await tx(async db => {
+        if (m.ai_home_x == null) await db.query('UPDATE monsters SET ai_home_x=$2, ai_home_y=$3 WHERE id=$1', [m.id, m.hx, m.hy]);
+        const { obs, targets, self } = await perceive(db, m), a = decide(obs);
+        if (a.kind !== 'idle') n++;
+        if (await act(db, m, a, targets, self)) moved.add(m.map_id);
+      });
+    } catch (e: any) { console.error(`IA du monstre ${m.id} :`, e.message); }
+  }
+  for (const id of moved) broadcast(id, { type: 'moved' });
+  return n;
+}
+/** Boucle de fond : un pas toutes les `intervalS` secondes (relu à chaque tour : modifiable en admin sans redémarrer). */
+export function startMonsterAi() {
+  const loop = async () => {
+    await monsterAiTick().catch(e => console.error('IA des monstres :', e.message));
+    setTimeout(loop, (await aiConfig().catch(() => AI_DEFAULTS)).intervalS * 1000);
+  };
+  setTimeout(loop, 5000);
+}

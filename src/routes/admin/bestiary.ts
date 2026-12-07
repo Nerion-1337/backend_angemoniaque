@@ -88,6 +88,7 @@ def(bestiaryRoutes, 'put', '/admin/bestiary/place/{posId}', z.object({ mapId: z.
   if (['shallow', 'deep', 'volcano'].includes(terrain(b.x, b.y, mapId).kind)) fail(400, 'Case invadable (eau/volcan)');
   if (await cellTaken(pool, mapId, b.x, b.y, p.air, p.id)) fail(409, 'Case occupée');   // même couche (sol / airs) que le monstre déplacé
   await pool.query('UPDATE positions SET map_id=$1, coord_x=$2, coord_y=$3 WHERE id=$4', [mapId, b.x, b.y, p.id]);
+  await pool.query('UPDATE monsters SET ai_home_x=NULL, ai_home_y=NULL WHERE id=$1', [p.monsters_id]);   // nouveau point d'attache (IA, migration 74)
   await audit(c, 'monster.move', 'position', p.id, null, b);
   return { ok: true, mapId, x: b.x, y: b.y };
 });

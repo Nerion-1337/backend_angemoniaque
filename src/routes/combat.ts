@@ -5,7 +5,7 @@ import { actor, travel, spend } from '../game/movement.js';
 import { gearStats } from '../game/stats.js';
 import { loadTarget, targetAt, applyDamage } from '../game/combatlib.js';
 import { hitChanceOn, rng } from '../game/rules.js'; import { checkPeace } from '../game/gates.js';
-import { applyArmor } from '../game/rules.js';
+import { applyArmor } from '../game/rules.js'; import { noteThreat } from '../game/monsterAi.js';
 import { broadcast } from '../realtime/ws.js';
 import { combatEvent } from '../lib/events.js'; import { triggerItemSpells } from '../game/spellSummon.js'; import { gainXp, weaponXp, hitXp, rankCombat } from '../game/xp.js'; import { attackRange, dist3, groundReach, powerAt, powered, actorElevation, targetElevation, weaponReach } from '../game/reach.js';
 
@@ -52,6 +52,7 @@ def(combat, 'post', '/combat/attack', z.object({ characterId: z.number(), target
   if (rg.maxGround < 1) fail(409, `${t.name} est hors d'atteinte : ${rg.dh} niveau(x) d'écart de hauteur, il faut une portée d'au moins ${Math.ceil(Math.hypot(1, rg.dh) * 100) / 100} (la vôtre : ${rg.range})`);
   if (rg.d > rg.range) { await travel(db, me, a, { x: tp.coord_x, y: tp.coord_y }, rg.maxGround, cost); rg = await reachOf(db, me, a, t, tp); }   // trajet (invocation montée) + action (personnage)
   else await spend(db, me, a, cost);
+  if (t.kind === 'monster') await noteThreat(db, t.id, me.id);   // le monstre poursuivra l'attaquant dans sa zone de combat (migration 74)
   const hit = hitChanceOn(at.agility, t), ok = rng.roll() < hit;
   if (!ok) {   // esquive : le joueur défenseur gagne l'XP d'esquive de son rang (migration 46)
     const dodgeXp = t.kind === 'character' ? await gainXp(db, t.id, (await rankCombat(db, t.id)).xp_dodge) : 0;

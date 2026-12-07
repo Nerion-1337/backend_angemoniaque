@@ -75,6 +75,7 @@ def(spells, 'post', '/spells/cast', z.object({ characterId: z.number(), spellId:
   const casterAgi = isHarmful(e) ? (await (await import('./combat.js')).attacker(db, me, a)).agility : 0;
   for (const t of targets) {
     const other = !(t.kind === 'character' && t.id === me.id), hit = isHarmful(e) && other ? hitChanceOn(casterAgi, t) : 100;
+    if (isHarmful(e) && other && t.kind === 'monster') await (await import('../game/monsterAi.js')).noteThreat(db, t.id, me.id);   // migration 74
     if (hit < 100 && rng.roll() >= hit) { results.push({ target: t.name, effect: `esquive (${hit} % de toucher)` }); if (t.kind === 'character') await log(db, t.id, `Esquive le sort ${sp.name} de ${me.pseudo}`); continue; }
     results.push({ target: t.name, effect: await applyEffects(db, me, sp.id, e, t) });
   }

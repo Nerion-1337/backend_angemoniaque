@@ -1,0 +1,70 @@
+import { describe, test, expect, beforeAll, afterAll } from 'vitest';
+// IA des monstres, partie 1 (migration 74) : zones d'aggro / de combat / de fuite, attaque par défaut, réglages admin.
+describe.skipIf(!process.env.DATABASE_URL)('IA des monstres', () => {
+  let app: any, pool: any, ai: any, rules: any; const s = Date.now() % 1e7; const T: any = {};
+  const call = async (path: string, body?: any, tk?: string, method?: string) => {
+    const r = await app.request(path, { method: method ?? (body ? 'POST' : 'GET'), headers: { 'content-type': 'application/json', ...(tk ? { authorization: `Bearer ${tk}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    return { status: r.status, j: await r.json().catch(() => null) };
+  };
+  const login = async (email: string) => { let r = await call('/auth/register', { email, password: 'Lune-Brisee-2026!' }); if (r.status !== 200) r = await call('/auth/login', { email, password: 'Lune-Brisee-2026!' }); return r.j.token; };
+  const put = (id: number, dx: number, dy: number) => pool.query('UPDATE positions SET map_id=3, coord_x=$2, coord_y=$3 WHERE character_id=$1', [id, T.at.x + dx, T.at.y + dy]);
+  const hp = async (id: number) => (await pool.query('SELECT hp_current FROM characters WHERE id=$1', [id])).rows[0].hp_current;
+  const mpos = async () => (await pool.query('SELECT coord_x x, coord_y y FROM positions WHERE monsters_id=$1', [T.m])).rows[0];
+  const tick = () => ai.monsterAiTick([T.m]);
+  beforeAll(async () => {
+    app = (await import('../../src/app')).app; pool = (await import('../../src/lib/db')).pool; ai = await import('../../src/game/monsterAi'); rules = await import('../../src/game/rules');
+    T.adm = await login(process.env.ADMIN_EMAIL ?? 'admin@ange.local');
+    T.atk = await login(`ia${s}@x.fr`); T.a = (await call('/characters', { pseudo: `ia${s}`, race: 'human' }, T.atk)).j.id;
+    T.btk = await login(`ib${s}@x.fr`); T.b = (await call('/characters', { pseudo: `ib${s}`, race: 'demon' }, T.btk)).j.id;
+    T.type = (await call('/admin/content/monsters', { name: `Loup${s}`, hp_max: 100, hp_current: 100, strength: 3, agility: 10, range: 1, ai_aggro: 2, ai_combat: 4, ai_flee: 5, ai_flee_hp: 30 }, T.adm)).j;
+    for (let i = 0; i < 300 && !T.m; i++) {   // zone libre de 13×13 sur le Monde des Morts, case de pose praticable
+      const x = 20 + ((s + i * 37) % 100), y = 20 + ((s * 3 + i * 11) % 100);
+      if ((await pool.query('SELECT 1 FROM positions WHERE map_id=3 AND coord_x BETWEEN $1 AND $2 AND coord_y BETWEEN $3 AND $4', [x - 6, x + 6, y - 6, y + 6])).rowCount) continue;
+      const r = await call('/admin/bestiary/place', { monsterId: T.type.id, mapId: 3, x, y }, T.adm); if (r.status === 200) { T.m = r.j.id; T.at = { x, y }; }
+    }
+    await put(T.a, 6, 6); await put(T.b, -6, -6);
+    await pool.query('UPDATE characters SET energy_current=100, hp_current=hp_max WHERE id = ANY($1)', [[T.a, T.b]]);
+    rules.rng.roll = () => 0;   // toujours touché
+  });
+  afterAll(async () => { rules.rng.roll = () => Math.random() * 100; await pool.query('DELETE FROM positions WHERE monsters_id=$1', [T.m]); });
+
+  test('réglages : valeurs générales (aggro ⊂ combat) et zones par type, vide = valeur générale', async () => {
+    const g = (await call('/admin/content/monster-ai', undefined, T.adm)).j; expect(g).toMatchObject({ intervalS: expect.any(Number), aggro: expect.any(Number) });
+    expect((await call('/admin/content/monster-ai', { ...g, aggro: 9, combat: 3 }, T.adm, 'PUT')).status).toBe(400);
+    expect((await call('/admin/content/monster-ai', g, T.adm, 'PUT')).status).toBe(200);
+    expect((await call('/admin/content/monster-ai', undefined, T.atk)).status).toBe(403);
+    expect(T.type).toMatchObject({ ai_aggro: 2, ai_combat: 4, ai_flee: 5, ai_flee_hp: 30 });
+    expect((await call(`/admin/content/monsters/${T.type.id}`, { ai_flee: null }, T.adm, 'PUT')).j.ai_flee).toBeNull();
+    await call(`/admin/content/monsters/${T.type.id}`, { ai_flee: 5 }, T.adm, 'PUT');
+  });
+  test('personne près de lui : il ne fait rien', async () => {
+    expect(await tick()).toBe(0); expect(await mpos()).toEqual(T.at);
+  });
+  test('zone d\'aggro : attaque le personnage qui y entre (attaque par défaut = sa Force)', async () => {
+    await put(T.a, 1, 0); const before = await hp(T.a);
+    expect(await tick()).toBe(1); expect(await hp(T.a)).toBe(before - 3);
+    expect((await pool.query('SELECT action FROM history_action WHERE character_id=$1 ORDER BY id DESC LIMIT 1', [T.a])).rows[0].action).toMatch(/Attaqué par Loup.* -3 PV/);
+    await put(T.a, 6, 6);
+  });
+  test('hors aggro sans l\'avoir attaqué : ignoré ; attaquant : poursuivi dans la zone de combat, oublié au-delà', async () => {
+    await put(T.b, 3, 0); await tick(); expect(await mpos()).toEqual(T.at);   // 3 > aggro 2
+    await put(T.b, 1, 0); expect((await call('/combat/attack', { characterId: T.b, targetMonsterId: T.m }, T.btk)).status).toBe(200);
+    await put(T.b, 4, 0); await tick(); expect(await mpos()).toEqual({ x: T.at.x + 1, y: T.at.y });   // poursuite
+    await put(T.b, 6, 0); await tick();   // sorti de la zone de combat (4) : menace oubliée, retour
+    expect((await pool.query('SELECT 1 FROM monster_threats WHERE monster_id=$1', [T.m])).rowCount).toBe(0);
+    expect(await mpos()).toEqual(T.at);
+  });
+  test('vie sous le seuil : fuit l\'attaquant sans quitter la zone de fuite', async () => {
+    await put(T.b, 1, 0); await ai.noteThreat(pool, T.m, T.b);
+    await pool.query('UPDATE monsters SET hp_current=20 WHERE id=$1', [T.m]); const before = await hp(T.b);
+    for (let i = 0; i < 8; i++) await tick();
+    const p = await mpos(); expect(p.x).toBeLessThan(T.at.x); expect(Math.max(Math.abs(p.x - T.at.x), Math.abs(p.y - T.at.y))).toBeLessThanOrEqual(5);
+    expect(await hp(T.b)).toBe(before);   // il ne s'est pas battu en fuyant
+    await pool.query('UPDATE monsters SET hp_current=100 WHERE id=$1', [T.m]);
+  });
+  test('monstre lié à un personnage : n\'agit pas', async () => {
+    await pool.query('INSERT INTO character_monster(character_id,monster_id) VALUES ($1,$2)', [T.a, T.m]);
+    await put(T.b, -6, -6); await put(T.a, 2, 2); expect(await tick()).toBe(0);
+    await pool.query('DELETE FROM character_monster WHERE monster_id=$1', [T.m]);
+  });
+});

@@ -1,6 +1,7 @@
 import { RarityKey, assertRarity } from '../../game/rarities.js';
 import { def, router, z, P } from '../../lib/route.js'; import { pool, fail } from '../../lib/db.js';
 import { audit } from '../../lib/audit.js'; import { bumpContent } from '../../game/content.js';
+import { AiConfig, aiConfig } from '../../game/monsterAi.js';
 import { safeInsert, safeUpdate, requireRow, extras } from './common.js'; import { RespawnLimit, attachDivine } from '../../game/respawn.js';
 export const monsterRoutes = router();
 const Monster = z.object({
@@ -26,6 +27,9 @@ const Monster = z.object({
   /** XP gagnée par le joueur à chaque coup porté (touché) contre ce type (migration 46), pondérée par l'écart de rang. */
   xp_hit: z.number().int().min(0).max(1e6).optional(), rank: z.number().int().min(1).max(50).optional(),
   divine_family: z.string().max(30).nullable().optional(),
+  /** Comportement (migration 74) : zones en cases autour du point d'attache et seuil de fuite (% de vie) ; null = valeur générale. */
+  ai_aggro: z.number().int().min(0).max(50).nullable().optional(), ai_combat: z.number().int().min(0).max(50).nullable().optional(),
+  ai_flee: z.number().int().min(0).max(50).nullable().optional(), ai_flee_hp: z.number().int().min(0).max(100).nullable().optional(),
   /** Migration 41 : design 3D (catalogue du front) et icône ; null = automatique. */
   model: z.string().regex(/^[a-z0-9_]{1,40}$/, 'design inconnu').nullable().optional(), icon: z.string().regex(/^[a-z0-9_]{1,40}$/, 'icône inconnue').nullable().optional()
 });
@@ -36,6 +40,12 @@ async function syncDivine(_id: number, b: any) {
 }
 /** `locomotion` est un TEXT[] : littéral Postgres (valeurs bornées par l'enum), pas du JSON (safeInsert/safeUpdate). */
 const pgArr = (b: any) => (b.locomotion ? { ...b, locomotion: `{${b.locomotion.join(',')}}` } : b);
+/** IA des monstres, valeurs générales (game_config.monster_ai, migration 74) : activation, cadence, zones et seuil de fuite par défaut. */
+def(monsterRoutes, 'get', '/admin/content/monster-ai', null, async () => aiConfig());
+def(monsterRoutes, 'put', '/admin/content/monster-ai', AiConfig, async (c, b) => {
+  await pool.query("INSERT INTO game_config(key,value) VALUES ('monster_ai',$1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()", [JSON.stringify(b)]);
+  await bumpContent(); await audit(c, 'config.monster_ai', 'config', undefined, null, b); return b;
+});
 def(monsterRoutes, 'get', '/admin/content/monsters', null, async c => {
   const q = c.req.query('q');
   const { rows } = q ? await pool.query('SELECT * FROM monsters WHERE name ILIKE $1 ORDER BY name', [`%${q}%`])
