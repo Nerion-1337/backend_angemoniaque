@@ -19,6 +19,8 @@ const Monster = z.object({
   rarity: RarityKey.optional(), locomotion: z.array(z.enum(['land', 'air', 'water'])).min(1).max(3).optional(),
   /** Modes d'attaque (migration 67), dans les deux sens, pour ce type, ses invocations et le cavalier de cette monture. */
   attack_modes: z.object({ melee: z.boolean(), ranged: z.boolean(), spell: z.boolean() }).optional(),
+  /** Migration 76 : insensible aux dégâts des cases (brûlure du volcan, sorts passifs de case en malus). */
+  ground_immune: z.boolean().optional(),
   mountable: z.boolean().optional(), resummon_delay_h: z.number().min(0).max(8760).optional(),
   /** Taille 1 à 3 (migration 34) : monté, terrestre ou aquatique, élève le cavalier de `size` niveaux (+1 vision / portée par niveau). */
   size: z.number().int().min(1).max(3).optional(),

@@ -16,7 +16,7 @@ describe.skipIf(!process.env.DATABASE_URL)('IA des monstres', () => {
     T.adm = await login(process.env.ADMIN_EMAIL ?? 'admin@ange.local');
     T.atk = await login(`ia${s}@x.fr`); T.a = (await call('/characters', { pseudo: `ia${s}`, race: 'human' }, T.atk)).j.id;
     T.btk = await login(`ib${s}@x.fr`); T.b = (await call('/characters', { pseudo: `ib${s}`, race: 'demon' }, T.btk)).j.id;
-    T.type = (await call('/admin/content/monsters', { name: `Loup${s}`, hp_max: 100, hp_current: 100, energy_max: 100, strength: 3, agility: 10, range: 1, ai_aggro: 2, ai_combat: 4, ai_flee: 5, ai_flee_hp: 30 }, T.adm)).j;
+    T.type = (await call('/admin/content/monsters', { name: `Loup${s}`, hp_max: 100, hp_current: 100, energy_max: 100, recovery: 0, strength: 3, agility: 10, range: 1, ai_aggro: 2, ai_combat: 4, ai_flee: 5, ai_flee_hp: 30 }, T.adm)).j;
     for (let i = 0; i < 300 && !T.m; i++) {   // zone libre de 13×13 sur le Monde des Morts, case de pose praticable
       const x = 20 + ((s + i * 37) % 100), y = 20 + ((s * 3 + i * 11) % 100);
       if ((await pool.query('SELECT 1 FROM positions WHERE map_id=3 AND coord_x BETWEEN $1 AND $2 AND coord_y BETWEEN $3 AND $4', [x - 6, x + 6, y - 6, y + 6])).rowCount) continue;
@@ -67,6 +67,20 @@ describe.skipIf(!process.env.DATABASE_URL)('IA des monstres', () => {
     const p = await mpos(); expect(p.x).toBeLessThan(T.at.x); expect(Math.max(Math.abs(p.x - T.at.x), Math.abs(p.y - T.at.y))).toBeLessThanOrEqual(5);
     expect(await hp(T.b)).toBe(before);   // il ne s'est pas battu en fuyant
     await pool.query('UPDATE monsters SET hp_current=100 WHERE id=$1', [T.m]);
+  });
+  test('cases au sol : le volcan brûle un monstre au sol, pas un type insensible ni un volant ; brûlure horaire jamais mortelle', async () => {
+    const { terrain } = await import('../../src/game/terrain'); let v: any = null;
+    for (let x = 0; x < 400 && !v; x++) for (let y = 0; y < 400 && !v; y++) if (terrain(x, y, 1).kind === 'volcano') v = { x, y };
+    expect(v).toBeTruthy();
+    const burn = async () => (await pool.query('SELECT burn_until > now() b FROM monsters WHERE id=$1', [T.m])).rows[0].b;
+    await ai.stepEffects(pool, { id: T.m, map_id: 1, air: true, immune: false }, v); expect(await burn()).toBeNull();
+    await ai.stepEffects(pool, { id: T.m, map_id: 1, air: false, immune: true }, v); expect(await burn()).toBeNull();
+    await ai.stepEffects(pool, { id: T.m, map_id: 1, air: false, immune: false }, v); expect(await burn()).toBe(true);
+    await pool.query('UPDATE monsters SET hp_current=5 WHERE id=$1', [T.m]);
+    expect((await call('/admin/tick', {}, T.adm)).status).toBe(200);
+    expect((await pool.query('SELECT hp_current FROM monsters WHERE id=$1', [T.m])).rows[0].hp_current).toBe(1);   // 5 − 10, jamais mortel
+    await pool.query('UPDATE monsters SET hp_current=100, burn_until=NULL WHERE id=$1', [T.m]);
+    expect((await call(`/admin/content/monsters/${T.type.id}`, { ground_immune: true }, T.adm, 'PUT')).j.ground_immune).toBe(true);
   });
   test('monstre lié à un personnage : n\'agit pas', async () => {
     await pool.query('INSERT INTO character_monster(character_id,monster_id) VALUES ($1,$2)', [T.a, T.m]);

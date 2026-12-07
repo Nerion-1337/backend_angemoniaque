@@ -49,5 +49,12 @@ export async function applyTileSpells() {
     if (dlt) byDelta.set(dlt, [...(byDelta.get(dlt) ?? []), r.id]);
   }
   for (const [dlt, ids] of byDelta) await pool.query('UPDATE characters SET hp_current=LEAST(hp_max, GREATEST(1, hp_current+$2)) WHERE id=ANY($1)', [ids, dlt]);
-  return rows.length;
+  // Monstres AU SOL (migration 76), vivants : même effet ; un type immunisé (`ground_immune`) ne subit pas les malus.
+  const { rows: ms } = await pool.query(`SELECT m.id, p.map_id, p.coord_x x, p.coord_y y, (m.ground_immune OR COALESCE(pr.ground_immune, false)) immune FROM monsters m JOIN positions p ON p.monsters_id=m.id
+    LEFT JOIN monsters pr ON pr.id=NULLIF(m.data->>'prototype','')::int WHERE NOT p.air AND m.hp_current > 0 AND p.map_id=ANY($1)`, [maps]);
+  for (const r of ms) {
+    const t = tileOf(r.map_id, terrain(r.x, r.y, r.map_id).kind), dlt = t ? tileHpDelta(t.spell_mode, t.spell_damage) : 0;
+    if (dlt > 0 || (dlt < 0 && !r.immune)) await pool.query('UPDATE monsters SET hp_current=LEAST(hp_max, GREATEST(1, hp_current+$2)) WHERE id=$1', [r.id, dlt]);
+  }
+  return rows.length + ms.length;
 }

@@ -10,6 +10,9 @@ files:
   - src/routes/admin/monsters.ts
   - src/routes/admin/bestiary.ts
   - src/index.ts
+  - src/routes/tick.ts
+  - src/game/tileTypes.ts
+  - src/game/burn.ts
   - src/game/structZone.ts
 symbols:
   - src/game/monsterAi.ts:decide
@@ -33,10 +36,12 @@ perceive (base → observation) → decide (pur) → act (base). `decide` est la
 - Cible : rang le plus faible (`specializations.current_rank`), puis état public le plus mauvais, puis le plus proche ; prioritaire hors d'atteinte et pas de pas possible → il frappe qui il peut.
 - Observation : le monstre connaît exactement SES caractéristiques et leur état ; d'un ennemi seulement rang, état de forme PUBLIC (`getPublicHealthState`), position, « m'a attaqué », « à portée » — jamais ses PV (`toEnemy`).
 - Fuite : vie ≤ fleeHp % (0 = jamais) → pas qui éloigne le plus de l'ennemi le plus proche, sans quitter la zone de fuite ; acculé : se défend si un ennemi est à portée, sinon reste.
-- Poursuite : pas vers la cible sans quitter la zone de combat. Sans ennemi : retour pas à pas au point d'attache. Un pas = 1 case (8 voisines), couche du monstre, jamais hors carte, MÊMES RÈGLES qu'un joueur : coût `stepCost` (type de case du monde, volant 1 partout, aquatique 1 sur l'eau, eau profonde interdite à pied), énergie divine des cases spéciales ; case non payable = pas impossible ; effets d'entrée des zones de structure (`zoneEntry(…, 'monster')`, migration 75). Comme une invocation, pas de brûlure du volcan.
+- Poursuite : pas vers la cible sans quitter la zone de combat. Sans ennemi : retour pas à pas au point d'attache. Un pas = 1 case (8 voisines), couche du monstre, jamais hors carte, MÊMES RÈGLES qu'un joueur : coût `stepCost` (type de case du monde, volant 1 partout, aquatique 1 sur l'eau, eau profonde interdite à pied), énergie divine des cases spéciales ; case non payable = pas impossible ; effets d'entrée des zones de structure (`zoneEntry(…, 'monster')`, migration 75). Arrivée sur une case (`stepEffects`) : monstre AU SOL d'un type non immunisé → brûlure du volcan (`burn_until`, BURN_DAMAGE / h au tick, jamais mortelle) ; volant ou `ground_immune` (type, migration 76) : rien.
 - Attaque par défaut (en attendant les sorts) : coûte l'énergie d'une attaque de joueur — `energy_cost` de l'arme portée (main principale d'abord, la sienne ou celle du type), sinon 5 —, payée même esquivée ; énergie insuffisante → pas d'attaque (il reste à côté ou s'approche) ; l'équilibrage passe par `energy_max` / `recovery` du type (régénération horaire) ; toucher = `hitChanceOn(agilité)` ; dégâts = arme portée (la sienne ou celle du type) × (Force − Force requise), sinon Force (≥ 1) ; − armure ; portée `range` (distance 3D) ; refusée en zone de paix (monstre ou cible) et selon les modes d'attaque (`range` > 1 = distance, sinon corps à corps).
 - Coup reçu : journal « Attaqué par … », événement `combat` public, sorts `on_struck` des objets portés ; mort = `die()` sans tueur (objets divins libérés). Pas d'XP d'esquive contre un monstre.
 - N'agissent pas : monstre mort / en attente de réincarnation, lié à un personnage (`character_monster`), invocations (table `summons`).
+
+- Cases au sol (migration 76) : sorts passifs de case (`applyTileSpells`, tick horaire) appliqués aussi aux monstres au sol vivants ; un type `ground_immune` ignore les malus, garde les bonus. Pose / déplacement admin : volcan permis à un type volant ou insensible (jamais l'eau).
 
 ## Gotchas
 - Une erreur sur un monstre est journalisée et n'arrête pas les autres (une transaction par monstre).

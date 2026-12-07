@@ -72,7 +72,7 @@ export const noteThreat = (db: any, monsterId: number, charId: number) =>
 const ACTORS = `SELECT m.*, p.id pos_id, p.map_id, p.coord_x, p.coord_y, p.air, mp.width map_w, mp.height map_h,
   COALESCE(m.ai_home_x, p.coord_x) hx, COALESCE(m.ai_home_y, p.coord_y) hy,
   COALESCE(m.ai_aggro, pr.ai_aggro, $1) z_aggro, COALESCE(m.ai_combat, pr.ai_combat, $2) z_combat, COALESCE(m.ai_flee, pr.ai_flee, $3) z_flee, COALESCE(m.ai_flee_hp, pr.ai_flee_hp, $4) flee_hp,
-  COALESCE(pr.locomotion, m.locomotion) loco
+  COALESCE(pr.locomotion, m.locomotion) loco, (m.ground_immune OR COALESCE(pr.ground_immune, false)) immune
   FROM monsters m JOIN positions p ON p.monsters_id=m.id JOIN maps mp ON mp.id=p.map_id LEFT JOIN monsters pr ON pr.id=NULLIF(m.data->>'prototype','')::int
   WHERE m.hp_current > 0 AND m.id NOT IN (SELECT monster_id FROM monster_respawns) AND m.id NOT IN (SELECT monster_id FROM character_monster)`;
 const NEAR = `EXISTS (SELECT 1 FROM positions cp JOIN characters c ON c.id=cp.character_id WHERE cp.map_id=a.map_id AND NOT c.blocked AND c.hp_current > 0
@@ -132,13 +132,18 @@ export async function perceive(db: any, m: any) {
   return { obs, targets, self, gear };
 }
 
+/** Arrivée sur une case : volcan (monstre au sol, type non immunisé : brûlé comme un joueur), effets d'entrée des zones de structure. */
+export async function stepEffects(db: any, m: { id: number; map_id: number; air: boolean; immune: boolean }, to: Cell) {
+  if (!m.air && !m.immune && terrain(to.x, to.y, m.map_id).burn) await (await import('./burn.js')).igniteMonster(db, m.id);
+  await (await import('./structZone.js')).zoneEntry(db, 'monster', m.id);
+}
 /** Exécute l'action ; renvoie la carte à rafraîchir pour un déplacement. */
 async function act(db: any, m: any, a: Action, targets: Map<number, Target>, self: Target, gear: { dmg: number; cost: number }) {
   if (a.kind === 'move') {   // pas payé comme celui d'un joueur ; effets d'entrée des zones de structure
     const mv = (a.to as Move);
     await db.query('UPDATE monsters SET energy_current=energy_current-$2, divine_energy_current=divine_energy_current-$3 WHERE id=$1', [m.id, mv.cost ?? 0, mv.divine ?? 0]);
     await db.query('UPDATE positions SET coord_x=$2, coord_y=$3 WHERE id=$1', [m.pos_id, a.to.x, a.to.y]);
-    await (await import('./structZone.js')).zoneEntry(db, 'monster', m.id); return true;
+    await stepEffects(db, m, a.to); return true;
   }
   if (a.kind !== 'attack') return false;
   await db.query('UPDATE monsters SET energy_current=energy_current-$2 WHERE id=$1', [m.id, gear.cost]);   // payé même si l'attaque est esquivée

@@ -29,6 +29,7 @@ export async function hourlyTick() {
   await reincarnateDue(pool); // bestiaire (Étape 2 phase 3) : réincarnation différée des monstres tués avec délai
   // Brûlure du volcan : BURN_DAMAGE par heure tant que burn_until est dans le futur (jamais mortelle : PV min. 1)
   await pool.query('UPDATE characters SET hp_current=GREATEST(1,hp_current-$1) WHERE burn_until>now() AND NOT blocked', [BURN_DAMAGE]);
+  await pool.query('UPDATE monsters SET hp_current=GREATEST(1,hp_current-$1) WHERE burn_until>now() AND hp_current > 0', [BURN_DAMAGE]);   // monstres au sol (migration 76)
   await applyTileSpells();   // sorts passifs des types de case (admin « Cases ») : bonus/malus de PV par heure passée sur la case
   await expireBuffs(pool, 'expires_at<=now()');   // toute capacité modifiée temporairement (buff de sort, pacte, portes) est rétablie
   await expireSummons(pool);      // invocations temporaires échues (lot D)

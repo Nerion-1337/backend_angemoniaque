@@ -40,13 +40,15 @@ const Place = z.object({
   gold: z.number().optional(), items: z.boolean().default(false), resources: z.boolean().default(false),
   divine: z.boolean().default(false), reincarnateH: z.number().int().min(0).optional()
 });
+/** Pose / déplacement : jamais sur l'eau ; volcan seulement pour un type volant ou insensible aux cases (migration 76). */
+const badCell = (kind: string, m: any) => kind === 'shallow' || kind === 'deep' || (kind === 'volcano' && !m?.ground_immune && !isAirLoco(m?.locomotion));
 def(bestiaryRoutes, 'post', '/admin/bestiary/place', Place, async (c, b) => {
   const { rows: [proto] } = await pool.query('SELECT * FROM monsters WHERE id=$1', [b.monsterId]);
   if (!proto) fail(404, 'Monstre inconnu');
   const { rows: [map] } = await pool.query('SELECT width, height FROM maps WHERE id=$1', [b.mapId]);
   if (!map) fail(404, 'Carte inconnue');
   if (b.x < 0 || b.y < 0 || b.x >= map.width || b.y >= map.height) fail(400, 'Hors de la carte');
-  if (['shallow', 'deep', 'volcano'].includes(terrain(b.x, b.y, b.mapId).kind)) fail(400, 'Case invadable (eau/volcan)');
+  if (badCell(terrain(b.x, b.y, b.mapId).kind, proto)) fail(400, 'Case invadable (eau/volcan)');
   if (await cellTaken(pool, b.mapId, b.x, b.y, isAirLoco(proto.locomotion))) fail(409, 'Case occupée');   // un volant peut survoler un élément au sol
   let n = 1, name = `${proto.name} #${n}`;
   while ((await pool.query('SELECT 1 FROM monsters WHERE name=$1', [name])).rowCount) name = `${proto.name} #${++n}`;
@@ -85,7 +87,9 @@ def(bestiaryRoutes, 'put', '/admin/bestiary/place/{posId}', z.object({ mapId: z.
   const { rows: [map] } = await pool.query('SELECT width, height FROM maps WHERE id=$1', [mapId]);
   if (!map) fail(404, 'Carte inconnue');
   if (b.x < 0 || b.y < 0 || b.x >= map.width || b.y >= map.height) fail(400, 'Hors de la carte');
-  if (['shallow', 'deep', 'volcano'].includes(terrain(b.x, b.y, mapId).kind)) fail(400, 'Case invadable (eau/volcan)');
+  const { rows: [mo] } = await pool.query(`SELECT (m.ground_immune OR COALESCE(pr.ground_immune, false)) ground_immune, COALESCE(pr.locomotion, m.locomotion) locomotion
+    FROM monsters m LEFT JOIN monsters pr ON pr.id=NULLIF(m.data->>'prototype','')::int WHERE m.id=$1`, [p.monsters_id]);
+  if (badCell(terrain(b.x, b.y, mapId).kind, mo)) fail(400, 'Case invadable (eau/volcan)');
   if (await cellTaken(pool, mapId, b.x, b.y, p.air, p.id)) fail(409, 'Case occupée');   // même couche (sol / airs) que le monstre déplacé
   await pool.query('UPDATE positions SET map_id=$1, coord_x=$2, coord_y=$3 WHERE id=$4', [mapId, b.x, b.y, p.id]);
   await pool.query('UPDATE monsters SET ai_home_x=NULL, ai_home_y=NULL WHERE id=$1', [p.monsters_id]);   // nouveau point d'attache (IA, migration 74)
