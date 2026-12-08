@@ -86,7 +86,7 @@ async function freeMoves(db: any, m: any): Promise<Move[]> {
   const { rows } = await db.query(`SELECT coord_x x, coord_y y FROM positions WHERE map_id=$1 AND coord_x BETWEEN $2 AND $3 AND coord_y BETWEEN $4 AND $5
     AND item_id IS NULL AND id<>$6 AND (building_id IS NOT NULL OR air=$7)`, [m.map_id, m.coord_x - 1, m.coord_x + 1, m.coord_y - 1, m.coord_y + 1, m.pos_id, m.air]);
   const taken = new Set(rows.map((r: any) => `${r.x},${r.y}`)), l: string[] = m.loco?.length ? m.loco : ['land'], out: Move[] = [];
-  const a = { mp: { map_id: m.map_id }, loco: { flying: l.includes('air'), aquatic: l.includes('water'), terrestrial: l.includes('land') } };
+  const a = { mp: { map_id: m.map_id }, loco: { flying: !!m.air, aquatic: l.includes('water'), terrestrial: l.includes('land') } };
   for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
     const x = m.coord_x + dx, y = m.coord_y + dy;
     if ((!dx && !dy) || x < 0 || y < 0 || x >= m.map_w || y >= m.map_h || taken.has(`${x},${y}`)) continue;
@@ -116,7 +116,7 @@ export async function perceive(db: any, m: any) {
     FROM positions cp JOIN characters c ON c.id=cp.character_id LEFT JOIN specializations s ON s.id=c.specialization_id
     WHERE cp.map_id=$2 AND NOT c.blocked AND c.hp_current > 0 AND cp.coord_x BETWEEN $3 AND $4 AND cp.coord_y BETWEEN $5 AND $6`,
     [m.id, m.map_id, home.x - far, home.x + far, home.y - far, home.y + far]);
-  const self: Target = { kind: 'monster', id: m.id, row: m, pos: { map_id: m.map_id, coord_x: m.coord_x, coord_y: m.coord_y }, armor: m.armor ?? 0, magicArmor: m.magic_armor ?? 0, agility: m.agility ?? 0, name: m.name };
+  const self: Target = { kind: 'monster', id: m.id, row: m, pos: { map_id: m.map_id, coord_x: m.coord_x, coord_y: m.coord_y, air: m.air }, armor: m.armor ?? 0, magicArmor: m.magic_armor ?? 0, agility: m.agility ?? 0, name: m.name };
   const range = Math.max(1, m.range ?? 1), mode = range > 1 ? 'ranged' : 'melee', myH = await targetElevation(db, self);
   const peaceHere = !!(await zoneAt(db, 'peace_radius', m.map_id, m.coord_x, m.coord_y));
   const targets = new Map<number, Target>(), enemies: Enemy[] = [];

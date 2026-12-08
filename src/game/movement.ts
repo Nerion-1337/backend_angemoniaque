@@ -1,8 +1,8 @@
-import { actorAir } from './layers.js';
+import { actorAir, effAir } from './layers.js';
 import { heightParts } from './levels.js'; import { walk } from './rules.js'; import { ignite } from './burn.js'; import { terrain } from './terrain.js'; import { tileCost, tileOf, loadTiles } from './tileTypes.js'; import { BLOCKING, occupiableAt, structureBonus } from './buildingCell.js'; import { fail, posOf } from '../lib/db.js';
 /** Invocation MONTÉE (characters.riding_summon_id, migration 43) : profil de déplacement d'après son type de monstre. */
 const MOUNT_SQL = `SELECT s.*, s.id summon_id, COALESCE(t.size, 1) size, t.model, t.icon, t.locomotion,
-    'air' = ANY(COALESCE(t.locomotion, '{land}')) flying, 'water' = ANY(COALESCE(t.locomotion, '{land}')) aquatic, 'land' = ANY(COALESCE(t.locomotion, '{land}')) terrestrial
+    loco_air(t.locomotion, s.airborne) flying, 'water' = ANY(COALESCE(t.locomotion, '{land}')) aquatic, 'land' = ANY(COALESCE(t.locomotion, '{land}')) terrestrial
   FROM characters c JOIN summons s ON s.id=c.riding_summon_id LEFT JOIN monsters t ON t.id=s.monster_id WHERE c.id=$1`;
 export const activeMount = async (db: any, id: number) => (await db.query(MOUNT_SQL, [id])).rows[0];
 export const isWater = (kind: string) => kind === 'shallow' || kind === 'deep';
@@ -30,7 +30,7 @@ export async function summonLoco(db: any, sm: any) {
   if (!sm.monster_id) return null;
   const { rows: [t] } = await db.query('SELECT locomotion FROM monsters WHERE id=$1', [sm.monster_id]);
   const l: string[] = t?.locomotion?.length ? t.locomotion : ['land'];
-  return { flying: l.includes('air'), aquatic: l.includes('water'), terrestrial: l.includes('land') };
+  return { flying: effAir(l, sm.airborne), aquatic: l.includes('water'), terrestrial: l.includes('land') };
 }
 /** Effets de caractéristique des sorts PASSIFS du type de la monture (spells.effects.stats, vision / portée). */
 export async function mountPassives(db: any, monsterId: number | null, summonId: number | null = null) {   // + sorts individuels (summon_spells, migration 56)

@@ -21,6 +21,8 @@ const Monster = z.object({
   attack_modes: z.object({ melee: z.boolean(), ranged: z.boolean(), spell: z.boolean() }).optional(),
   /** Migration 76 : insensible aux dégâts des cases (brûlure du volcan, sorts passifs de case en malus). */
   ground_immune: z.boolean().optional(),
+  /** Migration 78 : énergie pour décoller / se poser (type combinant le vol avec un autre déplacement), payée par la créature. */
+  air_toggle_cost: z.number().int().min(0).max(1e4).optional(),
   mountable: z.boolean().optional(), resummon_delay_h: z.number().min(0).max(8760).optional(),
   /** Taille 1 à 3 (migration 34) : monté, terrestre ou aquatique, élève le cavalier de `size` niveaux (+1 vision / portée par niveau). */
   size: z.number().int().min(1).max(3).optional(),

@@ -87,14 +87,16 @@ describe.skipIf(!process.env.DATABASE_URL)('IA des monstres', () => {
     await ai.monsterAiTick(); expect(await hp(T.a)).toBe(before);   // ai_enabled faux (défaut)
   });
   test('ancrage réglé en admin : centre des zones et case de réapparition', async () => {
-    const body = { enabled: false, homeX: T.at.x + 2, homeY: T.at.y, aggro: 1, combat: null, flee: null, fleeHp: null };
+    const { terrain } = await import('../../src/game/terrain');   // ancrage : une case praticable voisine (la carte 3 a de l'eau)
+    const dx = [2, -2, 3, -3].find(d => !['shallow', 'deep'].includes(terrain(T.at.x + d, T.at.y, 3).kind))!;
+    const body = { enabled: false, homeX: T.at.x + dx, homeY: T.at.y, aggro: 1, combat: null, flee: null, fleeHp: null };
     expect((await call(`/admin/bestiary/ai/${T.m}`, { ...body, homeX: -1 }, T.adm, 'PUT')).status).toBe(400);
-    expect((await call(`/admin/bestiary/ai/${T.m}`, body, T.adm, 'PUT')).status).toBe(200);
+    const put1 = await call(`/admin/bestiary/ai/${T.m}`, body, T.adm, 'PUT'); expect(put1.status, JSON.stringify(put1.j)).toBe(200);
     const st = (await call('/admin/bestiary/status', undefined, T.adm)).j.instances.find((i: any) => i.id === T.m);
-    expect(st).toMatchObject({ ai_enabled: false, ai_home_x: T.at.x + 2, ai_home_y: T.at.y });
-    await put(T.a, 6, 6); await put(T.b, -1, 0); await pool.query('UPDATE monsters SET hp_current=1, ground_immune=false WHERE id=$1', [T.m]);
+    expect(st).toMatchObject({ ai_enabled: false, ai_home_x: T.at.x + dx, ai_home_y: T.at.y });
+    await put(T.a, 6, 6); await put(T.b, dx > 0 ? -1 : 1, 0); await pool.query('UPDATE monsters SET hp_current=1, ground_immune=false WHERE id=$1', [T.m]);
     const r = await call('/combat/attack', { characterId: T.b, targetMonsterId: T.m }, T.btk); expect(r.j.killed).toBe(true);
-    expect(await mpos()).toEqual({ x: T.at.x + 2, y: T.at.y });   // réapparu (régénération immédiate) sur son ancrage
+    expect(await mpos()).toEqual({ x: T.at.x + dx, y: T.at.y });   // réapparu (régénération immédiate) sur son ancrage
   });
   test('monstre lié à un personnage : n\'agit pas', async () => {
     await pool.query('INSERT INTO character_monster(character_id,monster_id) VALUES ($1,$2)', [T.a, T.m]);

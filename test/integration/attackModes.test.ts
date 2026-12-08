@@ -28,12 +28,12 @@ describe.skipIf(!process.env.DATABASE_URL)('Modes d\'attaque des structures et d
     await pool.query("INSERT INTO character_items(character_id,item_id,equipped_slot) VALUES ($1,$2,'weapon_main')", [T.a, bow]);
     expect((await call('/combat/attack', { characterId: T.a, targetCharacterId: T.b }, T.tk)).status).toBe(200);
   });
-  test('type de monstre : attack_modes s\'applique à ses instances (cible) dans les deux sens', async () => {
+  test('type de monstre : attack_modes vaut pour le cavalier, pas pour la créature elle-même (2026-12-08)', async () => {
     const proto = (await call('/admin/content/monsters', { name: `Spectre${s}`, hp_max: 50, attack_modes: { melee: false, ranged: true, spell: true } }, T.adm)).j;
     expect(proto.attack_modes).toEqual({ melee: false, ranged: true, spell: true });
     const { rows: [m] } = await pool.query("INSERT INTO monsters(name,hp_max,hp_current,data) VALUES ($1,50,50,$2) RETURNING id", [`Spectre${s} #1`, JSON.stringify({ prototype: proto.id })]);
     await pool.query('INSERT INTO positions(map_id,coord_x,coord_y,monsters_id) VALUES (3,$1,$2,$3)', [T.at.x + 2, T.at.y + 2, m.id]);
     await pool.query('UPDATE positions SET coord_x=$2, coord_y=$3 WHERE character_id=$1', [T.b, T.at.x + 2, T.at.y + 1]);
-    const r = await call('/combat/attack', { characterId: T.b, targetMonsterId: m.id }, T.btk); expect(r.status).toBe(403); expect(r.j.error).toMatch(/Spectre.*corps à corps/);
+    const r = await call('/combat/attack', { characterId: T.b, targetMonsterId: m.id }, T.btk); expect(r.status, JSON.stringify(r.j)).toBe(200);   // au sol : attaquable au corps à corps
   });
 });

@@ -14,7 +14,7 @@ const CASTABLE = `SELECT s.*, src.source FROM spells s JOIN (
     UNION SELECT ss.spell_id, 'capacité : ' || sm.name FROM summon_spells ss JOIN summons sm ON sm.id=ss.summon_id
       JOIN characters ch ON sm.id IN (ch.controlled_summon_id, ch.riding_summon_id) WHERE ss.mode='active' AND ch.id=$1
   ) src ON src.spell_id=s.id`;
-import { cellTaken, isAirLoco } from '../game/layers.js';
+import { cellTaken, isAirLoco, setAirborne } from '../game/layers.js';
 export const spells = router();
 def(spells, 'get', '/spells/{characterId}', null, c => tx(async db => { const me = await ownChar(db, c, P(c, 'characterId'));
   return { spells: (await db.query(`SELECT DISTINCT ON (s.id) s.*, GREATEST(0, EXTRACT(EPOCH FROM cd.ready_at - now()))::int cooldown_left_s,
@@ -101,6 +101,15 @@ def(spells, 'post', '/summons/control', z.object({ characterId: z.number(), summ
 def(spells, 'post', '/summons/ride', z.object({ characterId: z.number(), summonId: z.number() }), (c, b) => tx(async db => {
   const me = await ownChar(db, c, b.characterId); if (me.controlled_summon_id) fail(409, 'Revenez d\'abord à votre héros');
   await ride(db, me, b.summonId); return { ok: true };
+}));
+/** Décoller / se poser (migration 78) : invocation du joueur dont le type combine le vol avec un autre déplacement. */
+def(spells, 'post', '/summons/{id}/air', z.object({ characterId: z.number(), air: z.boolean() }), (c, b) => tx(async db => {
+  const me = await ownChar(db, c, b.characterId);
+  const { rows: [s] } = await db.query('SELECT s.*, COALESCE(p.map_id, (SELECT map_id FROM positions WHERE character_id=$2)) map_id FROM summons s LEFT JOIN positions p ON p.summon_id=s.id WHERE s.id=$1 AND s.owner_id=$2', [P(c, 'id'), me.id]);
+  if (!s) fail(404, 'Invocation introuvable'); if (s.recalled_at) fail(409, `${s.name} est en réserve`);
+  const r = await setAirborne(db, 'summon', s.id, b.air);
+  if (r.changed) { await log(db, me.id, `${s.name} ${b.air ? 'décolle' : 'se pose'}${r.cost ? ` (-${r.cost} énergie)` : ''}`); broadcast(s.map_id, { type: 'moved' }); }
+  return { ok: true, airborne: b.air, cost: r.cost };
 }));
 /** Descendre : l'invocation reprend une case libre voisine du cavalier. Pas en eau profonde (le cavalier s'y noierait). */
 def(spells, 'post', '/summons/dismount', z.object({ characterId: z.number() }), (c, b) => tx(async db => {

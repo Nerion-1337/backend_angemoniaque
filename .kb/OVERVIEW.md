@@ -15,10 +15,11 @@ _Généré par `kb overview` — ne pas éditer ici ; notes manuelles dans `.kb/
 - Docker test target : `npm run typecheck && npm test` (utilisé par le hook pre-commit et CI)
 - kb : backend d'embedding `hash` (offline) dans `.kb/config.json`
 
-## Features (48)
+## Features (49)
 - **account-settings** [done] (.kb/cards/account-settings.md) Compte du joueur (mot de passe), comptes en admin, races réservées absentes de la création — Le joueur gère son compte ; l'admin voit tous les comptes, même sans personnage. — files: src/routes/auth.ts, src/routes/admin/players.ts, src/routes/characters.ts
 - **admin-players-divine** [done] (.kb/cards/admin-players-divine.md) Admin « Joueurs » (liste paginée + fiche éditable) et objets divins à familles libres — Section admin « Joueurs » (liste paginée par race, fiche éditable : caractéristiques, XP, or, rang, objets équipés / sac / coffre, sorts, bâtiments, divins ; plus de montures) et objets divins gérés c — files: src/routes/admin/players.ts, src/routes/admin/items.ts, src/game/content.ts, src/routes/admin/core.ts
 - **admin-socle** [done] (.kb/cards/admin-socle.md) Socle admin (Étape 2 phase 1) : rôles, CRUD contenu, règles transverses, production, audit — Socle du back-office (Étape 2) : rôles de compte, CRUD générique du contenu (races, rangs, monstres — dont les types montables, card `summon-ride` —, objets, bâtiments), règles transverses (coûts, pla — files: src/routes/admin.ts, src/routes/admin/core.ts, src/routes/admin/races.ts, src/routes/admin/monsters.ts (+11)
+- **air-ground** [done] (.kb/cards/air-ground.md) Vol / sol des créatures (décoller, se poser) ; en vol pas de corps à corps ; modes d'attaque du type = cavalier — Une créature (monstre posé, invocation, monture) dont le type combine le vol avec la marche ou la nage passe d'un état à l'autre (migration 78). — files: src/game/layers.ts, src/game/attackModes.ts, src/game/movement.ts, src/game/reach.ts (+5)
 - **bestiaire** [done] (.kb/cards/bestiaire.md) Bestiaire (phase 2): loot roll, hourly spawns, combat death, admin routes & status — Boucle du bestiaire (phase 2) : un monstre tué donne son butin (or + entrées pondérées de `monster_loot` : objets, ressources, exemplaires divins), des instances sauvages apparaissent au tick horaire  — files: src/game/loot.ts, src/game/combatlib.ts, src/routes/admin/bestiary.ts, src/routes/admin/monsters.ts (+2)
 - **bug-reports** [done] (.kb/cards/bug-reports.md) Signalements de bug (joueur ↔ équipe) — Un joueur signale un bug avec des captures ; l'équipe le lit, lui répond, le clôt. — files: src/routes/bugReports.ts, src/lib/security.ts, src/app.ts
 - **building-activation** [done] (.kb/cards/building-activation.md) Activation des bâtiments : options de conditions (objets, divins, sort, ressources, or, rang) — La capacité d'un bâtiment (franchir un portail, ou déclencher ses sorts « à activer ») peut exiger des conditions réglées dans l'admin, combinables : plusieurs options alternatives, chacune avec ses e — files: src/game/activation.ts, src/routes/buildings.ts, src/routes/divine.ts, src/routes/admin/buildings.ts (+1)
@@ -66,4 +67,4 @@ _Généré par `kb overview` — ne pas éditer ici ; notes manuelles dans `.kb/
 - **world2-angel-demon** [done] (.kb/cards/world2-angel-demon.md) Monde Anges & Démons (carte 2, 300x300) : zones, ressources, logique partagée — Monde 2 (Anges & Démons) : grille de zones 300×300 — démons à l'ouest, anges à l'est, bande neutre du Voile au centre. — files: src/game/world2.ts, src/game/resources2.ts, src/game/angelDemonMap.ts, src/game/terrain.ts (+1)
 
 ## File map
-- … 205 autres fichiers (utiliser `kb search`)
+- … 207 autres fichiers (utiliser `kb search`)
