@@ -47,7 +47,7 @@ def(buildingRoutes, 'get', '/admin/content/buildings', null, async c => {
   const q = c.req.query('q');
   const SEL = `SELECT b.*, ch.pseudo owner, t.name type_name, p.map_id, p.coord_x, p.coord_y FROM buildings b LEFT JOIN characters ch ON ch.id=b.owner_id
     LEFT JOIN buildings t ON t.id=b.type_id LEFT JOIN positions p ON p.building_id=b.id`;
-  const { rows } = q ? await pool.query(`${SEL} WHERE b.name ILIKE $1 ORDER BY b.name`, [`%${q}%`]) : await pool.query(`${SEL} ORDER BY b.name`);
+  const { rows } = q ? await pool.query(`${SEL} WHERE b.level_of IS NULL AND b.name ILIKE $1 ORDER BY b.name`, [`%${q}%`]) : await pool.query(`${SEL} WHERE b.level_of IS NULL ORDER BY b.name`);   // niveaux : onglets du type
   return rows;
 });
 def(buildingRoutes, 'post', '/admin/content/buildings', Building, async (c, b) => {

@@ -1,3 +1,4 @@
+import { NEXT_SQL } from '../game/entityLevels.js';
 import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, fail, log, dist } from '../lib/db.js'; import { buildFrom } from '../game/structTypes.js'; import { zoneCast, zoneEntry, canInteract, ownerOnly, SCOPES, SCOPE_LABEL, AFFECTS_LABEL } from '../game/structZone.js'; import { freeCell } from '../game/spawn.js';
 import { actor, travel } from '../game/movement.js'; import { activate, hasActivation, describeActivation } from '../game/activation.js'; import { Activations, activateWith, describe, missing, consumed, maxTimes } from '../game/structActivation.js'; import { doors, facing, syncGates } from '../game/gates.js'; import { pubDoor } from './divine.js'; import { SPELLS_OF } from '../game/structTypes.js'; import { Effects, pickTargets, applyEffects } from '../game/spellEffects.js'; import { loadTarget } from '../game/combatlib.js'; import { castSummon } from '../game/spellSummon.js'; import { terrain } from '../game/terrain.js'; import { broadcast } from '../realtime/ws.js'; import { checkBuildable } from '../game/gates.js'; import { repairCost, partialRepair } from '../game/structRepair.js'; import { resName } from '../game/deposits.js';
 export const buildings = router();
@@ -46,6 +47,7 @@ def(buildings, 'get', '/buildings/{id}/state/{characterId}', null, c => tx(async
   Object.assign(out, { armor: bd.armor ?? 0, magic_armor: bd.magic_armor ?? 0, rarity: bd.rarity, zone: Number(bd.bonus_radius) || 0, peace_radius: bd.peace_radius ?? 0, occupiable: !!bd.occupiable,
     owner: own?.pseudo ?? null, is_owner: bd.owner_id === me.id, scope: bd.scope, scope_label: SCOPE_LABEL[bd.scope], scope_choices: bd.owner_id === me.id ? bd.scope_choices ?? [] : [],
     can_interact: await canInteract(db, bd, me),
+    level: bd.level ?? 1, next_level: bd.owner_id === me.id && bd.type_id ? (await db.query(`SELECT ${NEXT_SQL('buildings', 't')} n FROM buildings t WHERE t.id=$1`, [bd.type_id])).rows[0]?.n ?? null : null,   // niveaux (migration 81)
     spells: sl.map((s: any) => ({ id: s.id, name: s.name, effects: s.effects, mode: s.mode, affects: s.affects, affects_label: AFFECTS_LABEL[s.affects] })) });
   // usine (migration 65) : récolte par case et par heure sur la zone, stock et capacité, ressources présentes dans la zone
   const prod = bd.data?.production ?? {};

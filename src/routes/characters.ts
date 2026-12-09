@@ -80,7 +80,7 @@ def(characters, 'get', '/characters/{id}', null, (c) => tx(async db => {
   const rc = await rankCombat(db, ch.id); Object.assign(s, { train_energy: rc.train_energy, train_xp: rc.train_xp });   // rang, sinon valeur générale
   const { rows: [m] } = await db.query('SELECT width,height FROM maps WHERE id=$1', [a.mp.map_id]); const { rows: [hp] } = await db.query('SELECT * FROM positions WHERE character_id=$1', [ch.id]);
   // Invocations : position (aucune si montée), montable / montée, allure et déplacement de leur type (migration 43).
-  const summons = (await db.query(`SELECT s.*, p.coord_x x, p.coord_y y, COALESCE(t.mountable, false) mountable, (s.id = $2) ridden, (s.recalled_at IS NOT NULL) reserve, t.model, t.icon, t.locomotion, t.air_toggle_cost, COALESCE(t.xp_enabled, false) xp_enabled, COALESCE(t.size, 1) size,
+  const summons = (await db.query(`SELECT s.*, p.coord_x x, p.coord_y y, COALESCE(t.mountable, false) mountable, (s.id = $2) ridden, (s.recalled_at IS NOT NULL) reserve, t.model, t.icon, t.locomotion, t.air_toggle_cost, COALESCE(t.xp_enabled, false) xp_enabled, (SELECT json_build_object('level', n.level, 'xp', n.xp_cost) FROM monsters n WHERE n.level_of=s.monster_id AND n.level=s.level+1) next_level, COALESCE(t.size, 1) size,
       EXISTS (SELECT 1 FROM monster_slots ms WHERE ms.monster_id=s.monster_id) equipable   -- parties équipables : fenêtre d'équipement
     FROM summons s LEFT JOIN positions p ON p.summon_id=s.id LEFT JOIN monsters t ON t.id=s.monster_id WHERE s.owner_id=$1 ORDER BY s.id`, [ch.id, ch.riding_summon_id ?? -1])).rows, sm = a.sm;
   const act = sm ? { kind: 'summon', id: sm.id, name: sm.name, hp_current: sm.hp_current, hp_max: sm.hp_max, energy_current: sm.energy_current, energy_max: sm.energy_max, recovery: sm.recovery, see: sm.see, ...(({ agility, strength, damage, armor, magicArmor }) => ({ agility, strength, damage, armor, magic_armor: magicArmor }))(await summonStats(db, sm)),   // + son équipement
@@ -127,4 +127,8 @@ def(characters, 'post', '/characters/{id}/upgrade/{stat}', null, (c) => tx(async
 // Avatar : choisi dans la boutique (/shop/use, /shop/checkout), plus de téléversement (migration 71).
 def(characters, 'get', '/characters/{id}/history', null, (c) => tx(async db => {
   const ch = await ownChar(db, c, P(c, 'id')); return (await db.query('SELECT action,created_at FROM history_action WHERE character_id=$1 ORDER BY id DESC LIMIT 100', [ch.id])).rows;
+}));
+// Niveaux (migration 81) : monter un objet du sac, un sort appris, sa structure ou son invocation au niveau suivant, avec l'XP du personnage.
+def(characters, 'post', '/levels/up', z.object({ characterId: z.number(), kind: z.enum(['item', 'spell', 'building', 'summon']), id: z.number().int() }), (c, b) => tx(async db => {
+  const me = await ownChar(db, c, b.characterId); return (await import('../game/entityLevels.js')).levelUp(db, me, b.kind, b.id);
 }));

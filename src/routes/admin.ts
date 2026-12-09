@@ -11,5 +11,6 @@ import { bestiaryRoutes } from './admin/bestiary.js';
 import { spellRoutes, monsterDetailRoutes } from './admin/monsterDetails.js';
 /** Espace administrateur — monté dans app.ts sous la garde `admin` (rôle du JWT). */
 import { tileRoutes } from './admin/tiles.js'; import { recipeRoutes } from './admin/recipes.js'; import { depositRoutes } from './admin/deposits.js'; import { statCostRoutes } from './admin/statCosts.js'; import { faithPactRoutes } from './admin/faithPact.js'; import { shopAdminRoutes } from './admin/shop.js';
+import { levelRoutes } from './admin/levels.js';
 export const adminRoutes = router();
-[coreRoutes, raceRoutes, monsterRoutes, itemRoutes, buildingRoutes, entityRoutes, playerRoutes, bestiaryRoutes, spellRoutes, monsterDetailRoutes, tileRoutes, recipeRoutes, depositRoutes, statCostRoutes, faithPactRoutes, shopAdminRoutes].forEach(r => adminRoutes.route('/', r));
+[coreRoutes, raceRoutes, monsterRoutes, itemRoutes, buildingRoutes, entityRoutes, playerRoutes, bestiaryRoutes, spellRoutes, monsterDetailRoutes, tileRoutes, recipeRoutes, depositRoutes, statCostRoutes, faithPactRoutes, shopAdminRoutes, levelRoutes].forEach(r => adminRoutes.route('/', r));

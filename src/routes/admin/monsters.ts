@@ -57,8 +57,8 @@ def(monsterRoutes, 'put', '/admin/content/monster-ai', AiConfig, async (c, b) =>
 });
 def(monsterRoutes, 'get', '/admin/content/monsters', null, async c => {
   const q = c.req.query('q');
-  const { rows } = q ? await pool.query('SELECT * FROM monsters WHERE name ILIKE $1 ORDER BY name', [`%${q}%`])
-    : await pool.query('SELECT * FROM monsters ORDER BY name');
+  const { rows } = q ? await pool.query('SELECT * FROM monsters WHERE level_of IS NULL AND name ILIKE $1 ORDER BY name', [`%${q}%`])
+    : await pool.query('SELECT * FROM monsters WHERE level_of IS NULL ORDER BY name');   // niveaux (migration 81) : onglets du type
   return rows;
 });
 def(monsterRoutes, 'post', '/admin/content/monsters', Monster, async (c, b) => {

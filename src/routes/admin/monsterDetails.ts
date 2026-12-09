@@ -40,7 +40,7 @@ async function checkSummon(e: any) {
 const capOf = (b: any) => (b.capMode === 'none' ? null : b.capValue ?? null);
 def(spellRoutes, 'get', '/admin/content/spells', null, async c => {
   const q = c.req.query('q'), rarity = c.req.query('rarity');
-  const where: string[] = [], args: any[] = [];
+  const where: string[] = ['s.level_of IS NULL'], args: any[] = [];   // niveaux (migration 81) : dans les onglets du sort
   if (q) { where.push(`s.name ILIKE $${args.push(`%${q}%`)}`); }
   if (rarity) { where.push(`s.rarity=$${args.push(rarity)}`); }
   // Décompte « appris par N » (personnages qui le possèdent) par sort.
@@ -49,6 +49,9 @@ def(spellRoutes, 'get', '/admin/content/spells', null, async c => {
      LEFT JOIN (SELECT spell_id,count(*)::int n FROM character_spells GROUP BY spell_id) l ON l.spell_id=s.id
      ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY s.name`, args);
   return rows;
+});
+def(spellRoutes, 'get', '/admin/content/spells/{id}', null, async c => {   // une fiche (onglets de niveaux, migration 81)
+  const { rows: [row] } = await pool.query('SELECT * FROM spells WHERE id=$1', [P(c, 'id')]); if (!row) fail(404, 'Sort inconnu'); return row;
 });
 def(spellRoutes, 'post', '/admin/content/spells', Spell, async (c, b) => {
   await assertRarity(b.rarity);
