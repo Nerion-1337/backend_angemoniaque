@@ -7,7 +7,7 @@ import { loadTarget, targetAt, applyDamage, raceDmg, structAttackedXp } from '..
 import { hitChanceOn, rng } from '../game/rules.js'; import { checkPeace } from '../game/gates.js';
 import { applyArmor } from '../game/rules.js'; import { noteThreat } from '../game/monsterAi.js';
 import { broadcast } from '../realtime/ws.js';
-import { combatEvent } from '../lib/events.js'; import { triggerItemSpells } from '../game/spellSummon.js'; import { gainXp, weaponXp, hitXp, rankCombat } from '../game/xp.js'; import { attackRange, dist3, groundReach, powerAt, powered, actorElevation, targetElevation, weaponReach } from '../game/reach.js';
+import { combatEvent } from '../lib/events.js'; import { triggerItemSpells } from '../game/spellSummon.js'; import { gainXp, weaponXp, hitXp, rankCombat, summonHitXp } from '../game/xp.js'; import { attackRange, dist3, groundReach, powerAt, powered, actorElevation, targetElevation, weaponReach } from '../game/reach.js';
 
 export const combat = router();
 const ATTACK_COST = 5;
@@ -63,7 +63,7 @@ def(combat, 'post', '/combat/attack', z.object({ characterId: z.number(), target
   const r = await applyDamage(db, t, dmg, me.id); await structAttackedXp(db, t);
   // XP des armes portées (items.xp_use) à chaque coup porté par le héros (pas l'invocation contrôlée), selon l'écart de rang.
   // + XP du coup porté (migration 46) : contre un joueur (rang de l'attaquant), contre un type de monstre / d'invocation (`xp_hit`)
-  const xp = !a.sm ? await gainXp(db, me.id, await weaponXp(db, me.id), t) + await gainXp(db, me.id, await hitXp(db, me.id, t), t) : 0;
+  const xp = !a.sm ? await gainXp(db, me.id, await weaponXp(db, me.id), t) + await gainXp(db, me.id, await hitXp(db, me.id, t), t) : await summonHitXp(db, a.sm, t);   // invocation contrôlée : son XP (migration 80)
   // Sorts des objets portés (lot D) : arme → au coup porté (le héros, pas une invocation contrôlée) ; armure / bouclier → à l'attaque reçue.
   const procs: string[] = [];
   if (!a.sm && !r.killed && t.kind !== 'building') procs.push(...await triggerItemSpells(db, me, { ...t, row: { ...t.row, hp_current: r.hp } }, 'on_hit'));

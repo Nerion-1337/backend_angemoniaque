@@ -18,6 +18,7 @@ export async function hourlyTick() {
     energy_current=LEAST(c.energy_max,c.energy_current+c.recovery),
     divine_energy_current=LEAST(c.divine_energy_max,c.divine_energy_current+c.recovery)
     FROM specializations s WHERE s.id=c.specialization_id AND NOT c.blocked`, [xpRate, fc.followersStep, fc.xpHour, fc.goldHour, off]);
+  await pool.query('UPDATE summons s SET xp=s.xp+t.xp_per_h FROM monsters t WHERE t.id=s.monster_id AND t.xp_enabled AND t.xp_per_h > 0');   // XP par heure des invocations (migration 80)
   await pool.query('UPDATE summons SET hp_current=LEAST(hp_max,hp_current+recovery), energy_current=LEAST(energy_max,energy_current+recovery), divine_energy_current=LEAST(divine_energy_max,divine_energy_current+recovery)');
   await forgetRested(pool);   // réserve : invocation sans équipement revenue au maximum → oubliée
   // Les monstres en attente de réincarnation (mort + délai) ne régénèrent pas avant l'échéance.

@@ -1,5 +1,5 @@
 import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, fail, log, dist, posOf } from '../lib/db.js'; import { freeCell } from '../game/spawn.js'; import { castSummon, ride } from '../game/spellSummon.js'; import { bagRoom } from '../game/bag.js';
-import { actor, spend, spendDivine } from '../game/movement.js'; import { maxSummons } from '../game/stats.js'; import { terrain } from '../game/terrain.js'; import { targetAt, applyDamage } from '../game/combatlib.js'; import { applyArmor, hitChanceOn, rng } from '../game/rules.js'; import { broadcast } from '../realtime/ws.js'; import { combatEvent } from '../lib/events.js'; import { Effects, pickTargets, applyEffects, isSelf, affectsTargets, allyCfgs } from '../game/spellEffects.js'; import { payCond } from '../game/conditions.js'; import { loadTarget } from '../game/combatlib.js'; import { isHarmful } from '../game/spellEffects.js'; import { gainXp } from '../game/xp.js'; import { SPELLS_OF } from '../game/structTypes.js'; import { checkPeace, zoneAt, peaceMsg } from '../game/gates.js';
+import { actor, spend, spendDivine } from '../game/movement.js'; import { maxSummons } from '../game/stats.js'; import { terrain } from '../game/terrain.js'; import { targetAt, applyDamage } from '../game/combatlib.js'; import { applyArmor, hitChanceOn, rng } from '../game/rules.js'; import { broadcast } from '../realtime/ws.js'; import { combatEvent } from '../lib/events.js'; import { Effects, pickTargets, applyEffects, isSelf, affectsTargets, allyCfgs } from '../game/spellEffects.js'; import { payCond } from '../game/conditions.js'; import { loadTarget } from '../game/combatlib.js'; import { isHarmful } from '../game/spellEffects.js'; import { gainXp, gainSummonXp, summonEarns } from '../game/xp.js'; import { SPELLS_OF } from '../game/structTypes.js'; import { checkPeace, zoneAt, peaceMsg } from '../game/gates.js';
 /** Sorts lançables : appris, liés (mode actif) à un objet ÉQUIPÉ ou à un bâtiment à soi (entity_spells), et capacités actives du
  *  type de monstre de l'invocation MONTÉE ou contrôlée (monster_spells, payées par elle). */
 const CASTABLE = `SELECT s.*, src.source FROM spells s JOIN (
@@ -85,7 +85,8 @@ def(spells, 'post', '/spells/cast', z.object({ characterId: z.number(), spellId:
   await (await import('../game/upkeep.js')).startUpkeep(db, me.id, sp, e.durationH ?? 0, made.summonId ?? null);   // entretien par heure (migration 79)
   if (!affectsTargets(e) && !e.summon) results.push({ target: me.pseudo, effect: 'aucun effet' });
   // XP du sort (spells.xp_use) : une fois par lancer, pondérée par l'écart de rang avec la première cible autre que soi.
-  const xp = await gainXp(db, me.id, sp.xp_use ?? 0, targets.find(t => !(t.kind === 'character' && t.id === me.id)));
+  const xpT = targets.find(t => !(t.kind === 'character' && t.id === me.id));   // lancé par une invocation qui gagne de l'XP : l'XP est la sienne (migration 80)
+  const xp = a.sm && await summonEarns(db, a.sm) ? await gainSummonXp(db, a.sm, sp.xp_use ?? 0, xpT) : await gainXp(db, me.id, sp.xp_use ?? 0, xpT);
   await log(db, me.id, `${sp.name} : ${results.map(x => `${x.target} ${x.effect}`).join(' ; ')}${paid ? ` (prix : ${paid})` : ''}`.slice(0, 300));
   for (const t of targets) broadcast(a.mp.map_id, combatEvent(t.id, false));
   if (e.summon || !targets.length) broadcast(a.mp.map_id, { type: 'spell' });
@@ -173,3 +174,8 @@ def(spells, 'post', '/actions/pickup', z.object({ characterId: z.number(), itemI
   return { ok: true, name: it?.name };
 }));
 // Pas de « libérer » : une invocation se rappelle (réserve) ; elle disparaît à sa mort ou, sans équipement, reposée (spellSummon.forgetRested).
+// Expérience des invocations (migration 80) : paliers et amélioration avec l'XP de l'invocation (type « gagne de l'XP »).
+def(spells, 'get', '/summons/{id}/upgrades/{characterId}', null, c => tx(async db => { const me = await ownChar(db, c, P(c, 'characterId'));
+  return (await import('../game/summonXp.js')).summonUpgrades(db, P(c, 'id'), me.id); }));
+def(spells, 'post', '/summons/{id}/upgrade/{stat}', z.object({ characterId: z.number() }), (c, b) => tx(async db => { const me = await ownChar(db, c, b.characterId);
+  return (await import('../game/summonXp.js')).upgradeSummon(db, P(c, 'id'), me.id, c.req.param('stat')); }));

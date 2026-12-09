@@ -11,6 +11,8 @@ const Monster = z.object({
   energy_max: z.number().int().optional(), energy_current: z.number().int().min(0).optional(),
   /** Migration 79 : énergie divine (réserve et maximum, régénérée par `recovery`) ; invocation unique (une seule à la fois dans le jeu). */
   divine_energy_max: z.number().int().min(0).max(1e6).optional(), divine_energy_current: z.number().int().min(0).max(1e6).optional(), summon_unique: z.boolean().optional(),
+  /** Migration 80 : l'invocation de ce type gagne de l'XP (par heure, par coup à mains nues ; le reste comme un personnage) ; gardée à la mort ou non. */
+  xp_enabled: z.boolean().optional(), xp_per_h: z.number().int().min(0).max(1e6).optional(), xp_unarmed: z.number().int().min(0).max(1e6).optional(), xp_keep: z.boolean().optional(),
   range: z.number().int().optional(), armor: z.number().int().optional(), magic_armor: z.number().int().min(0).optional(),
   gain_xp_hour: z.number().int().optional(), gold_current: z.number().optional(),
   guards_item: z.enum(['relique', 'arcane', 'artefact']).optional(), data: z.record(z.any()).optional(),

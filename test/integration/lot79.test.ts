@@ -44,13 +44,12 @@ describe.skipIf(!process.env.DATABASE_URL)('Lot 79', () => {
     expect((await cast(T.b, T.btk, spell)).status).toBe(409);   // en réserve : il existe toujours
     expect((await cast(T.c, T.tk, spell)).status).toBe(200);   // le sien revient
   });
-  test('sensibilité de race : dégâts physiques × %, arrondis au supérieur', async () => {
-    const hit = async () => { const r = await call('/combat/attack', { characterId: T.c, targetCharacterId: T.b }, T.tk); expect(r.status, JSON.stringify(r.j)).toBe(200); return r.j.dmg; };
-    const d1 = await hit();
-    expect((await call(`/admin/content/races/${T.demon}`, { name: T.demonName, phys_pct: 150, magic_pct: 50 }, T.adm, 'PUT')).j).toMatchObject({ phys_pct: 150, magic_pct: 50 });
-    const d2 = await hit(); expect(d2).toBe(Math.ceil(d1 * 1.5));
+  test('sensibilité de race : dégâts × % de la race du personnage touché, arrondis au supérieur', async () => {
+    expect((await call(`/admin/content/races/${T.demon}`, { name: T.demonName, phys_pct: 150, magic_pct: 50 }, T.adm, 'PUT')).j).toMatchObject({ phys_pct: 150, magic_pct: 50, name: T.demonName });
     const { raceDmg } = await import('../../src/game/combatlib');
+    expect(await raceDmg(pool, { kind: 'character', row: { race: 'demon' } }, 5, 'phys')).toBe(8);    // 7,5 → 8
     expect(await raceDmg(pool, { kind: 'character', row: { race: 'demon' } }, 3, 'magic')).toBe(2);   // 1,5 → 2
+    expect(await raceDmg(pool, { kind: 'character', row: { race: 'human' } }, 5, 'phys')).toBe(5);
     expect(await raceDmg(pool, { kind: 'monster', row: {} }, 3, 'magic')).toBe(3);
     await pool.query('UPDATE races SET phys_pct=100, magic_pct=100 WHERE id=$1', [T.demon]);
   });

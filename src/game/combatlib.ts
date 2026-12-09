@@ -49,7 +49,7 @@ export async function applyDamage(db: any, t: Target, dmg0: number, killerCharId
   if (killed) {
     if (t.kind === 'character') await die(db, t.row, killerCharId);
     else if (t.kind === 'monster') await monsterDeath(db, t, killerCharId);
-    else { await (await import('./summonGear.js')).dropSummonGear(db, t.id); await db.query('DELETE FROM summons WHERE id=$1', [t.id]); }   // son équipement tombe au sol
+    else { await (await import('./summonGear.js')).dropSummonGear(db, t.id); await (await import('./summonXp.js')).saveProgress(db, t.id); await db.query('DELETE FROM summons WHERE id=$1', [t.id]); }   // son équipement tombe au sol
   } return { hp, killed };
 }
 /** Programme la réincarnation différée d'un monstre (échéance due_at, rafraîchie si déjà morte). */

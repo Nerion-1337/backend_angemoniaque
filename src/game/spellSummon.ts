@@ -24,7 +24,7 @@ async function summonCell(db: any, mp: any, cell: { x?: number; y?: number } | u
 /** Tick : une invocation en réserve dont le type n'a pas d'équipement est oubliée une fois revenue au maximum de vie et d'énergie
  *  (la réinvoquer donne la même créature) ; avec équipement, elle est gardée jusqu'à sa mort. */
 export const forgetRested = (db: any) => db.query(`DELETE FROM summons s WHERE s.recalled_at IS NOT NULL AND s.hp_current >= s.hp_max AND s.energy_current >= s.energy_max
-  AND NOT EXISTS (SELECT 1 FROM monster_equips me WHERE me.monster_id=s.monster_id) AND NOT EXISTS (SELECT 1 FROM summon_items si WHERE si.summon_id=s.id)`);   // équipée (type ou propre) : gardée
+  AND NOT EXISTS (SELECT 1 FROM monster_equips me WHERE me.monster_id=s.monster_id) AND NOT EXISTS (SELECT 1 FROM summon_items si WHERE si.summon_id=s.id) AND s.xp = 0 AND s.upgrades = '{}'::jsonb`);   // équipée (type ou propre) ou avec de l'expérience : gardée
 /** Monter sur son invocation : type montable, case VOISINE (même monde, Chebyshev ≤ 1), pas déjà monté, pas en contrôlant une
  *  créature. L'invocation quitte la carte (elle n'est plus une cible) et porte son cavalier : voir movement.activeMount. */
 export async function ride(db: any, me: any, summonId: number, near = true) {
@@ -66,6 +66,7 @@ export async function castSummon(db: any, me: any, mp: any, s: any, spellId: num
        VALUES ($1,$2,$3,$3,$4,$5,$6,$7,$8,$8,$9,$10,$6,$11,$12,$13,$13) RETURNING id`,
       [me.id, m.name, m.hp_max ?? 1, m.recovery ?? 0, m.see ?? 3, m.strength ?? 0, m.agility ?? 0, m.energy_max ?? 0, m.armor ?? 0, m.magic_armor ?? 0, m.id, spellId, m.divine_energy_max ?? 0]);
     await db.query('INSERT INTO positions(map_id,coord_x,coord_y,summon_id) VALUES ($1,$2,$3,$4)', [mp.map_id, cell.x, cell.y, sm.id]);
+    if (m.xp_enabled && m.xp_keep) await (await import('./summonXp.js')).restoreProgress(db, sm.id, me.id, m.id);   // XP gardée à la mort (migration 80)
     refId = sm.id; out.summonId = sm.id; label = `invoque ${m.name}`;
     if (rideIt && m.mountable && !me.riding_summon_id) { await ride(db, me, sm.id, false); label += ' et monte dessus'; }
   } else if (s.kind === 'item') {
