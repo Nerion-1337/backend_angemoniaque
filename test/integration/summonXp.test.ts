@@ -24,7 +24,7 @@ describe.skipIf(!process.env.DATABASE_URL)('XP des invocations', () => {
     T.spell = (await call('/admin/content/spells', { name: `Appel Loupiot${s}`, energyCost: 0, effects: { summon: { kind: 'monster', refId: T.type } } }, T.adm)).j.id;
     await call(`/admin/players/${T.c}/grant`, { kind: 'spell', refId: T.spell }, T.adm);
   });
-  afterAll(async () => { await call(`/admin/content/spells/${T.spell}`, undefined, T.adm, 'DELETE'); });
+  afterAll(async () => { await pool.query('DELETE FROM character_spells WHERE character_id = ANY($1)', [[T.c]]); await call(`/admin/content/spells/${T.spell}`, undefined, T.adm, 'DELETE'); });
 
   test('réglages du type', async () => {
     expect((await call(`/admin/content/monsters/${T.type}`, undefined, T.adm)).j).toMatchObject({ xp_enabled: true, xp_per_h: 10, xp_unarmed: 3, xp_keep: false });

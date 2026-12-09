@@ -27,7 +27,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Lot 79', () => {
     await pool.query('UPDATE characters SET energy_current=100, energy_max=100, hp_max=500, hp_current=500, summon_cap=10 WHERE id = ANY($1)', [[T.c, T.b]]);
     ({ id: T.demon, name: T.demonName } = (await pool.query("SELECT id, name FROM races WHERE key='demon'")).rows[0]);
   });
-  afterAll(async () => {
+  afterAll(async () => { await pool.query('DELETE FROM character_spells WHERE character_id = ANY($1)', [[T.c, T.b]]);
     await pool.query('UPDATE races SET phys_pct=100, magic_pct=100 WHERE id=$1', [T.demon]);
     for (const id of T.spells) await call(`/admin/content/spells/${id}`, undefined, T.adm, 'DELETE');   // features.test compte les sorts
   });

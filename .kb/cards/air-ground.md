@@ -2,7 +2,7 @@
 title: Vol / sol des créatures (décoller, se poser) ; en vol pas de corps à corps ; modes d'attaque du type = cavalier
 slug: air-ground
 status: done
-updated: 2026-12-08
+updated: 2026-12-09
 files:
   - src/game/layers.ts
   - src/game/attackModes.ts
@@ -26,6 +26,7 @@ tests:
 Une créature (monstre posé, invocation, monture) dont le type combine le vol avec la marche ou la nage passe d'un état à l'autre (migration 78).
 
 ## Business rules
+- (2026-12-10) Carte (`map.ts`) : `flying` = `positions.air` (couche réelle tenue par `pos_air_of`), `mount_flying` = `loco_air` de la monture montée (null sans monture). Avant, un COALESCE s'arrêtait sur la branche « monture » (false, jamais NULL) : toute créature non montée et tout monstre posé s'affichaient au sol même en vol.
 - Vol effectif = type avec 'air' ET (seulement volant OU `airborne`) : `effAir` (TS) ≡ `loco_air(locomotion, airborne)` (SQL). `airborne` (monsters, summons) défaut vrai = comportement d'avant.
 - `positions.air` suit l'état (trigger `pos_air_of`, rafraîchi quand `airborne` change, cavalier compris).
 - Décoller / se poser (`setAirborne`) : type combiné seulement (409 sinon) ; se poser sur l'eau demande un aquatique, sur la terre un terrestre ; case libre sur l'autre couche ; coût `monsters.air_toggle_cost` du TYPE, payé par la créature (409 si insuffisant) ; monstre posé sur un volcan → brûlé (sauf insensible).

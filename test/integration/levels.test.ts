@@ -20,7 +20,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Niveaux', () => {
     T.tk = await login(`nv${s}@x.fr`); T.c = (await call('/characters', { pseudo: `nv${s}`, race: 'human' }, T.tk)).j.id;
     await pool.query('UPDATE characters SET summon_cap=10 WHERE id=$1', [T.c]);
   });
-  afterAll(async () => { for (const id of T.spells) await call(`/admin/content/spells/${id}`, undefined, T.adm, 'DELETE'); });
+  afterAll(async () => { await pool.query('DELETE FROM character_spells WHERE character_id = ANY($1)', [[T.c]]); for (const id of T.spells) await call(`/admin/content/spells/${id}`, undefined, T.adm, 'DELETE'); });
 
   test('objet : onglet niveau 2 (copie complète), caché de la liste, monté depuis le sac avec l\'XP du joueur', async () => {
     const it = (await call('/admin/content/items', { name: `Lame${s}`, slot: 'weapon', armor: 1, weapon_damage: 2 }, T.adm)).j; expect(it.id).toBeTruthy();

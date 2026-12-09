@@ -3,17 +3,19 @@ import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, fail,
 import { actor, spend, spendDivine } from '../game/movement.js'; import { maxSummons } from '../game/stats.js'; import { terrain } from '../game/terrain.js'; import { targetAt, applyDamage } from '../game/combatlib.js'; import { applyArmor, hitChanceOn, rng } from '../game/rules.js'; import { broadcast } from '../realtime/ws.js'; import { combatEvent } from '../lib/events.js'; import { Effects, pickTargets, applyEffects, isSelf, affectsTargets, allyCfgs } from '../game/spellEffects.js'; import { payCond } from '../game/conditions.js'; import { loadTarget } from '../game/combatlib.js'; import { isHarmful } from '../game/spellEffects.js'; import { gainXp, gainSummonXp, summonEarns } from '../game/xp.js'; import { SPELLS_OF } from '../game/structTypes.js'; import { checkPeace, zoneAt, peaceMsg } from '../game/gates.js';
 /** Sorts lançables : appris, liés (mode actif) à un objet ÉQUIPÉ ou à un bâtiment à soi (entity_spells), et capacités actives du
  *  type de monstre de l'invocation MONTÉE ou contrôlée (monster_spells, payées par elle). */
+/** Sorts lançables. Créature CONTRÔLÉE : seulement ses capacités (type + propres), plus aucun sort du joueur (appris, objets, bâtiments) ;
+ *  sinon les sorts du joueur + les capacités de sa monture. */
 const CASTABLE = `SELECT s.*, src.source FROM spells s JOIN (
-    SELECT spell_id, 'appris' source FROM character_spells WHERE character_id=$1
+    SELECT spell_id, 'appris' source FROM character_spells WHERE character_id=$1 AND NOT EXISTS (SELECT 1 FROM characters k WHERE k.id=$1 AND k.controlled_summon_id IS NOT NULL)
     UNION SELECT es.spell_id, 'objet : ' || i.name FROM entity_spells es JOIN character_items ci ON ci.item_id=es.ref_id JOIN items i ON i.id=es.ref_id
-      WHERE es.kind='item' AND es.mode='active' AND ci.character_id=$1 AND ci.equipped_slot IS NOT NULL
+      WHERE es.kind='item' AND es.mode='active' AND ci.character_id=$1 AND ci.equipped_slot IS NOT NULL AND NOT EXISTS (SELECT 1 FROM characters k WHERE k.id=$1 AND k.controlled_summon_id IS NOT NULL)
     UNION SELECT es.spell_id, 'bâtiment : ' || b.name FROM entity_spells es JOIN buildings b ON ${SPELLS_OF} JOIN positions bp ON bp.building_id=b.id
       JOIN positions me ON me.character_id=$1 AND me.map_id=bp.map_id AND GREATEST(abs(me.coord_x-bp.coord_x), abs(me.coord_y-bp.coord_y)) <= 1
-      WHERE es.kind='building' AND es.mode='active' AND b.owner_id=$1
+      WHERE es.kind='building' AND es.mode='active' AND b.owner_id=$1 AND NOT EXISTS (SELECT 1 FROM characters k WHERE k.id=$1 AND k.controlled_summon_id IS NOT NULL)
     UNION SELECT ms.spell_id, 'capacité : ' || sm.name FROM monster_spells ms JOIN summons sm ON sm.monster_id=ms.monster_id
-      JOIN characters ch ON sm.id IN (ch.controlled_summon_id, ch.riding_summon_id) WHERE ms.mode='active' AND ch.id=$1
+      JOIN characters ch ON sm.id = COALESCE(ch.controlled_summon_id, ch.riding_summon_id) WHERE ms.mode='active' AND ch.id=$1
     UNION SELECT ss.spell_id, 'capacité : ' || sm.name FROM summon_spells ss JOIN summons sm ON sm.id=ss.summon_id
-      JOIN characters ch ON sm.id IN (ch.controlled_summon_id, ch.riding_summon_id) WHERE ss.mode='active' AND ch.id=$1
+      JOIN characters ch ON sm.id = COALESCE(ch.controlled_summon_id, ch.riding_summon_id) WHERE ss.mode='active' AND ch.id=$1
   ) src ON src.spell_id=s.id`;
 import { cellTaken, isAirLoco, setAirborne } from '../game/layers.js';
 export const spells = router();

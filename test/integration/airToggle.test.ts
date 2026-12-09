@@ -32,7 +32,14 @@ describe.skipIf(!process.env.DATABASE_URL)('Vol / sol des créatures', () => {
     await pool.query('UPDATE summons SET energy_current=50 WHERE id=$1', [summon.id]);
     expect((await call(`/summons/${summon.id}/air`, { characterId: T.c, air: true }, T.tk)).status).toBe(200);
     expect(await air('character_id', T.c)).toBe(true);
+    const seen = async () => { const { rows: [p] } = await pool.query('SELECT map_id, coord_x x, coord_y y FROM positions WHERE summon_id=$1', [summon.id]);   // carte : couche réelle
+      return (await call(`/map/${p.map_id}/area?x=${p.x}&y=${p.y}&r=1`, undefined, T.tk)).j.find((e: any) => e.summon_id === summon.id); };
+    const me = async () => (await call(`/map/3/area?x=${T.at.x}&y=${T.at.y}&r=2`, undefined, T.tk)).j.find((e: any) => e.char_id === T.c);
+    expect(await me()).toMatchObject({ flying: true, mount_flying: true });
     await call('/summons/dismount', { characterId: T.c }, T.tk);
+    expect((await seen()).flying).toBe(true);   // descendu : la créature reste en vol à l'écran
+    expect((await call(`/summons/${summon.id}/air`, { characterId: T.c, air: false }, T.tk)).status).toBe(200);
+    expect((await seen()).flying).toBe(false);
   });
   test('type seulement terrestre (ou seulement volant) : pas de changement d\'état', async () => {
     const { summon } = await summonAndRide(call, T.adm, T.c, T.tk, { name: `Mulet${s}`, locomotion: ['land'] }, false);
