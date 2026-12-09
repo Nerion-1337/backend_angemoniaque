@@ -8,7 +8,7 @@
 import { z } from '../lib/route.js';
 import { pool, tx, log, dist } from '../lib/db.js'; import { cfgAll } from './content.js';
 import { getPublicHealthState, hitChanceOn, rng, applyArmor, computeCharacterDamage } from './rules.js';
-import { loadTarget, applyDamage, type Target } from './combatlib.js'; import { dist3, targetElevation } from './reach.js';
+import { loadTarget, applyDamage, raceDmg, type Target } from './combatlib.js'; import { dist3, targetElevation } from './reach.js';
 import { modeBlock } from './attackModes.js'; import { zoneAt } from './gates.js'; import { terrain } from './terrain.js'; import { stepCost } from './movement.js'; import { loadTiles, tileOf } from './tileTypes.js';
 import { broadcast } from '../realtime/ws.js'; import { combatEvent } from '../lib/events.js'; import { triggerItemSpells } from './spellSummon.js';
 
@@ -156,7 +156,7 @@ async function act(db: any, m: any, a: Action, targets: Map<number, Target>, sel
   await db.query('UPDATE monsters SET energy_current=energy_current-$2 WHERE id=$1', [m.id, gear.cost]);   // payé même si l'attaque est esquivée
   const t = targets.get(a.target)!, hit = hitChanceOn(m.agility ?? 0, t);
   if (rng.roll() >= hit) { await log(db, t.id, `Esquive l'attaque de ${m.name}`); broadcast(m.map_id, combatEvent(t.id, false, true)); return false; }
-  const dmg = applyArmor(gear.dmg, t.armor), r = await applyDamage(db, t, dmg, null as any);
+  const dmg = await raceDmg(db, t, applyArmor(gear.dmg, t.armor), 'phys'), r = await applyDamage(db, t, dmg, null as any);
   await log(db, t.id, `Attaqué par ${m.name} : -${dmg} PV${r.killed ? ' (vaincu)' : ''}`);
   if (!r.killed) { const out = await triggerItemSpells(db, t.row, self, 'on_struck'); if (out.length) await log(db, t.id, out.join(' ; ').slice(0, 300)); }   // armure / bouclier portés
   broadcast(m.map_id, combatEvent(t.id, r.killed)); return false;

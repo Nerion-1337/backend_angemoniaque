@@ -20,6 +20,18 @@ export async function targetAt(db: any, mapId: number, x: number, y: number, air
   const { rows: [p] } = await db.query('SELECT * FROM positions WHERE map_id=$1 AND coord_x=$2 AND coord_y=$3 AND item_id IS NULL AND (character_id IS NOT NULL OR monsters_id IS NOT NULL OR summon_id IS NOT NULL) AND ($4::boolean IS NULL OR air=$4) ORDER BY air LIMIT 1', [mapId, x, y, air ?? null]);
   return p ? loadTarget(db, p) : null;
 }
+/** Sensibilité de race (migration 79) : dégâts reçus par un personnage × % de sa race, arrondis au supérieur.
+ *  `phys` = corps à corps et distance, `magic` = sorts. Les autres cibles ne changent pas. */
+export async function raceDmg(db: any, t: { kind: string; row: any }, dmg: number, nature: 'phys' | 'magic') {
+  if (t.kind !== 'character' || !(dmg > 0)) return dmg;
+  const { rows: [r] } = await db.query(`SELECT ${nature === 'phys' ? 'phys_pct' : 'magic_pct'} p FROM races WHERE key=$1`, [t.row.race]);
+  return r && r.p !== 100 ? Math.ceil(dmg * r.p / 100) : dmg;
+}
+/** Structure touchée (migration 79) : son propriétaire gagne `xp_attacked`. */
+export async function structAttackedXp(db: any, t: { kind: string; row: any; name: string }) {
+  if (t.kind !== 'building' || !t.row.owner_id || !(t.row.xp_attacked > 0)) return;
+  const xp = await gainXp(db, t.row.owner_id, t.row.xp_attacked); if (xp) await log(db, t.row.owner_id, `${t.name} attaquée : +${xp} XP`);
+}
 /** Applique des dégâts ; gère la mort (joueur → Monde des Morts + objets divins, boss → butin au vainqueur, invocation → disparaît). */
 export async function applyDamage(db: any, t: Target, dmg0: number, killerCharId: number) {
   const { left: dmg } = await (await import('./shields.js')).absorb(db, t.kind, t.id, dmg0);   // boucliers d'abord (migration 66)

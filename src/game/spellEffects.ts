@@ -1,5 +1,5 @@
 import { z } from '../lib/route.js';
-import { applyDamage, type Target } from './combatlib.js'; import { applyArmor } from './rules.js';
+import { applyDamage, raceDmg, structAttackedXp, type Target } from './combatlib.js'; import { applyArmor } from './rules.js';
 /**
  * Moteur de sorts v2 (spells.effects, migrations 20 et 63). Un sort sans effets ({}) n'a aucun effet.
  * - target : single (une case à portée ; portée 0 = soi-même : le lanceur, ou la créature qu'il contrôle) | area (entités à `radius`).
@@ -80,13 +80,13 @@ export const poolValue = (cur: number, max: number, value: number, min = 0) => M
 /** Applique les effets à une cible ; renvoie un résumé lisible. */
 export async function applyEffects(db: any, caster: any, spellId: number, e: EffectsT, t: Target) {
   const out: string[] = [], dur = timed(e), now = { dmg: dur ? e.instantDamage : e.damage, heal: dur ? e.instantHeal : e.heal };
-  if (now.dmg > 0) { const dmg = applyArmor(now.dmg, t.magicArmor), r = await applyDamage(db, t, dmg, caster.id); out.push(`-${dmg} PV${r.killed ? ' (vaincu)' : ''}`); if (r.killed) return out.join(', '); }
+  if (now.dmg > 0) { const dmg = await raceDmg(db, t, applyArmor(now.dmg, t.magicArmor), 'magic'), r = await applyDamage(db, t, dmg, caster.id); await structAttackedXp(db, t); out.push(`-${dmg} PV${r.killed ? ' (vaincu)' : ''}`); if (r.killed) return out.join(', '); }
   const tbl = { character: 'characters', monster: 'monsters', summon: 'summons' }[t.kind];
   if (!tbl) return out.join(', ') || 'aucun effet';
   if (now.heal > 0) { await db.query(`UPDATE ${tbl} SET hp_current=LEAST(hp_max, hp_current+$2) WHERE id=$1`, [t.id, now.heal]); out.push(`+${now.heal} PV`); }
   if (e.shield) { await (await import('./shields.js')).putShield(db, t.kind, t.id, spellId || null, e.shield.max, e.shield.regen, e.durationH); out.push(`bouclier ${e.shield.max}${e.shield.regen ? ` (+${e.shield.regen}/h)` : ''}`); }
   if (dur && (e.damage > 0 || e.heal > 0)) {   // par heure pendant la durée : dégâts réduits par l'armure magique au lancer (minimum 1/h)
-    const dph = e.damage > 0 ? applyArmor(e.damage, t.magicArmor) : 0;
+    const dph = e.damage > 0 ? await raceDmg(db, t, applyArmor(e.damage, t.magicArmor), 'magic') : 0;
     await db.query("INSERT INTO spell_dots(target_kind,target_id,spell_id,caster_id,damage_per_h,heal_per_h,until) VALUES ($1,$2,$3,$4,$5,$6,now()+make_interval(secs => $7::numeric * 3600)) ON CONFLICT (target_kind, target_id, spell_id) WHERE spell_id IS NOT NULL DO UPDATE SET damage_per_h=EXCLUDED.damage_per_h, heal_per_h=EXCLUDED.heal_per_h, caster_id=EXCLUDED.caster_id, until=EXCLUDED.until",   // même sort : délai renouvelé, jamais additionné
       [t.kind, t.id, spellId, caster.id || null, dph, e.heal, e.durationH]);
     if (dph) out.push(`-${dph} PV/h pendant ${e.durationH} h`); if (e.heal) out.push(`+${e.heal} PV/h pendant ${e.durationH} h`);

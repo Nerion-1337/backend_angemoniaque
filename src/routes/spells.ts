@@ -68,7 +68,7 @@ def(spells, 'post', '/spells/cast', z.object({ characterId: z.number(), spellId:
     if (!targets.length && !e.summon && !shieldBs.length) fail(409, 'Aucune cible valable');   // bouclier : une structure alliée suffit
   }
   const paid = await payCond(db, me, sp.conditions, `spell:${sp.id}`, sp.name);   // conditions : prix du lanceur (ressources, objets, PV, caractéristiques)
-  await spendDivine(db, me, sp.divine_energy_cost ?? 0);   // énergie divine : toujours le personnage
+  await spendDivine(db, me, sp.divine_energy_cost ?? 0, a, payer);   // énergie divine : payée comme l'énergie (créature contrôlée : elle)
   await spend(db, me, a, sp.energy_cost, payer);
   const results: any[] = [];
   // Esquive (2026-12-04) : un sort offensif suit l'équation d'agilité contre un personnage, un monstre ou une invocation ; une structure n'esquive pas.
@@ -80,7 +80,9 @@ def(spells, 'post', '/spells/cast', z.object({ characterId: z.number(), spellId:
     results.push({ target: t.name, effect: await applyEffects(db, me, sp.id, e, t) });
   }
   for (const bd of shieldBs) { await (await import('../game/shields.js')).putShield(db, 'building', bd.id, sp.id, e.shield!.max, e.shield!.regen, e.durationH); results.push({ target: bd.name, effect: `bouclier ${e.shield!.max}${e.shield!.regen ? ` (+${e.shield!.regen}/h)` : ''}` }); }
-  if (e.summon) results.push({ target: me.pseudo, effect: await castSummon(db, me, a.mp, { ...e.summon, durationH: e.durationH }, sp.id, !!b.ride && !a.sm, affectsTargets(e) ? undefined : { x: b.x, y: b.y }, e.range) });
+  const made: { summonId?: number } = {};
+  if (e.summon) results.push({ target: me.pseudo, effect: await castSummon(db, me, a.mp, { ...e.summon, durationH: e.durationH }, sp.id, !!b.ride && !a.sm, affectsTargets(e) ? undefined : { x: b.x, y: b.y }, e.range, made) });
+  await (await import('../game/upkeep.js')).startUpkeep(db, me.id, sp, e.durationH ?? 0, made.summonId ?? null);   // entretien par heure (migration 79)
   if (!affectsTargets(e) && !e.summon) results.push({ target: me.pseudo, effect: 'aucun effet' });
   // XP du sort (spells.xp_use) : une fois par lancer, pondérée par l'écart de rang avec la première cible autre que soi.
   const xp = await gainXp(db, me.id, sp.xp_use ?? 0, targets.find(t => !(t.kind === 'character' && t.id === me.id)));
@@ -129,7 +131,7 @@ def(spells, 'post', '/summons/{id}/recall', z.object({ characterId: z.number() }
   const { rows: [s] } = await db.query('SELECT s.*, p.map_id FROM summons s LEFT JOIN positions p ON p.summon_id=s.id WHERE s.id=$1 AND s.owner_id=$2', [P(c, 'id'), me.id]);
   if (!s) fail(404, 'Invocation introuvable'); if (s.recalled_at) fail(409, `${s.name} est déjà en réserve`);
   if (s.id === me.riding_summon_id) fail(409, 'Descendez d\'abord de votre monture');
-  await db.query('DELETE FROM positions WHERE summon_id=$1', [s.id]); await db.query('UPDATE summons SET recalled_at=now() WHERE id=$1', [s.id]);
+  await db.query('DELETE FROM positions WHERE summon_id=$1', [s.id]); await db.query('UPDATE summons SET recalled_at=now() WHERE id=$1', [s.id]); await db.query('DELETE FROM spell_upkeeps WHERE summon_id=$1', [s.id]);
   if (me.controlled_summon_id === s.id) await db.query('UPDATE characters SET controlled_summon_id=NULL WHERE id=$1', [me.id]);
   await log(db, me.id, `Rappelle ${s.name}`); if (s.map_id) broadcast(s.map_id, { type: 'moved' }); return { ok: true };
 }));

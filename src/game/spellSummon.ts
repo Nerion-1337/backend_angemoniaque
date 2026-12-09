@@ -43,7 +43,7 @@ export async function ride(db: any, me: any, summonId: number, near = true) {
 }
 /** Exécute l'invocation d'un sort pour le lanceur ; renvoie un libellé. Contrôles avant toute écriture. `spellId` : sort lanceur
  *  (délai après la mort de l'invocation) ; `rideIt` : monter dessus aussitôt si son type est montable. */
-export async function castSummon(db: any, me: any, mp: any, s: any, spellId: number | null = null, rideIt = false, at?: { x?: number; y?: number }, range = 1) {   // s : effects.summon déjà validé (Effects) ; at : case choisie
+export async function castSummon(db: any, me: any, mp: any, s: any, spellId: number | null = null, rideIt = false, at?: { x?: number; y?: number }, range = 1, out: { summonId?: number } = {}) {   // s : effects.summon déjà validé (Effects) ; at : case choisie
   let refId: number, label: string;
   if (s.kind === 'monster') {
     const { rows: [m] } = await db.query('SELECT * FROM monsters WHERE id=$1', [s.refId]); if (!m) fail(404, 'Monstre à invoquer inconnu');
@@ -51,20 +51,22 @@ export async function castSummon(db: any, me: any, mp: any, s: any, spellId: num
     const { rows: [kept] } = await db.query('SELECT id, name FROM summons WHERE owner_id=$1 AND monster_id=$2 AND recalled_at IS NOT NULL ORDER BY id LIMIT 1', [me.id, m.id]);
     const cap = await maxSummons(db, me), n = (await db.query('SELECT count(*)::int n FROM summons WHERE owner_id=$1', [me.id])).rows[0].n;
     if (!kept && n >= cap) fail(409, `Limite d'invocations atteinte (${cap} max)`);
+    // Invocation unique (migration 79) : une seule de ce type dans tout le jeu, sur la carte ou en réserve (la sienne en réserve revient).
+    if (!kept && m.summon_unique && (await db.query('SELECT 1 FROM summons WHERE monster_id=$1', [m.id])).rowCount) fail(409, `${m.name} est unique : il est déjà invoqué`);
     const cell = await summonCell(db, mp, at, range, isAirLoco(m.locomotion));
     if (kept) {
-      await db.query('UPDATE summons SET recalled_at=NULL WHERE id=$1', [kept.id]);
+      await db.query('UPDATE summons SET recalled_at=NULL WHERE id=$1', [kept.id]); out.summonId = kept.id;
       await db.query('INSERT INTO positions(map_id,coord_x,coord_y,summon_id) VALUES ($1,$2,$3,$4)', [mp.map_id, cell.x, cell.y, kept.id]);
       if (rideIt && m.mountable && !me.riding_summon_id) await ride(db, me, kept.id, false);
       if (s.durationH > 0) await db.query("INSERT INTO spell_summons(caster_id,kind,ref_id,qty,until) VALUES ($1,'monster',$2,1,now()+make_interval(secs => $3::numeric * 3600))", [me.id, kept.id, s.durationH]);
       return `rappelle ${kept.name}${s.durationH > 0 ? ` pour ${s.durationH} h` : ''}`;
     }
     const { rows: [sm] } = await db.query(
-      `INSERT INTO summons(owner_id,name,hp_current,hp_max,recovery,see,strength,agility,energy_current,energy_max,armor,magic_armor,damage,monster_id,spell_id)
-       VALUES ($1,$2,$3,$3,$4,$5,$6,$7,$8,$8,$9,$10,$6,$11,$12) RETURNING id`,
-      [me.id, m.name, m.hp_max ?? 1, m.recovery ?? 0, m.see ?? 3, m.strength ?? 0, m.agility ?? 0, m.energy_max ?? 0, m.armor ?? 0, m.magic_armor ?? 0, m.id, spellId]);
+      `INSERT INTO summons(owner_id,name,hp_current,hp_max,recovery,see,strength,agility,energy_current,energy_max,armor,magic_armor,damage,monster_id,spell_id,divine_energy_max,divine_energy_current)
+       VALUES ($1,$2,$3,$3,$4,$5,$6,$7,$8,$8,$9,$10,$6,$11,$12,$13,$13) RETURNING id`,
+      [me.id, m.name, m.hp_max ?? 1, m.recovery ?? 0, m.see ?? 3, m.strength ?? 0, m.agility ?? 0, m.energy_max ?? 0, m.armor ?? 0, m.magic_armor ?? 0, m.id, spellId, m.divine_energy_max ?? 0]);
     await db.query('INSERT INTO positions(map_id,coord_x,coord_y,summon_id) VALUES ($1,$2,$3,$4)', [mp.map_id, cell.x, cell.y, sm.id]);
-    refId = sm.id; label = `invoque ${m.name}`;
+    refId = sm.id; out.summonId = sm.id; label = `invoque ${m.name}`;
     if (rideIt && m.mountable && !me.riding_summon_id) { await ride(db, me, sm.id, false); label += ' et monte dessus'; }
   } else if (s.kind === 'item') {
     const { rows: [it] } = await db.query('SELECT id, name FROM items WHERE id=$1', [s.refId]); if (!it) fail(404, 'Objet à invoquer inconnu');

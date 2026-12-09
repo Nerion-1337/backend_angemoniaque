@@ -18,6 +18,8 @@ const Building = z.object({
   structure: z.number().int().optional(), size: z.number().int().optional(),
   /** XP gagnée par le joueur à chaque coup porté (touché) contre cette structure (migration 47) ; une structure invulnérable n'est pas attaquable. */
   xp_hit: z.number().int().min(0).max(1e6).optional(),
+  /** Migration 79 : XP donnée au PROPRIÉTAIRE de la structure chaque fois qu'elle est touchée. */
+  xp_attacked: z.number().int().min(0).max(1e6).optional(),
   prerequisites: z.record(z.any()).optional(), data: z.record(z.any()).optional(),
   /** Lot 4 : armure de la structure ; case occupable ; bonus de l'occupant ; attaques possibles contre l'occupant. */
   armor: z.number().int().min(0).optional(), occupiable: z.boolean().optional(),

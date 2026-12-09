@@ -8,7 +8,10 @@ const Monster = z.object({
   name: z.string().max(80), hp_max: z.number().int().optional(), hp_current: z.number().int().optional(),
   recovery: z.number().int().optional(), see: z.number().int().optional(),
   strength: z.number().int().optional(), agility: z.number().int().optional(),
-  energy_max: z.number().int().optional(), range: z.number().int().optional(), armor: z.number().int().optional(), magic_armor: z.number().int().min(0).optional(),
+  energy_max: z.number().int().optional(), energy_current: z.number().int().min(0).optional(),
+  /** Migration 79 : énergie divine (réserve et maximum, régénérée par `recovery`) ; invocation unique (une seule à la fois dans le jeu). */
+  divine_energy_max: z.number().int().min(0).max(1e6).optional(), divine_energy_current: z.number().int().min(0).max(1e6).optional(), summon_unique: z.boolean().optional(),
+  range: z.number().int().optional(), armor: z.number().int().optional(), magic_armor: z.number().int().min(0).optional(),
   gain_xp_hour: z.number().int().optional(), gold_current: z.number().optional(),
   guards_item: z.enum(['relique', 'arcane', 'artefact']).optional(), data: z.record(z.any()).optional(),
   /** Réapparition (migration 24) : recréé ou non, délai (h), conditions sur les éléments limités chez les joueurs. */
@@ -59,7 +62,7 @@ def(monsterRoutes, 'get', '/admin/content/monsters', null, async c => {
 def(monsterRoutes, 'post', '/admin/content/monsters', Monster, async (c, b) => {
   await assertRarity(b.rarity);
   await syncDivine(0, b);
-  const row = await safeInsert('monsters', pgArr(b));
+  const row = await safeInsert('monsters', pgArr({ ...b, divine_energy_current: b.divine_energy_current ?? b.divine_energy_max }));
   await bumpContent(); await audit(c, 'monster.create', 'monster', row.id, null, b);
   return row;
 });

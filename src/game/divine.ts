@@ -39,6 +39,7 @@ export const deathLoss = (xp: number, gold: number, pct: number) => ({ xp: Math.
 export async function die(db: any, victim: any, killerCharId: number | null) {
   await db.query('UPDATE divine_items SET holder_character_id=$2 WHERE holder_character_id=$1', [victim.id, killerCharId]);
   if (killerCharId) await refreshSurcharge(db, killerCharId);
+  await (await import('./upkeep.js')).endUpkeepsAtDeath(db, victim.id);   // entretiens « jusqu'à sa mort » (migration 79)
   const { rows: [m] } = await db.query('SELECT width w, height h FROM maps WHERE id=$1', [DEAD_MAP]);
   const c = await freeCell(db, DEAD_MAP, Math.floor(m.w / 2), Math.floor(m.h / 2), 20);
   await db.query('UPDATE positions SET map_id=$4, coord_x=$2, coord_y=$3 WHERE character_id=$1', [victim.id, c.x, c.y, DEAD_MAP]);

@@ -24,6 +24,9 @@ const Spell = z.object({
   divineEnergyCost: z.number().int().min(0).max(1e6).optional(),
   /** Délai avant de pouvoir relancer le sort, en heures (décimales permises ; 0 = aucun), par lanceur (migration 43). */
   cooldownH: z.number().min(0).max(8760).optional(),
+  /** Migration 79 : énergie par heure payée par le lanceur en plus du coût, pendant la durée des effets (sans durée : jusqu'à sa mort ;
+   *  sort d'invocation : jusqu'au rappel ou à la mort de l'invocation). */
+  upkeepPerH: z.number().int().min(0).max(1e6).optional(),
   /** Effets ({} = aucun) ; conditions (prix du lanceur). */
   effects: z.union([z.object({}).strict(), Effects]).optional(), conditions: z.union([z.object({}).strict(), Cond]).optional(),
   /** XP gagnée par le lanceur à chaque lancer réussi (migration 35), pondérée par l'écart de rang avec la cible. */
@@ -51,9 +54,9 @@ def(spellRoutes, 'post', '/admin/content/spells', Spell, async (c, b) => {
   await assertRarity(b.rarity);
   await checkSummon(b.effects);
   const { rows: [row] } = await pool.query(
-    `INSERT INTO spells(name,energy_cost,description,rarity,effects,conditions,xp_use,divine_energy_cost,cooldown_h,cap_mode,cap_value,shop)
-     VALUES ($1,COALESCE($2,10),$3,$4,$5,$6,$7,$8,$9,$10,$11,false) RETURNING *`,
-    [b.name, b.energyCost ?? null, b.description ?? null, b.rarity ?? 'commun', JSON.stringify(b.effects ?? {}), JSON.stringify(b.conditions ?? {}), b.xpUse ?? 0, b.divineEnergyCost ?? 0, b.cooldownH ?? 0, b.capMode ?? 'none', capOf(b)]);
+    `INSERT INTO spells(name,energy_cost,description,rarity,effects,conditions,xp_use,divine_energy_cost,cooldown_h,cap_mode,cap_value,shop,upkeep_per_h)
+     VALUES ($1,COALESCE($2,10),$3,$4,$5,$6,$7,$8,$9,$10,$11,false,$12) RETURNING *`,
+    [b.name, b.energyCost ?? null, b.description ?? null, b.rarity ?? 'commun', JSON.stringify(b.effects ?? {}), JSON.stringify(b.conditions ?? {}), b.xpUse ?? 0, b.divineEnergyCost ?? 0, b.cooldownH ?? 0, b.capMode ?? 'none', capOf(b), b.upkeepPerH ?? 0]);
   await audit(c, 'spell.create', 'spell', row.id, null, b);
   return row;
 });
@@ -64,10 +67,10 @@ def(spellRoutes, 'put', '/admin/content/spells/{id}', Spell.partial(), async (c,
     `UPDATE spells SET name=COALESCE($2,name), energy_cost=COALESCE($3,energy_cost), description=COALESCE($4,description), rarity=COALESCE($5,rarity),
       effects=CASE WHEN $6::jsonb IS NULL THEN effects ELSE $6::jsonb END, conditions=CASE WHEN $7::jsonb IS NULL THEN conditions ELSE $7::jsonb END,
       xp_use=COALESCE($8,xp_use), divine_energy_cost=COALESCE($9,divine_energy_cost), cooldown_h=COALESCE($10,cooldown_h),
-      cap_mode=COALESCE($11,cap_mode), cap_value=CASE WHEN $11::text IS NULL THEN cap_value ELSE $12 END
+      cap_mode=COALESCE($11,cap_mode), cap_value=CASE WHEN $11::text IS NULL THEN cap_value ELSE $12 END, upkeep_per_h=COALESCE($13,upkeep_per_h)
      WHERE id=$1 RETURNING *`,
     [P(c, 'id'), b.name, b.energyCost ?? null, b.description ?? null, b.rarity ?? null, b.effects !== undefined ? JSON.stringify(b.effects) : null, b.conditions !== undefined ? JSON.stringify(b.conditions) : null,
-     b.xpUse ?? null, b.divineEnergyCost ?? null, b.cooldownH ?? null, b.capMode ?? null, b.capMode ? capOf(b) : null]);
+     b.xpUse ?? null, b.divineEnergyCost ?? null, b.cooldownH ?? null, b.capMode ?? null, b.capMode ? capOf(b) : null, b.upkeepPerH ?? null]);
   if (!row) fail(404, 'Sort inconnu');
   await audit(c, 'spell.update', 'spell', P(c, 'id'), null, b);
   return row;

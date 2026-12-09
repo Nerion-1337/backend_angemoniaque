@@ -3,7 +3,7 @@ import { modeBlock, checkModes, actorEnt } from '../game/attackModes.js';
 import { tx, ownChar, fail, log, dist, trimLog } from '../lib/db.js';
 import { actor, travel, spend } from '../game/movement.js';
 import { gearStats } from '../game/stats.js';
-import { loadTarget, targetAt, applyDamage } from '../game/combatlib.js';
+import { loadTarget, targetAt, applyDamage, raceDmg, structAttackedXp } from '../game/combatlib.js';
 import { hitChanceOn, rng } from '../game/rules.js'; import { checkPeace } from '../game/gates.js';
 import { applyArmor } from '../game/rules.js'; import { noteThreat } from '../game/monsterAi.js';
 import { broadcast } from '../realtime/ws.js';
@@ -59,8 +59,8 @@ def(combat, 'post', '/combat/attack', z.object({ characterId: z.number(), target
     if (dodgeXp) await log(db, t.id, `Esquive l'attaque de ${at.name} : +${dodgeXp} XP`);
     await log(db, me.id, `Attaque ratée sur ${t.name}`); broadcast(a.mp.map_id, combatEvent(t.id, false, true)); return { dmg: 0, missed: true, hitChance: hit, killed: false }; }
   const pw = powerAt(rg.d, rg.range, rg.w.fullAt, rg.w.start, rg.w.end), power = Math.round(pw);   // grande portée : départ → 100 % à la case X → reste au bout
-  const raw = powered(at.damage, pw), dmg = applyArmor(raw, t.armor);   // dégâts arrondis au supérieur ; armure physique : réduction directe
-  const r = await applyDamage(db, t, dmg, me.id);
+  const raw = powered(at.damage, pw), dmg = await raceDmg(db, t, applyArmor(raw, t.armor), 'phys');   // dégâts arrondis au supérieur ; armure physique : réduction directe ; sensibilité de race
+  const r = await applyDamage(db, t, dmg, me.id); await structAttackedXp(db, t);
   // XP des armes portées (items.xp_use) à chaque coup porté par le héros (pas l'invocation contrôlée), selon l'écart de rang.
   // + XP du coup porté (migration 46) : contre un joueur (rang de l'attaquant), contre un type de monstre / d'invocation (`xp_hit`)
   const xp = !a.sm ? await gainXp(db, me.id, await weaponXp(db, me.id), t) + await gainXp(db, me.id, await hitXp(db, me.id, t), t) : 0;

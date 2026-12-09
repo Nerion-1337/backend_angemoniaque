@@ -18,7 +18,7 @@ export async function hourlyTick() {
     energy_current=LEAST(c.energy_max,c.energy_current+c.recovery),
     divine_energy_current=LEAST(c.divine_energy_max,c.divine_energy_current+c.recovery)
     FROM specializations s WHERE s.id=c.specialization_id AND NOT c.blocked`, [xpRate, fc.followersStep, fc.xpHour, fc.goldHour, off]);
-  await pool.query('UPDATE summons SET hp_current=LEAST(hp_max,hp_current+recovery), energy_current=LEAST(energy_max,energy_current+recovery)');
+  await pool.query('UPDATE summons SET hp_current=LEAST(hp_max,hp_current+recovery), energy_current=LEAST(energy_max,energy_current+recovery), divine_energy_current=LEAST(divine_energy_max,divine_energy_current+recovery)');
   await forgetRested(pool);   // réserve : invocation sans équipement revenue au maximum → oubliée
   // Les monstres en attente de réincarnation (mort + délai) ne régénèrent pas avant l'échéance.
   await pool.query('UPDATE monsters m SET hp_current=LEAST(m.hp_max,m.hp_current+m.recovery), energy_current=LEAST(m.energy_max,m.energy_current+m.recovery), divine_energy_current=LEAST(m.divine_energy_max,m.divine_energy_current+m.recovery) WHERE m.id NOT IN (SELECT monster_id FROM monster_respawns)');
@@ -36,6 +36,7 @@ export async function hourlyTick() {
   await regenDeposits();          // gisements : stock régénéré jusqu'au maximum (lot 5)
   await revertTempRanks(pool);   // fin des rangs temporaires (lot 3)
   await hourlySpellEffects();   // dégâts sur la durée + sorts passifs des objets équipés / montures actives
+  await (await import('../game/upkeep.js')).chargeUpkeeps(pool);   // entretien des sorts (migration 79)
 }
 /**
  * Gains horaires d'un personnage (affichage, mêmes formules que le tick) : XP (× xp_rate) et or, avec leur détail :
