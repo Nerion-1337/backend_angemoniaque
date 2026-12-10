@@ -6,11 +6,11 @@ const PATHS: Record<string, string> = {
   human: '<path d="M42 30 l6 -12 6 8 6 -10 6 10 6 -8 6 12 z" fill="#f4d58a" stroke="#7a5a1c" stroke-width="2"/>',   // couronne (pointe centrale en x = 60, axe de la tête)
   demon: '<path d="M36 44 C28 30 30 18 40 12 C38 24 42 32 46 38 z M84 44 C92 30 90 18 80 12 C82 24 78 32 74 38 z" fill="#2b1110" stroke="#ff8a5c" stroke-width="2"/>',   // cornes
   angel: '<ellipse cx="60" cy="16" rx="22" ry="6" fill="none" stroke="#fff2b0" stroke-width="4"/>',   // auréole
-  // capuche du spectre : recouvre la tête, visage dans l'ombre, deux yeux pâles
-  spectre: '<path d="M30 76 C28 40 42 22 60 20 C78 22 92 40 90 76 C82 64 72 58 60 58 C48 58 38 64 30 76 z" fill="#0c0c10" stroke="#8f97a6" stroke-width="2.5"/><ellipse cx="60" cy="50" rx="15" ry="17" fill="#050507"/><ellipse cx="54" cy="50" rx="2.6" ry="1.6" fill="#cfe3ff"/><ellipse cx="66" cy="50" rx="2.6" ry="1.6" fill="#cfe3ff"/>',
+  // capuche du spectre : autour de la tête (ouverture évidée), le bonhomme de base reste visible
+  spectre: '<path fill-rule="evenodd" d="M28 84 C26 44 40 20 60 12 C80 20 94 44 92 84 C82 77 71 74 60 74 C49 74 38 77 28 84 z M60 25 C46 25 37 36 37 50 C37 63 47 71 60 71 C73 71 83 63 83 50 C83 36 74 25 60 25 z" fill="#1b1b1f" stroke="#8f97a6" stroke-width="2.5"/>',
   nephilim: '<path d="M60 4 l9 14 -9 14 -9 -14 z" fill="#d9c6ff" stroke="#6a4bb8" stroke-width="2"/><ellipse cx="60" cy="18" rx="24" ry="6" fill="none" stroke="#b28cff" stroke-width="2" stroke-dasharray="10 6"/>',   // cristal, auréole brisée
 };
-const COLOR: Record<string, string> = { human: '#d9b47a', demon: '#ec623c', angel: '#bfe4ff', nephilim: '#b28cff', spectre: '#18181f' };
+const COLOR: Record<string, string> = { human: '#d9b47a', demon: '#ec623c', angel: '#bfe4ff', nephilim: '#b28cff', spectre: '#292929' };
 export function raceSvg(race: string, color?: string) {
   const c = /^#[0-9a-f]{6}$/i.test(color ?? '') ? color! : COLOR[race] ?? '#9a8a6a';
   // race très sombre (ex. Spectre, noir) : contour pâle pour que la silhouette reste visible

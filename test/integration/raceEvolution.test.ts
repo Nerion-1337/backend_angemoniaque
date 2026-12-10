@@ -41,7 +41,9 @@ describe.skipIf(!process.env.DATABASE_URL)('Races : création, évolution ; supp
     expect((await call(`/characters/${T.c}/evolve`, { race: T.key }, T.tk)).status).toBe(403);
     await pool.query(`UPDATE characters SET xp=600, resources='{"ame_cristallisee": 7}' WHERE id=$1`, [T.c]);
     ev = (await call(`/characters/${T.c}/evolutions`, undefined, T.tk)).j.find((r: any) => r.key === T.key); expect(ev.ok).toBe(true);
+    await pool.query("UPDATE characters SET portrait='data:image/png;base64,AA==', look='human_noble' WHERE id=$1", [T.c]);   // avatar et apparence choisis avant
     const r = await call(`/characters/${T.c}/evolve`, { race: T.key }, T.tk); expect(r.status, JSON.stringify(r.j)).toBe(200);
+    expect((await pool.query('SELECT portrait, look, avatar_id FROM characters WHERE id=$1', [T.c])).rows[0]).toEqual({ portrait: null, look: null, avatar_id: null });   // ceux de la nouvelle race
     const { rows: [c] } = await pool.query('SELECT c.race, c.hp_max, c.resources, s.name FROM characters c JOIN specializations s ON s.id=c.specialization_id WHERE c.id=$1', [T.c]);
     expect(c).toMatchObject({ race: T.key, hp_max: 300, name: `Éveil${s}` }); expect(c.resources.ame_cristallisee).toBe(2);   // 5 consommés
   });

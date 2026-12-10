@@ -26,7 +26,8 @@ export async function evolve(db: any, ch: any, race: string) {
   await activate(db, ch, { activation: { groups } }, { err: `Conditions non remplies pour devenir ${r.name}` });
   const { rows: [s] } = await db.query('SELECT id FROM specializations WHERE race=$1 ORDER BY current_rank LIMIT 1', [race]);
   if (!s) fail(409, 'Cette race n’a pas encore de rang');
-  await db.query('UPDATE characters SET race=$2 WHERE id=$1', [ch.id, race]);
+  // avatar et apparence choisis (articles de l'ancienne race) remis à zéro : ceux par défaut de la nouvelle race s'appliquent (2026-12-10)
+  await db.query('UPDATE characters SET race=$2, avatar_id=NULL, portrait=NULL, look=NULL WHERE id=$1', [ch.id, race]);
   await applySpec(db, ch.id, s.id);
   const z = await spawnZone(db, race), c = await freeCell(db, z.m, z.x, z.y, z.r);
   await db.query('UPDATE positions SET map_id=$2, coord_x=$3, coord_y=$4 WHERE character_id=$1', [ch.id, z.m, c.x, c.y]);

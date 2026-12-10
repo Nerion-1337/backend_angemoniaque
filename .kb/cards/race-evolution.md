@@ -2,7 +2,7 @@
 title: Races : création (sélectionnable), transformation sous conditions, couleur ; suppression de personnage ; admin promu à la connexion
 slug: race-evolution
 status: done
-updated: 2026-12-03
+updated: 2026-12-10
 files:
   - src/game/raceEvolution.ts
   - src/game/activation.ts
@@ -26,7 +26,7 @@ Une race peut être réservée à l'évolution ; un personnage y accède en remp
 - Sans groupe : pas de transformation vers la race (défaut).
 - Une option dont `races` est renseigné SANS la race actuelle n'est ni proposée ni utilisable ; race sans option restante → absente de /evolutions (le bouton « Transformation » disparaît) et 403 à /evolve.
 - Couleur : `#rrggbb` (400 sinon), publique via GET /ranking/races (key, name, color des races actives).
-- Évolution (POST /characters/{id}/evolve) : 1re option remplie, race changée, 1er rang de la race (applySpec : caractéristiques ajustées), déplacé dans la zone d'apparition de la race, journal.
+- Évolution (POST /characters/{id}/evolve) : 1re option remplie, race changée (2026-12-10 : avatar, portrait et apparence 3D choisis remis à NULL → ceux par défaut de la nouvelle race ; les articles achetés restent acquis), 1er rang de la race (applySpec : caractéristiques ajustées), déplacé dans la zone d'apparition de la race, journal.
 - GET /characters/{id}/evolutions : races accessibles, chaque option avec ce qui manque.
 - Suppression (DELETE /characters/{id}, son compte seulement) : bonus de pactes / fidélités retirés aux deux parties (expireBuffs) puis pactes, fidélités, annonces du marché, objets, sorts, positions (et celles de ses invocations) supprimés ; objets divins rendus ; constructions sans propriétaire. Refus s'il dirige une guilde.
 - Admin : à la CONNEXION aussi, l'email ADMIN_EMAIL devient admin s'il n'existe encore aucun admin (compte créé avant de régler ADMIN_EMAIL).
