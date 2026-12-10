@@ -8,3 +8,7 @@ test('couronne centrée sur la tête', () => {
   for (let i = 0; i < nums.length; i += 2) { x += nums[i]; max = Math.max(max, x); }
   expect((Number(x0) + max) / 2).toBe(head);
 });
+test('Spectre (noir) : capuche, contour pâle lisible', () => {
+  const svg = raceSvg('spectre', '#18181f');
+  expect(svg).toMatch(/capuche|M30 76 C28 40/); expect(svg).toContain('stroke="#8f97a6"'); expect(svg).not.toContain('stroke="#18181f"');
+});

@@ -2,7 +2,7 @@
 title: Classement filtré (race, palier, guilde) et présentation publique d'une guilde
 slug: ranking-guild
 status: done
-updated: 2026-12-05
+updated: 2026-12-10
 files:
   - src/game/avatars.ts
   - src/routes/ranking.ts
@@ -16,6 +16,8 @@ tests:
 Filtrer le classement et ouvrir la présentation d'une guilde depuis n'importe quel nom de guilde.
 
 ## Business rules
+- (2026-12-10) Filtres du classement : `races` = toutes les races ACTIVES (key, name, color), plus seulement celles qui ont des personnages : une race ajoutée apparaît aussitôt.
+- (2026-12-10) Avatar dessiné (`game/avatars.ts`) : Spectre = capuche, visage dans l'ombre, yeux pâles ; race très sombre → contour pâle (#8f97a6) pour rester lisible.
 - (migration 71) L'image du joueur et le logo de guilde viennent de la boutique (copie de l'image du cosmétique choisi) ; plus de téléversement (avatars et logos téléversés effacés une fois).
 - (2026-12-04) Avatar dessiné des Hommes : la couronne est centrée sur la tête (pointe centrale en x = 60, axe du cercle ; test/avatars.test.ts).
 - (migration 66) /ranking/portrait/{pseudo} : image du joueur, sinon avatar par défaut de sa race (`races.default_portrait`, admin), sinon avatar DESSINÉ de la race (SVG, game/avatars.ts) ; 404 pour un inconnu. /ranking/race-avatar/{race} (aperçu admin).
