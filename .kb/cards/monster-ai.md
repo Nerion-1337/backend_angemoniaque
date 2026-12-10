@@ -2,7 +2,7 @@
 title: IA des monstres (partie 1) : zones d'aggro / combat / fuite, ciblage du rang le plus faible, attaque par défaut
 slug: monster-ai
 status: done
-updated: 2026-12-07
+updated: 2026-12-10
 files:
   - src/game/monsterAi.ts
   - src/routes/combat.ts
@@ -50,7 +50,8 @@ perceive (base → observation) → decide (pur) → act (base). `decide` est la
 ## Gotchas
 - Une erreur sur un monstre est journalisée et n'arrête pas les autres (une transaction par monstre).
 - `monsterAiTick(ids)` (tests) agit sur ces monstres même sans IA attribuée : les tests laissent `ai_enabled` faux (la boucle de la stack tournerait en parallèle).
-- Les sorts actifs des monstres ne sont pas encore lancés (partie 2).
+- Les sorts actifs des monstres ne sont pas encore lancés.
+- Partie 2 (IA apprise, `ai_mode = 'learned'`, migration 85) : fiche `monster-rl` ; `decide` reste la référence hors combat et en secours ; `legitFoes` est partagé.
 - Type sans `energy_max` (NULL) : énergie 0, le monstre n'attaque jamais.
 
 ## Tests

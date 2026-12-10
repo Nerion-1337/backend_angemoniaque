@@ -82,6 +82,22 @@ describe.skipIf(!process.env.DATABASE_URL)('IA des monstres', () => {
     await pool.query('UPDATE monsters SET hp_current=100, burn_until=NULL WHERE id=$1', [T.m]);
     expect((await call(`/admin/content/monsters/${T.type.id}`, { ground_immune: true }, T.adm, 'PUT')).j.ground_immune).toBe(true);
   });
+  test('IA apprise (migration 85) : réglée en admin ; en combat une action permise, hors combat retour comme les règles', async () => {
+    const body = { enabled: false, homeX: T.at.x, homeY: T.at.y, aggro: null, combat: null, flee: null, fleeHp: null };
+    expect((await call(`/admin/bestiary/ai/${T.m}`, { ...body, mode: 'bof' }, T.adm, 'PUT')).status).toBe(400);
+    expect((await call(`/admin/bestiary/ai/${T.m}`, { ...body, mode: 'learned' }, T.adm, 'PUT')).status).toBe(200);
+    expect((await call('/admin/bestiary/status', undefined, T.adm)).j.instances.find((i: any) => i.id === T.m).ai_mode).toBe('learned');
+    await put(T.a, 6, 6); await put(T.b, -6, -6);   // point de départ propre : monstre sur son ancrage, plein d'énergie
+    await pool.query('UPDATE positions SET coord_x=$2, coord_y=$3 WHERE monsters_id=$1', [T.m, T.at.x, T.at.y]);
+    await pool.query('UPDATE monsters SET energy_current=100, hp_current=hp_max WHERE id=$1', [T.m]); await pool.query('DELETE FROM monster_threats WHERE monster_id=$1', [T.m]);
+    await put(T.a, 1, 0); const before = await hp(T.a);
+    expect(await tick()).toBeLessThanOrEqual(1);
+    const p = await mpos(), d = Math.max(Math.abs(p.x - T.at.x), Math.abs(p.y - T.at.y));
+    expect(d <= 1 && (d === 1 || (await hp(T.a)) <= before)).toBe(true);   // un pas, un coup, ou rien
+    await put(T.a, 6, 6); await tick(); expect(await mpos()).toEqual(T.at);   // plus d'ennemi : retour au point d'attache
+    await call(`/admin/bestiary/ai/${T.m}`, { ...body, mode: 'rules' }, T.adm, 'PUT');
+    await pool.query('UPDATE monsters SET energy_current=100, hp_current=hp_max WHERE id=$1', [T.m]);
+  });
   test('IA attribuée par monstre : sans elle, la boucle ne le fait pas agir', async () => {
     await put(T.b, -6, -6); await put(T.a, 1, 1); const before = await hp(T.a);
     await ai.monsterAiTick(); expect(await hp(T.a)).toBe(before);   // ai_enabled faux (défaut)

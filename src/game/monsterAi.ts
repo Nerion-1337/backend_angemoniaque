@@ -10,7 +10,7 @@ import { pool, tx, log, dist } from '../lib/db.js'; import { cfgAll } from './co
 import { getPublicHealthState, hitChanceOn, rng, applyArmor, computeCharacterDamage } from './rules.js';
 import { loadTarget, applyDamage, raceDmg, type Target } from './combatlib.js'; import { dist3, targetElevation } from './reach.js';
 import { modeBlock } from './attackModes.js'; import { zoneAt } from './gates.js'; import { terrain } from './terrain.js'; import { stepCost } from './movement.js'; import { loadTiles, tileOf } from './tileTypes.js';
-import { broadcast } from '../realtime/ws.js'; import { combatEvent } from '../lib/events.js'; import { triggerItemSpells } from './spellSummon.js';
+import { broadcast } from '../realtime/ws.js'; import { combatEvent } from '../lib/events.js'; import { triggerItemSpells } from './spellSummon.js'; import { rlDecide } from './monsterRl.js';
 
 export const AiConfig = z.object({
   intervalS: z.number().int().min(2).max(3600),
@@ -24,7 +24,7 @@ type Cell = { x: number; y: number };
 export type Enemy = { id: number; x: number; y: number; rank: number; health: string; attackedMe: boolean; canHit: boolean };
 export type Obs = {
   self: { id: number; x: number; y: number; home: Cell; hp: number; hpMax: number; energy: number; energyMax: number; strength: number; agility: number;
-    armor: number; magicArmor: number; range: number; rank: number; attackCost: number; zones: { aggro: number; combat: number; flee: number }; fleeHp: number };
+    armor: number; magicArmor: number; range: number; rank: number; attackCost: number; damage: number; zones: { aggro: number; combat: number; flee: number }; fleeHp: number };
   enemies: Enemy[]; moves: Cell[];
 };
 export type Action = { kind: 'attack'; target: number } | { kind: 'move'; to: Cell; why: 'chase' | 'flee' | 'return' } | { kind: 'idle' };
@@ -44,10 +44,14 @@ const eu2 = (a: Cell, b: Cell) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;   // dép
 const toward = (moves: Cell[], me: Cell, to: Cell) => moves.filter(c => cheb(c, to) < cheb(me, to)).sort((a, b) => cheb(a, to) - cheb(b, to) || eu2(a, to) - eu2(b, to))[0];
 
 /** Décision (pure) : combat contre les ennemis légitimes, fuite sous le seuil de vie, sinon retour au point d'attache. */
+/** Ennemis légitimes : dans la zone d'aggro, ou qui l'ont attaqué et sont dans la zone de combat ; sans énergie pour frapper, aucun n'est « à portée ». */
+export function legitFoes(o: Obs): Enemy[] {
+  const s = o.self, combat = Math.max(s.zones.combat, s.zones.aggro), hits = s.energy >= s.attackCost;   // une attaque coûte de l'énergie, comme pour un joueur
+  return o.enemies.map(e => (hits ? e : { ...e, canHit: false })).filter(e => cheb(e, s.home) <= s.zones.aggro || (e.attackedMe && cheb(e, s.home) <= combat));
+}
 export function decide(o: Obs): Action {
   const s = o.self, me = { x: s.x, y: s.y }, combat = Math.max(s.zones.combat, s.zones.aggro);
-  const hits = s.energy >= s.attackCost;   // une attaque coûte de l'énergie, comme pour un joueur
-  const foes = o.enemies.map(e => (hits ? e : { ...e, canHit: false })).filter(e => cheb(e, s.home) <= s.zones.aggro || (e.attackedMe && cheb(e, s.home) <= combat));
+  const foes = legitFoes(o);
   if (!foes.length) { const to = toward(o.moves, me, s.home); return to ? { kind: 'move', to, why: 'return' } : { kind: 'idle' }; }
   if (s.fleeHp > 0 && s.hp * 100 <= s.fleeHp * s.hpMax) {   // fuite : s'éloigner du plus proche, sans quitter la zone de fuite
     const gap = (c: Cell) => Math.min(...foes.map(f => cheb(c, f)));
@@ -127,7 +131,7 @@ export async function perceive(db: any, m: any) {
     enemies.push(toEnemy({ id: t.id, x: r.coord_x, y: r.coord_y, rank: r.rank, hp: r.hp_current, hpMax: r.hp_max, attackedMe: r.attacked, canHit }));
   }
   const gear = await monsterDamage(db, m);
-  const obs: Obs = { self: { attackCost: gear.cost, id: m.id, x: m.coord_x, y: m.coord_y, home, hp: m.hp_current, hpMax: m.hp_max ?? m.hp_current, energy: m.energy_current ?? 0, energyMax: m.energy_max ?? 0,
+  const obs: Obs = { self: { attackCost: gear.cost, damage: gear.dmg, id: m.id, x: m.coord_x, y: m.coord_y, home, hp: m.hp_current, hpMax: m.hp_max ?? m.hp_current, energy: m.energy_current ?? 0, energyMax: m.energy_max ?? 0,
     strength: m.strength ?? 0, agility: m.agility ?? 0, armor: m.armor ?? 0, magicArmor: m.magic_armor ?? 0, range, rank: m.rank ?? 1, zones, fleeHp: m.flee_hp }, enemies, moves: await freeMoves(db, m) };
   return { obs, targets, self, gear };
 }
@@ -172,7 +176,7 @@ export async function monsterAiTick(only?: number[]): Promise<number> {   // `on
     try {
       await tx(async db => {
         if (m.ai_home_x == null) await db.query('UPDATE monsters SET ai_home_x=$2, ai_home_y=$3 WHERE id=$1', [m.id, m.hx, m.hy]);
-        const { obs, targets, self, gear } = await perceive(db, m), a = decide(obs);
+        const { obs, targets, self, gear } = await perceive(db, m), a = m.ai_mode === 'learned' ? rlDecide(obs) : decide(obs);   // IA apprise (migration 85) ou règles
         if (a.kind !== 'idle') n++;
         if (await act(db, m, a, targets, self, gear)) moved.add(m.map_id);
       });
