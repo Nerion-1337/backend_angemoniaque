@@ -97,19 +97,29 @@ def greedy(net):
     return pick
 
 def run(seed, pick):
-    f = sim.Fight(random.Random(seed)); ret = f.advance(); hp0 = sum(q['hpMax'] for q in f.p)
+    """Un combat : pick = None (règles), 'nospell' (règles sans sorts : l'IA d'avant), ou une fonction obs → action du modèle."""
+    f = sim.Fight(random.Random(seed)); ret = f.advance(); hp0 = sum(q['hpMax'] for q in f.p); st = dict(zone=0, zone_hits=0, boost=0, boost_hp=[])
     while not f.done:
-        ret += f.step(pick(f.obs())) if pick else f.step(policy='rules')
+        o = f.obs()
+        if pick == 'nospell': o['self']['spells'] = {}; a = sim.rules_decide(o)
+        elif pick is None: a = sim.rules_decide(o)
+        else: a = sim.to_action(o, pick(o))
+        if a['kind'] == 'cast' and a['spell'] == 901:
+            st['zone'] += 1; st['zone_hits'] += sum(1 for q in f.alive() if sim.cheb(q, a['at']) <= o['self']['spells']['zone']['radius'])
+        if a['kind'] == 'cast' and a['spell'] == 902: st['boost'] += 1; st['boost_hp'].append(o['self']['hp'] / o['self']['hpMax'])
+        ret += f._tick(a) + (0.0 if f.done else f.advance())
     dealt = hp0 - sum(max(q['hp'], 0) for q in f.p)
-    return dict(ret=ret, alive=f.m['hp'] > 0, kills=sum(q['hp'] <= 0 for q in f.p), dealt=dealt / hp0)
+    return dict(ret=ret, alive=f.m['hp'] > 0, kills=sum(q['hp'] <= 0 for q in f.p), dealt=dealt / hp0, **st)
 
 def evaluate(net, n=3000):
-    pick = greedy(net); out = {}
-    for name, p in (('règles', None), ('modèle', pick)):
-        rs = [run(10_000_000 + s, p) for s in range(n)]
+    pick = greedy(net) if net else None; out = {}
+    for name, p in (('règles sans sorts', 'nospell'), ('règles', None)) + ((('modèle', pick),) if net else ()):
+        rs = [run(10_000_000 + s, p) for s in range(n)]; z = sum(r['zone'] for r in rs); bh = [h for r in rs for h in r['boost_hp']]
         out[name] = dict(retour=np.mean([r['ret'] for r in rs]), survie=np.mean([r['alive'] for r in rs]),
-                         joueurs_vaincus=np.mean([r['kills'] for r in rs]), degats_infliges=np.mean([r['dealt'] for r in rs]))
-    for k, v in out.items(): print(f'{k:>7} : ' + '  '.join(f'{a} {b:.3f}' for a, b in v.items()))
+                         joueurs_vaincus=np.mean([r['kills'] for r in rs]), degats_infliges=np.mean([r['dealt'] for r in rs]),
+                         zones_par_combat=z / n, joueurs_par_zone=(sum(r['zone_hits'] for r in rs) / z) if z else 0.0,
+                         regains_par_combat=len(bh) / n, vie_au_regain=float(np.mean(bh)) if bh else 0.0)
+    for k, v in out.items(): print(f'{k:>18} : ' + '  '.join(f'{a} {b:.3f}' for a, b in v.items()))
     return out
 
 
@@ -153,5 +163,6 @@ if __name__ == '__main__':
     ap.add_argument('--eval-only', action='store_true'); a = ap.parse_args()
     torch.set_num_threads(2)
     if a.eval_only: evaluate(load_exported())
+    elif a.steps == 0: evaluate(None)
     else:
         net = train(a); export(net, evaluate(net))

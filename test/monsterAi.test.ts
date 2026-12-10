@@ -48,13 +48,32 @@ describe('IA des monstres : décision', () => {
     expect(decide(o)).toEqual({ kind: 'attack', target: 7 });
     expect(decide(obs({ hp: 15, fleeHp: 0 }, [foe(7, 11, 10, { canHit: true })]))).toEqual({ kind: 'attack', target: 7 });   // 0 % = ne fuit jamais
   });
-  test('l\'ennemi n\'est vu que par son état public : jamais ses PV', () => {
+  test('l\'ennemi n\'est vu que par son état public : jamais ses PV (hauteur visible : monture, vol)', () => {
     const e = toEnemy({ id: 1, x: 0, y: 0, rank: 2, hp: 37, hpMax: 100, attackedMe: false, canHit: false });
-    expect(e.health).toBe('Blessé'); expect(Object.keys(e).sort()).toEqual(['attackedMe', 'canHit', 'health', 'id', 'rank', 'x', 'y']);
+    expect(e.health).toBe('Blessé'); expect(Object.keys(e).sort()).toEqual(['attackedMe', 'canHit', 'h', 'health', 'id', 'rank', 'x', 'y']);
     expect(JSON.stringify(e)).not.toMatch(/37/);
   });
   test('réglages généraux : aggro dans la zone de combat', () => {
     expect(AiConfig.safeParse({ intervalS: 10, aggro: 7, combat: 6, flee: 8, fleeHp: 20 }).success).toBe(false);
     expect(AiConfig.safeParse({ intervalS: 10, aggro: 3, combat: 6, flee: 8, fleeHp: 20 }).success).toBe(true);
+  });
+  // Sorts des monstres (migration 86)
+  const zone = { id: 50, ready: true, range: 3, radius: 1, damage: 30, cost: 10 }, boost = { id: 51, ready: true, hp: 80, energy: 40, strength: 5, cost: 0 };
+  test('sort de zone : sur un groupe d\'au moins 2 à portée, sur la case qui en touche le plus', () => {
+    const r = decide(obs({ spells: { zone } } as any, [foe(7, 12, 10), foe(8, 13, 11), foe(9, 11, 9, { canHit: true })]));
+    expect(r).toEqual({ kind: 'cast', spell: 50, at: { x: 12, y: 10 } });
+    expect(decide(obs({ spells: { zone: { ...zone, ready: false } } } as any, [foe(7, 12, 10), foe(8, 13, 11)])).kind).not.toBe('cast');   // délai pas échu
+    expect(decide(obs({ spells: { zone } } as any, [foe(7, 11, 10, { canHit: true })]))).toEqual({ kind: 'attack', target: 7 });   // seul : coup normal
+  });
+  test('sort de zone : sur l\'attaquant hors d\'atteinte (cavalier volant, tireur) quand rien d\'autre n\'est touchable', () => {
+    const flyer = foe(7, 12, 12, { attackedMe: true, canHit: false, h: 6 });
+    expect(decide(obs({ spells: { zone } } as any, [flyer]))).toEqual({ kind: 'cast', spell: 50, at: { x: 12, y: 12 } });
+    expect(decide(obs({ spells: { zone } } as any, [flyer, foe(8, 11, 10, { canHit: true })]))).toEqual({ kind: 'attack', target: 8 });
+  });
+  test('regain : seulement en fin de vie (30 % ou le seuil de fuite), avant de fuir', () => {
+    const f = [foe(7, 11, 10, { canHit: true })];
+    expect(decide(obs({ spells: { boost }, hp: 60 } as any, f))).toEqual({ kind: 'attack', target: 7 });
+    expect(decide(obs({ spells: { boost }, hp: 25 } as any, f))).toEqual({ kind: 'cast', spell: 51, at: { x: 10, y: 10 } });
+    expect(decide(obs({ spells: { boost: { ...boost, ready: false } }, hp: 15 } as any, f)).kind).toBe('move');   // déjà utilisé : il fuit
   });
 });

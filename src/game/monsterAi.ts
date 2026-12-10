@@ -11,6 +11,7 @@ import { getPublicHealthState, hitChanceOn, rng, applyArmor, computeCharacterDam
 import { loadTarget, applyDamage, raceDmg, type Target } from './combatlib.js'; import { dist3, targetElevation } from './reach.js';
 import { modeBlock } from './attackModes.js'; import { zoneAt } from './gates.js'; import { terrain } from './terrain.js'; import { stepCost } from './movement.js'; import { loadTiles, tileOf } from './tileTypes.js';
 import { broadcast } from '../realtime/ws.js'; import { combatEvent } from '../lib/events.js'; import { triggerItemSpells } from './spellSummon.js'; import { rlDecide } from './monsterRl.js';
+import { monsterSpells, castMonsterSpell, type MonsterSpells } from './monsterSpells.js';
 
 export const AiConfig = z.object({
   intervalS: z.number().int().min(2).max(3600),
@@ -21,20 +22,20 @@ export const AI_DEFAULTS: AiCfg = { intervalS: 10, aggro: 3, combat: 6, flee: 8,
 export const aiConfig = async (): Promise<AiCfg> => { const { enabled: _old, ...c } = (await cfgAll()).monster_ai ?? {}, r = AiConfig.safeParse({ ...AI_DEFAULTS, ...c }); return r.success ? r.data : AI_DEFAULTS; };
 
 type Cell = { x: number; y: number };
-export type Enemy = { id: number; x: number; y: number; rank: number; health: string; attackedMe: boolean; canHit: boolean };
+export type Enemy = { id: number; x: number; y: number; rank: number; health: string; attackedMe: boolean; canHit: boolean; h: number };   // h : hauteur visible (monture, vol)
 export type Obs = {
   self: { id: number; x: number; y: number; home: Cell; hp: number; hpMax: number; energy: number; energyMax: number; strength: number; agility: number;
-    armor: number; magicArmor: number; range: number; rank: number; attackCost: number; damage: number; zones: { aggro: number; combat: number; flee: number }; fleeHp: number };
+    armor: number; magicArmor: number; range: number; rank: number; attackCost: number; damage: number; h: number; spells: MonsterSpells; zones: { aggro: number; combat: number; flee: number }; fleeHp: number };
   enemies: Enemy[]; moves: Cell[];
 };
-export type Action = { kind: 'attack'; target: number } | { kind: 'move'; to: Cell; why: 'chase' | 'flee' | 'return' } | { kind: 'idle' };
+export type Action = { kind: 'attack'; target: number } | { kind: 'move'; to: Cell; why: 'chase' | 'flee' | 'return' } | { kind: 'cast'; spell: number; at: Cell } | { kind: 'idle' };
 
 const cheb = (a: Cell, b: Cell) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
 /** Du plus mal en point au mieux portant (états publics de getPublicHealthState). */
 export const HEALTH_ORDER = ['Souffrant', 'Blessé', 'Bon état', 'En pleine forme'];
 /** Ennemi vu par le monstre : état de forme public, jamais les PV. */
-export const toEnemy = (r: { id: number; x: number; y: number; rank: number | null; hp: number; hpMax: number; attackedMe: boolean; canHit: boolean }): Enemy =>
-  ({ id: r.id, x: r.x, y: r.y, rank: r.rank ?? 1, health: getPublicHealthState(r.hp, r.hpMax), attackedMe: r.attackedMe, canHit: r.canHit });
+export const toEnemy = (r: { id: number; x: number; y: number; rank: number | null; hp: number; hpMax: number; attackedMe: boolean; canHit: boolean; h?: number }): Enemy =>
+  ({ id: r.id, x: r.x, y: r.y, rank: r.rank ?? 1, health: getPublicHealthState(r.hp, r.hpMax), attackedMe: r.attackedMe, canHit: r.canHit, h: r.h ?? 0 });
 /** Cible : le rang le plus faible, puis le plus mal en point, puis le plus proche. */
 export function pickTarget(foes: Enemy[], me: Cell) {
   return [...foes].sort((a, b) => a.rank - b.rank || HEALTH_ORDER.indexOf(a.health) - HEALTH_ORDER.indexOf(b.health) || cheb(a, me) - cheb(b, me) || a.id - b.id)[0];
@@ -43,7 +44,10 @@ export function pickTarget(foes: Enemy[], me: Cell) {
 const eu2 = (a: Cell, b: Cell) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;   // départage : la ligne la plus droite
 const toward = (moves: Cell[], me: Cell, to: Cell) => moves.filter(c => cheb(c, to) < cheb(me, to)).sort((a, b) => cheb(a, to) - cheb(b, to) || eu2(a, to) - eu2(b, to))[0];
 
-/** Décision (pure) : combat contre les ennemis légitimes, fuite sous le seuil de vie, sinon retour au point d'attache. */
+/** Vie (%) sous laquelle le regain est lancé (ou le seuil de fuite s'il est plus haut). */
+export const BOOST_HP = 30;
+/** Décision (pure) : regain en fin de vie, sort de zone (groupe d'au moins 2, ou attaquant hors d'atteinte), combat contre les
+ *  ennemis légitimes, fuite sous le seuil de vie, sinon retour au point d'attache. */
 /** Ennemis légitimes : dans la zone d'aggro, ou qui l'ont attaqué et sont dans la zone de combat ; sans énergie pour frapper, aucun n'est « à portée ». */
 export function legitFoes(o: Obs): Enemy[] {
   const s = o.self, combat = Math.max(s.zones.combat, s.zones.aggro), hits = s.energy >= s.attackCost;   // une attaque coûte de l'énergie, comme pour un joueur
@@ -53,6 +57,16 @@ export function decide(o: Obs): Action {
   const s = o.self, me = { x: s.x, y: s.y }, combat = Math.max(s.zones.combat, s.zones.aggro);
   const foes = legitFoes(o);
   if (!foes.length) { const to = toward(o.moves, me, s.home); return to ? { kind: 'move', to, why: 'return' } : { kind: 'idle' }; }
+  const sp = s.spells ?? {};   // sorts (migration 86) : regain en fin de vie ; zone sur un groupe ou sur un attaquant hors d'atteinte
+  if (sp.boost?.ready && s.hp * 100 <= Math.max(s.fleeHp, BOOST_HP) * s.hpMax) return { kind: 'cast', spell: sp.boost.id, at: me };
+  const z = sp.zone;
+  if (z?.ready) {
+    const inR = foes.filter(f => cheb(f, me) <= z.range);
+    const best = inR.map(f => ({ f, n: foes.filter(g => cheb(g, f) <= z.radius).length })).sort((a, b) => b.n - a.n || a.f.id - b.f.id)[0];
+    if (best && best.n >= 2) return { kind: 'cast', spell: z.id, at: { x: best.f.x, y: best.f.y } };
+    const far = pickTarget(inR.filter(f => f.attackedMe && !f.canHit), me);
+    if (far && !foes.some(f => f.canHit)) return { kind: 'cast', spell: z.id, at: { x: far.x, y: far.y } };
+  }
   if (s.fleeHp > 0 && s.hp * 100 <= s.fleeHp * s.hpMax) {   // fuite : s'éloigner du plus proche, sans quitter la zone de fuite
     const gap = (c: Cell) => Math.min(...foes.map(f => cheb(c, f)));
     const out = o.moves.filter(c => cheb(c, s.home) <= s.zones.flee && gap(c) > gap(me)).sort((a, b) => gap(b) - gap(a) || cheb(a, s.home) - cheb(b, s.home))[0];
@@ -126,14 +140,14 @@ export async function perceive(db: any, m: any) {
   const targets = new Map<number, Target>(), enemies: Enemy[] = [];
   for (const r of rows) {
     const t = (await loadTarget(db, r))!; targets.set(t.id, t);
-    const inRange = dist3(dist(self.pos, r), Math.abs(myH - await targetElevation(db, t))) <= range;
+    const th = await targetElevation(db, t), inRange = dist3(dist(self.pos, r), Math.abs(myH - th)) <= range;
     const canHit = inRange && !peaceHere && !(await zoneAt(db, 'peace_radius', m.map_id, r.coord_x, r.coord_y)) && !(await modeBlock(db, self, t, mode));
-    enemies.push(toEnemy({ id: t.id, x: r.coord_x, y: r.coord_y, rank: r.rank, hp: r.hp_current, hpMax: r.hp_max, attackedMe: r.attacked, canHit }));
+    enemies.push(toEnemy({ id: t.id, x: r.coord_x, y: r.coord_y, rank: r.rank, hp: r.hp_current, hpMax: r.hp_max, attackedMe: r.attacked, canHit, h: th }));
   }
-  const gear = await monsterDamage(db, m);
-  const obs: Obs = { self: { attackCost: gear.cost, damage: gear.dmg, id: m.id, x: m.coord_x, y: m.coord_y, home, hp: m.hp_current, hpMax: m.hp_max ?? m.hp_current, energy: m.energy_current ?? 0, energyMax: m.energy_max ?? 0,
+  const gear = await monsterDamage(db, m), ms = await monsterSpells(db, m);
+  const obs: Obs = { self: { attackCost: gear.cost, damage: gear.dmg, h: myH, spells: ms.spells, id: m.id, x: m.coord_x, y: m.coord_y, home, hp: m.hp_current, hpMax: m.hp_max ?? m.hp_current, energy: m.energy_current ?? 0, energyMax: m.energy_max ?? 0,
     strength: m.strength ?? 0, agility: m.agility ?? 0, armor: m.armor ?? 0, magicArmor: m.magic_armor ?? 0, range, rank: m.rank ?? 1, zones, fleeHp: m.flee_hp }, enemies, moves: await freeMoves(db, m) };
-  return { obs, targets, self, gear };
+  return { obs, targets, self, gear, spells: ms.rows };
 }
 
 /** Arrivée sur une case : volcan (monstre au sol, type non immunisé : brûlé comme un joueur), effets d'entrée des zones de structure. */
@@ -149,7 +163,8 @@ export async function returnHome(db: any, monsterId: number) {
   await db.query('UPDATE positions SET coord_x=$2, coord_y=$3 WHERE id=$1', [p.id, p.hx, p.hy]); return true;
 }
 /** Exécute l'action ; renvoie la carte à rafraîchir pour un déplacement. */
-async function act(db: any, m: any, a: Action, targets: Map<number, Target>, self: Target, gear: { dmg: number; cost: number }) {
+async function act(db: any, m: any, a: Action, targets: Map<number, Target>, self: Target, gear: { dmg: number; cost: number }, spells: Map<number, any>) {
+  if (a.kind === 'cast') { const s = spells.get(a.spell); if (s) await castMonsterSpell(db, m, self, s, a.at); return false; }   // sort (migration 86)
   if (a.kind === 'move') {   // pas payé comme celui d'un joueur ; effets d'entrée des zones de structure
     const mv = (a.to as Move);
     await db.query('UPDATE monsters SET energy_current=energy_current-$2, divine_energy_current=divine_energy_current-$3 WHERE id=$1', [m.id, mv.cost ?? 0, mv.divine ?? 0]);
@@ -176,9 +191,9 @@ export async function monsterAiTick(only?: number[]): Promise<number> {   // `on
     try {
       await tx(async db => {
         if (m.ai_home_x == null) await db.query('UPDATE monsters SET ai_home_x=$2, ai_home_y=$3 WHERE id=$1', [m.id, m.hx, m.hy]);
-        const { obs, targets, self, gear } = await perceive(db, m), a = m.ai_mode === 'learned' ? rlDecide(obs) : decide(obs);   // IA apprise (migration 85) ou règles
+        const { obs, targets, self, gear, spells } = await perceive(db, m), a = m.ai_mode === 'learned' ? rlDecide(obs) : decide(obs);   // IA apprise (migration 85) ou règles
         if (a.kind !== 'idle') n++;
-        if (await act(db, m, a, targets, self, gear)) moved.add(m.map_id);
+        if (await act(db, m, a, targets, self, gear, spells)) moved.add(m.map_id);
       });
     } catch (e: any) { console.error(`IA du monstre ${m.id} :`, e.message); }
   }

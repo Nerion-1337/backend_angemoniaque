@@ -2,7 +2,7 @@
 title: Moteur de sorts paramétrable (zone, cible, dégâts, durée, caractéristiques) et liens sort ↔ objet / bâtiment / monstre
 slug: spell-engine
 status: done
-updated: 2026-12-09
+updated: 2026-12-10
 files:
   - src/routes/admin/core.ts
   - src/game/timeShift.ts
@@ -61,7 +61,7 @@ modifications de caractéristiques ; et liens d'un sort avec des objets, bâtime
 - Lancer réussi : XP `spells.xp_use` une fois par lancer, pondérée par l'écart de rang avec la première cible autre que soi (sans cible : 100 %) ; la réponse renvoie `xp`.
 
 ## Gotchas
-- Les monstres et invocations ne reçoivent que dégâts, soin, dégâts sur la durée et PV.
+- Les monstres et invocations reçoivent dégâts, soin, dégâts sur la durée et les réserves (PV, énergie, énergie divine) ; les monstres aussi les capacités `MONSTER_CAPS` (migration 86, `monster_buffs` si durée ; card `monster-spells`).
 - Le rétablissement des capacités temporaires se fait au tick (horloge persistante) : jamais avant l'heure pleine suivante.
 - Un test qui crée un sort doit le supprimer (comptage des sorts de la boutique par `features.test.ts`).
 

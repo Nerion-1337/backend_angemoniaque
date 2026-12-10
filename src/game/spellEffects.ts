@@ -15,6 +15,18 @@ import { applyDamage, raceDmg, structAttackedXp, type Target } from './combatlib
 export const CAPS = ['strength', 'agility', 'armor', 'magic_armor', 'see', 'range', 'recovery', 'hp_max', 'energy_max', 'divine_energy_max', 'summon_cap', 'pact_cap'] as const;
 export const POOLS: Record<string, [string, string]> = { hp: ['hp_current', 'hp_max'], energy: ['energy_current', 'energy_max'], divine_energy: ['divine_energy_current', 'divine_energy_max'] };
 const STAT_KEYS = [...CAPS, ...Object.keys(POOLS)] as [string, ...string[]];
+/** Capacités qu'un sort peut modifier sur un monstre (colonnes de monsters). */
+export const MONSTER_CAPS = ['strength', 'agility', 'armor', 'magic_armor', 'range', 'hp_max', 'energy_max', 'divine_energy_max'] as const;
+/** Bonus de sort échus des monstres : caractéristique rétablie, réserve ramenée sous son maximum (tick). */
+export async function expireMonsterBuffs(db: any) {
+  const { rows } = await db.query('DELETE FROM monster_buffs WHERE expires_at<=now() RETURNING monster_id, stat, delta');
+  for (const r of rows) {
+    if (!(MONSTER_CAPS as readonly string[]).includes(r.stat)) continue;
+    await db.query(`UPDATE monsters SET ${r.stat}=GREATEST(0, COALESCE(${r.stat}, 0)-$2) WHERE id=$1`, [r.monster_id, r.delta]);
+    for (const [cur, max] of Object.values(POOLS)) if (max === r.stat) await db.query(`UPDATE monsters SET ${cur}=LEAST(${cur}, ${max}) WHERE id=$1`, [r.monster_id]);
+  }
+  return rows.length;
+}
 /** Effets v1 (« soi-même », `dot`, durée d'invocation) → v2 (même logique que la migration 63). Pure. */
 export function normalizeFx(v: any) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return v;
@@ -93,9 +105,14 @@ export async function applyEffects(db: any, caster: any, spellId: number, e: Eff
   }
   for (const s of e.stats) {
     if (POOLS[s.stat]) {   // réserve : valeur actuelle rendue / retirée, jamais au-delà du max (PV min 1 : seuls les dégâts tuent)
-      const [cur, max] = POOLS[s.stat]; if (t.kind !== 'character' && s.stat !== 'hp') continue;
+      const [cur, max] = POOLS[s.stat];   // monstres et invocations : PV, énergie, énergie divine (migration 86)
       await db.query(`UPDATE ${tbl} SET ${cur}=GREATEST($3, LEAST(${max}, ${cur}+$2)) WHERE id=$1`, [t.id, s.value, s.stat === 'hp' ? 1 : 0]);
       out.push(`${s.value > 0 ? '+' : ''}${s.value} ${s.stat}`);
+    } else if (t.kind === 'monster' && (MONSTER_CAPS as readonly string[]).includes(s.stat)) {   // monstre (migration 86) : comme un personnage, rétabli au tick (monster_buffs)
+      await db.query(`UPDATE monsters SET ${s.stat}=GREATEST(0, COALESCE(${s.stat}, 0)+$2) WHERE id=$1`, [t.id, s.value]);
+      for (const [, [cur, max]] of Object.entries(POOLS)) if (max === s.stat) await db.query(`UPDATE monsters SET ${cur}=LEAST(${cur}, ${max}) WHERE id=$1`, [t.id]);
+      if (dur) await db.query("INSERT INTO monster_buffs(monster_id,stat,delta,source,expires_at) VALUES ($1,$2,$3,$4,now()+make_interval(secs => $5::numeric * 3600))", [t.id, s.stat, s.value, `spell:${spellId}`, e.durationH]);
+      out.push(`${s.value > 0 ? '+' : ''}${s.value} ${s.stat}${dur ? ` (${e.durationH} h)` : ''}`);
     } else if (t.kind === 'character') {   // capacité : définitive sans durée, temporaire avec (rétablie à l'échéance) ; la réserve suit à la baisse
       await db.query(`UPDATE characters SET ${s.stat}=GREATEST(0, ${s.stat}+$2) WHERE id=$1`, [t.id, s.value]);
       for (const [, [cur, max]] of Object.entries(POOLS)) if (max === s.stat) await db.query(`UPDATE characters SET ${cur}=LEAST(${cur}, ${max}) WHERE id=$1`, [t.id]);

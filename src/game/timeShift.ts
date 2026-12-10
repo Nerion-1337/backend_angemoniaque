@@ -9,6 +9,8 @@ const SHIFTS = [
   "UPDATE shields SET until=until-make_interval(hours=>$1) WHERE until IS NOT NULL",
   "UPDATE spell_summons SET until=until-make_interval(hours=>$1)",
   "UPDATE spell_cooldowns SET ready_at=ready_at-make_interval(hours=>$1)",
+  "UPDATE monster_spell_cooldowns SET ready_at=ready_at-make_interval(hours=>$1)",
+  "UPDATE monster_buffs SET expires_at=expires_at-make_interval(hours=>$1)",
   "UPDATE buildings SET open_until=open_until-make_interval(hours=>$1) WHERE open_until IS NOT NULL AND open_until <> 'infinity'",
   "UPDATE monster_respawns SET due_at=due_at-make_interval(hours=>$1)",
   "UPDATE characters SET burn_until=burn_until-make_interval(hours=>$1) WHERE burn_until IS NOT NULL",

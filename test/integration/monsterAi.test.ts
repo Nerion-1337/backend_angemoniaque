@@ -98,6 +98,27 @@ describe.skipIf(!process.env.DATABASE_URL)('IA des monstres', () => {
     await call(`/admin/bestiary/ai/${T.m}`, { ...body, mode: 'rules' }, T.adm, 'PUT');
     await pool.query('UPDATE monsters SET energy_current=100, hp_current=hp_max WHERE id=$1', [T.m]);
   });
+  test('sorts (migration 86) : zone sur deux joueurs groupés puis délai ; regain en fin de vie, force rétablie à l\'échéance', async () => {
+    const id = async (n: string) => (await pool.query('SELECT id FROM spells WHERE name=$1', [n])).rows[0].id, zone = await id('Onde de choc'), boost = await id('Second souffle');
+    for (const sp of [zone, boost]) await pool.query("INSERT INTO monster_spells(monster_id, spell_id, mode) VALUES ($1,$2,'active') ON CONFLICT DO NOTHING", [T.type.id, sp]);
+    await pool.query('UPDATE positions SET coord_x=$2, coord_y=$3 WHERE monsters_id=$1', [T.m, T.at.x, T.at.y]);
+    await pool.query('UPDATE monsters SET energy_current=100, hp_current=hp_max, strength=3 WHERE id=$1', [T.m]);
+    await put(T.a, 1, 0); await put(T.b, 1, 1); const a0 = await hp(T.a), b0 = await hp(T.b);
+    expect(await tick()).toBe(1);
+    expect([a0 - await hp(T.a), b0 - await hp(T.b)]).toEqual([30, 30]);   // 30 de dégâts magiques chacun (toujours touché)
+    expect((await pool.query('SELECT ready_at > now() + interval \'23 hours\' r FROM monster_spell_cooldowns WHERE monster_id=$1 AND spell_id=$2', [T.m, zone])).rows[0].r).toBe(true);
+    expect((await pool.query('SELECT energy_current e FROM monsters WHERE id=$1', [T.m])).rows[0].e).toBe(90);
+    await tick(); expect(a0 + b0 - 60 - (await hp(T.a)) - (await hp(T.b))).toBe(3);   // délai : coup normal (Force 3) sur l'un d'eux
+    await pool.query('UPDATE monsters SET hp_current=20, energy_current=10 WHERE id=$1', [T.m]);
+    await tick();
+    expect((await pool.query('SELECT hp_current, energy_current, strength FROM monsters WHERE id=$1', [T.m])).rows[0]).toEqual({ hp_current: 100, energy_current: 50, strength: 8 });
+    await pool.query('UPDATE monster_buffs SET expires_at=now() WHERE monster_id=$1', [T.m]);
+    await (await import('../../src/game/spellEffects')).expireMonsterBuffs(pool);
+    expect((await pool.query('SELECT strength FROM monsters WHERE id=$1', [T.m])).rows[0].strength).toBe(3);
+    await pool.query('DELETE FROM monster_spells WHERE monster_id=$1 AND spell_id = ANY($2)', [T.type.id, [zone, boost]]);
+    await put(T.a, 6, 6); await put(T.b, -6, -6); await pool.query('UPDATE characters SET hp_current=hp_max WHERE id = ANY($1)', [[T.a, T.b]]);
+    await pool.query('UPDATE monsters SET energy_current=100, hp_current=hp_max WHERE id=$1', [T.m]);
+  });
   test('IA attribuée par monstre : sans elle, la boucle ne le fait pas agir', async () => {
     await put(T.b, -6, -6); await put(T.a, 1, 1); const before = await hp(T.a);
     await ai.monsterAiTick(); expect(await hp(T.a)).toBe(before);   // ai_enabled faux (défaut)

@@ -50,7 +50,7 @@ perceive (base → observation) → decide (pur) → act (base). `decide` est la
 ## Gotchas
 - Une erreur sur un monstre est journalisée et n'arrête pas les autres (une transaction par monstre).
 - `monsterAiTick(ids)` (tests) agit sur ces monstres même sans IA attribuée : les tests laissent `ai_enabled` faux (la boucle de la stack tournerait en parallèle).
-- Les sorts actifs des monstres ne sont pas encore lancés.
+- Sorts actifs des monstres (zone, regain) : card `monster-spells` (migration 86) ; `Obs.self.spells`, `Obs.self.h` et `Enemy.h` (hauteur visible) ; action `cast`.
 - Partie 2 (IA apprise, `ai_mode = 'learned'`, migration 85) : fiche `monster-rl` ; `decide` reste la référence hors combat et en secours ; `legitFoes` est partagé.
 - Type sans `energy_max` (NULL) : énergie 0, le monstre n'attaque jamais.
 

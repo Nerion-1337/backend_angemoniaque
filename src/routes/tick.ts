@@ -33,6 +33,7 @@ export async function hourlyTick() {
   await pool.query('UPDATE monsters SET hp_current=GREATEST(1,hp_current-$1) WHERE burn_until>now() AND hp_current > 0', [BURN_DAMAGE]);   // monstres au sol (migration 76)
   await applyTileSpells();   // sorts passifs des types de case (admin « Cases ») : bonus/malus de PV par heure passée sur la case
   await expireBuffs(pool, 'expires_at<=now()');   // toute capacité modifiée temporairement (buff de sort, pacte, portes) est rétablie
+  await (await import('../game/spellEffects.js')).expireMonsterBuffs(pool);   // bonus de sort des monstres (migration 86)
   await expireSummons(pool);      // invocations temporaires échues (lot D)
   await regenDeposits();          // gisements : stock régénéré jusqu'au maximum (lot 5)
   await revertTempRanks(pool);   // fin des rangs temporaires (lot 3)

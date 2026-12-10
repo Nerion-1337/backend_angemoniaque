@@ -1,26 +1,37 @@
-"""Simulateur de combat d'un monstre (IA apprise, partie 2) : mêmes règles que src/game/monsterAi.ts.
+"""Simulateur de combat d'un monstre (IA apprise) : mêmes règles que src/game/monsterAi.ts et monsterSpells.ts.
 
-Un pas = une action du monstre (intervalle de l'IA) puis celles des joueurs. L'observation a la MÊME forme que `Obs`
-(TS) : le monstre connaît ses caractéristiques, d'un ennemi seulement rang, état public, position, « m'a attaqué », « à portée ».
-`encode` (57 nombres) et `ACTIONS` (13) doivent rester identiques à src/game/monsterRl.ts (fixtures : test/fixtures/monsterRl.json).
+Un pas = une action du monstre (intervalle de l'IA) puis celles des joueurs et de leurs invocations. L'observation a la MÊME forme
+que `Obs` (TS) : le monstre connaît ses caractéristiques et ses sorts ; d'un ennemi seulement rang, état public, position, hauteur,
+« m'a attaqué », « à portée ». `encode`, `mask` et les actions doivent rester identiques à src/game/monsterRl.ts
+(fixtures : test/fixtures/monsterRl.json).
+
+Hauteurs : sol 0, monture / créature volante 6 (FLY_LEVEL). Coup : distance 3D (Pythagore sol + écart de hauteur) <= portée.
+Sort : portée et zone en cases au sol (la hauteur ne compte pas).
 """
 import math, random
 
 DIRS = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)]   # ordre de freeMoves (dx puis dy)
 K = 4                                                                             # ennemis vus par le modèle
-N_OBS, N_ACT = 13 + 9 * K + 8, 1 + 8 + K                                          # 0 rien, 1-8 pas, 9-12 attaque
+N_SELF, N_ENEMY = 21, 12
+N_OBS = N_SELF + N_ENEMY * K + 8
+A_IDLE, A_MOVE, A_ATK, A_ZONE, A_BOOST = 0, 1, 9, 9 + K, 9 + 2 * K                # 0 rien, 1-8 pas, attaque ×K, zone ×K, regain
+N_ACT = A_BOOST + 1
 HEALTH = ['Souffrant', 'Blessé', 'Bon état', 'En pleine forme']                 # HEALTH_ORDER
+BOOST_HP = 30
+BOOST_MAX = 50   # le modèle peut lancer le regain sous 50 % de vie (les règles : sous 30 %)
+FLY = 6
 
 
 def cheb(a, b): return max(abs(a['x'] - b['x']), abs(a['y'] - b['y']))
 def health(hp, mx):   # getPublicHealthState
     r = hp / mx * 100 if mx > 0 else 100
     return 'En pleine forme' if r >= 75 else 'Bon état' if r >= 50 else 'Blessé' if r >= 25 else 'Souffrant'
-def hit_chance(a, d):  # computeHitChance (Math.round de JS : arrondi à l'entier supérieur à ,5)
+def hit_chance(a, d):  # computeHitChance (Math.round de JS)
     return max(10, min(95, math.floor(100 * (a + 5) / (a + d + 10) + 0.5)))
+def reach3(ground, dh): return math.hypot(ground, dh)
 
 
-# ---------- règles actuelles (port exact de decide) : référence et comparaison ----------
+# ---------- règles actuelles (port exact de decide) ----------
 def legit_foes(o):
     s = o['self']; combat = max(s['zones']['combat'], s['zones']['aggro']); hits = s['energy'] >= s['attackCost']
     out = []
@@ -42,6 +53,16 @@ def rules_decide(o):
     foes = legit_foes(o)
     if not foes:
         to = toward(o['moves'], me, s['home']); return {'kind': 'move', 'to': to, 'why': 'return'} if to else {'kind': 'idle'}
+    sp = s.get('spells') or {}
+    b = sp.get('boost')
+    if b and b['ready'] and s['hp'] * 100 <= max(s['fleeHp'], BOOST_HP) * s['hpMax']: return {'kind': 'cast', 'spell': b['id'], 'at': me}
+    z = sp.get('zone')
+    if z and z['ready']:
+        inr = [f for f in foes if cheb(f, me) <= z['range']]
+        best = sorted(({'f': f, 'n': sum(1 for g in foes if cheb(g, f) <= z['radius'])} for f in inr), key=lambda c: (-c['n'], c['f']['id']))
+        if best and best[0]['n'] >= 2: return {'kind': 'cast', 'spell': z['id'], 'at': {'x': best[0]['f']['x'], 'y': best[0]['f']['y']}}
+        far = pick_target([f for f in inr if f['attackedMe'] and not f['canHit']], me)
+        if far and not any(f['canHit'] for f in foes): return {'kind': 'cast', 'spell': z['id'], 'at': {'x': far['x'], 'y': far['y']}}
     if s['fleeHp'] > 0 and s['hp'] * 100 <= s['fleeHp'] * s['hpMax']:
         gap = lambda c: min(cheb(c, f) for f in foes)
         out = [c for c in o['moves'] if cheb(c, s['home']) <= s['zones']['flee'] and gap(c) > gap(me)]
@@ -59,105 +80,147 @@ def rules_decide(o):
 
 # ---------- encodage partagé avec le serveur ----------
 def clip(v, lo, hi): return lo if v < lo else hi if v > hi else v
+def fleeing(s): return s['fleeHp'] > 0 and s['hp'] * 100 <= s['fleeHp'] * s['hpMax']
 
 def slots(o):
     """K ennemis vus : légitimes d'abord, puis les plus proches, puis l'id."""
     s = o['self']; me = {'x': s['x'], 'y': s['y']}; ok = {e['id'] for e in legit_foes(o)}
     return sorted(o['enemies'], key=lambda e: (e['id'] not in ok, cheb(e, me), e['id']))[:K], ok
 
+def legal_moves(o):
+    """Pas permis au modèle : ceux des règles, sans quitter la plus grande de ses zones ; au-dessus du seuil de fuite, sans s'éloigner de ses ennemis."""
+    s = o['self']; lim = max(s['zones']['combat'], s['zones']['aggro'], s['zones']['flee']); foes = legit_foes(o)
+    gap = lambda c: min((cheb(c, f) for f in foes), default=0)
+    me = {'x': s['x'], 'y': s['y']}
+    return [m for m in o['moves'] if cheb(m, s['home']) <= lim and (fleeing(s) or gap(m) <= gap(me))]
+
 def encode(o):
     s = o['self']; z = s['zones']; combat = max(z['combat'], z['aggro']); r = max(combat, 1)
-    can = s['energy'] >= s['attackCost']
+    can = s['energy'] >= s['attackCost']; sp = s.get('spells') or {}; zs, bs = sp.get('zone'), sp.get('boost')
     v = [s['hp'] / max(s['hpMax'], 1), s['energy'] / max(s['energyMax'], 1), float(can), min(1.0, s['attackCost'] / max(s['energyMax'], 1)),
-         s['damage'] / (s['damage'] + 10), s['agility'] / (s['agility'] + 10), s['armor'] / (s['armor'] + 10), min(s['range'], 5) / 5,
+         s['damage'] / (s['damage'] + 10), s['agility'] / (s['agility'] + 10), s['armor'] / (s['armor'] + 10), min(s['range'], 8) / 8,
          clip((s['home']['x'] - s['x']) / r, -2, 2), clip((s['home']['y'] - s['y']) / r, -2, 2),
-         z['aggro'] / 10, combat / 10, float(s['fleeHp'] > 0 and s['hp'] * 100 <= s['fleeHp'] * s['hpMax'])]
-    sl, ok = slots(o); me = {'x': s['x'], 'y': s['y']}
+         z['aggro'] / 10, combat / 10, float(fleeing(s)), min(s['h'], FLY) / FLY,
+         float(bool(zs)), float(bool(zs and zs['ready'])), (zs['damage'] / (zs['damage'] + 20)) if zs else 0.0,
+         float(bool(bs)), float(bool(bs and bs['ready'])), min(1.0, bs['hp'] / max(s['hpMax'], 1)) if bs else 0.0,
+         min(1.0, bs['energy'] / max(s['energyMax'], 1)) if bs else 0.0]
+    sl, ok = slots(o); me = {'x': s['x'], 'y': s['y']}; foes = [e for e in o['enemies'] if e['id'] in ok]
     for i in range(K):
-        if i >= len(sl): v += [0.0] * 9; continue
+        if i >= len(sl): v += [0.0] * N_ENEMY; continue
         e = sl[i]
         v += [1.0, clip((e['x'] - s['x']) / 5, -2, 2), clip((e['y'] - s['y']) / 5, -2, 2), min(cheb(e, me), 10) / 5,
-              clip((e['rank'] - s['rank']) / 3, -2, 2), HEALTH.index(e['health']) / 3, float(e['attackedMe']), float(e['canHit'] and can), float(e['id'] in ok)]
+              clip((e['rank'] - s['rank']) / 3, -2, 2), HEALTH.index(e['health']) / 3, float(e['attackedMe']), float(e['canHit'] and can),
+              float(e['id'] in ok), min(e['h'], FLY) / FLY, float(bool(zs and zs['ready'] and cheb(e, me) <= zs['range'])),
+              (min(sum(1 for g in foes if cheb(g, e) <= zs['radius']), 4) / 4) if zs else 0.0]
     mv = {(m['x'] - s['x'], m['y'] - s['y']) for m in legal_moves(o)}
     v += [float(d in mv) for d in DIRS]
     return v
 
-def legal_moves(o):
-    """Pas permis au modèle : ceux des règles (cases libres et payables), sans quitter la plus grande de ses zones ; au-dessus du seuil de fuite, sans s'éloigner de ses ennemis."""
-    s = o['self']; lim = max(s['zones']['combat'], s['zones']['aggro'], s['zones']['flee']); foes = legit_foes(o)
-    fleeing = s['fleeHp'] > 0 and s['hp'] * 100 <= s['fleeHp'] * s['hpMax']
-    gap = lambda c: min((cheb(c, f) for f in foes), default=0)
-    me = {'x': s['x'], 'y': s['y']}   # crédible : il ne s'éloigne de ses ennemis que sous son seuil de fuite
-    return [m for m in o['moves'] if cheb(m, s['home']) <= lim and (fleeing or gap(m) <= gap(me))]
-
 def mask(o):
-    s = o['self']; m = [True] + [False] * (N_ACT - 1)
+    s = o['self']; m = [True] + [False] * (N_ACT - 1); sp = s.get('spells') or {}; zs, bs = sp.get('zone'), sp.get('boost')
     mv = {(c['x'] - s['x'], c['y'] - s['y']) for c in legal_moves(o)}
-    for i, d in enumerate(DIRS): m[1 + i] = d in mv
-    sl, ok = slots(o)
-    for i, e in enumerate(sl): m[9 + i] = e['id'] in ok and e['canHit'] and s['energy'] >= s['attackCost']
+    for i, d in enumerate(DIRS): m[A_MOVE + i] = d in mv
+    sl, ok = slots(o); me = {'x': s['x'], 'y': s['y']}; foes = [e for e in o['enemies'] if e['id'] in ok]
+    for i, e in enumerate(sl):
+        m[A_ATK + i] = e['id'] in ok and e['canHit'] and s['energy'] >= s['attackCost']
+        # zone (délai 24 h) : sur un groupe d'au moins 2, ou sur un attaquant qu'il ne peut pas toucher
+        m[A_ZONE + i] = bool(zs and zs['ready'] and e['id'] in ok and cheb(e, me) <= zs['range']
+                             and (sum(1 for g in foes if cheb(g, e) <= zs['radius']) >= 2 or (e['attackedMe'] and not (e['canHit'] and s['energy'] >= s['attackCost']))))
+    m[A_BOOST] = bool(bs and bs['ready'] and s['hp'] * 100 <= BOOST_MAX * s['hpMax'])   # regain (délai 96 h) : en seconde moitié de vie
     return m
 
 def to_action(o, a):
     s = o['self']
-    if a == 0: return {'kind': 'idle'}
-    if a <= 8:
-        dx, dy = DIRS[a - 1]; to = next(m for m in o['moves'] if m['x'] == s['x'] + dx and m['y'] == s['y'] + dy)
+    if a == A_IDLE: return {'kind': 'idle'}
+    if a < A_ATK:
+        dx, dy = DIRS[a - A_MOVE]; to = next(m for m in o['moves'] if m['x'] == s['x'] + dx and m['y'] == s['y'] + dy)
         return {'kind': 'move', 'to': to, 'why': 'chase'}
-    return {'kind': 'attack', 'target': slots(o)[0][a - 9]['id']}
+    if a < A_ZONE: return {'kind': 'attack', 'target': slots(o)[0][a - A_ATK]['id']}
+    if a < A_BOOST:
+        e = slots(o)[0][a - A_ZONE]; return {'kind': 'cast', 'spell': s['spells']['zone']['id'], 'at': {'x': e['x'], 'y': e['y']}}
+    return {'kind': 'cast', 'spell': s['spells']['boost']['id'], 'at': {'x': s['x'], 'y': s['y']}}
 
 
 # ---------- monde simulé ----------
-STYLES = ['brawler', 'brawler', 'kiter', 'coward', 'passer']
+ROLES = ['tank', 'melee', 'melee', 'ranged', 'ranged', 'flyer']
 
 class Fight:
-    """Un monstre ancré au centre, 1 à 4 joueurs scriptés. step() n'expose que les pas où le modèle décide (ennemis légitimes) ;
-    les autres pas sont joués par les règles (retour au point d'attache)."""
+    """Un monstre ancré au centre (au sol ou volant), un groupe de 1 à 5 joueurs (tanks, corps à corps, distance, cavaliers volants ;
+    sorts offensifs, soins, invocations qui attaquent). step() n'expose que les pas où le modèle décide (ennemis légitimes)."""
     MAX_STEPS = 60
 
     def __init__(self, rnd: random.Random):
-        R = rnd; self.R = R
+        R = self.R = rnd
         ag = R.randint(1, 5); cb = ag + R.randint(0, 5); fl = cb + R.randint(0, 4)
-        self.size = fl + 5; c = self.size                                   # grille (2c+1)², point d'attache au centre
-        em = R.randint(20, 120)
-        self.m = dict(id=0, x=c, y=c, hp=0, hpMax=R.randint(60, 400), energy=em, energyMax=em, damage=R.randint(4, 30), agility=R.randint(0, 40),
-                      armor=R.randint(0, 10), magicArmor=0, strength=0, range=1 if R.random() < .8 else R.randint(2, 4), rank=R.randint(1, 5),
-                      attackCost=R.randint(3, 8), zones=dict(aggro=ag, combat=cb, flee=fl), fleeHp=R.choice([0, 10, 20, 30, 50]), home=dict(x=c, y=c))
-        self.m['hp'] = self.m['hpMax']
-        self.cost = {(x, y): (math.inf if R.random() < .06 else R.choice([1, 1, 1, 2, 3])) for x in range(2 * c + 1) for y in range(2 * c + 1)}
+        self.size = c = fl + 6
+        em = R.randint(20, 120); air = R.random() < .3
+        rng_ = R.randint(6, 8) if air else (1 if R.random() < .75 else R.randint(2, 4))
+        hm = R.randint(60, 400)
+        sp = {}
+        if R.random() < .8:
+            sp['zone'] = dict(id=901, ready=R.random() < .9, range=3, radius=R.choice([1, 1, 1, 0, 2]), damage=R.randint(15, 60), cost=R.randint(5, 15))
+        if R.random() < .8:
+            sp['boost'] = dict(id=902, ready=R.random() < .9, hp=round(hm * R.uniform(.2, .6)), energy=R.randint(20, 60), strength=R.randint(2, 8), cost=0)
+        self.m = dict(id=0, x=c, y=c, hp=hm, hpMax=hm, energy=em, energyMax=em, damage=R.randint(4, 30), agility=R.randint(0, 40),
+                      armor=R.randint(0, 10), magicArmor=R.randint(0, 10), strength=0, range=rng_, rank=R.randint(1, 5), h=FLY if air else 0,
+                      attackCost=R.randint(3, 8), zones=dict(aggro=ag, combat=cb, flee=fl), fleeHp=R.choice([0, 10, 20, 30, 50]), home=dict(x=c, y=c), spells=sp)
+        self.cost = {(x, y): (1 if air else (math.inf if R.random() < .06 else R.choice([1, 1, 1, 2, 3]))) for x in range(2 * c + 1) for y in range(2 * c + 1)}
         self.cost[(c, c)] = 1
-        self.p = []
-        for i in range(R.choice([1, 1, 2, 2, 3, 4])):
-            while True:
-                d = R.randint(2, cb + 3); a = R.random() * 2 * math.pi
+        self.p, self.summons = [], []
+        n = R.choice([1, 1, 2, 2, 3, 3, 4, 5])
+        ang = R.random() * 2 * math.pi; d0 = R.randint(2, cb + 3)   # le groupe arrive ensemble d'une direction
+        for i in range(n):
+            role = R.choice(ROLES)
+            for _ in range(100):
+                a = ang + R.uniform(-.6, .6); d = d0 + R.randint(0, 2)
                 x, y = c + round(d * math.cos(a)), c + round(d * math.sin(a))
-                if 0 <= x <= 2 * c and 0 <= y <= 2 * c and (x, y) != (c, c) and all((q['x'], q['y']) != (x, y) for q in self.p): break
-            hm = R.randint(40, 300); st = R.choice(STYLES)
-            self.p.append(dict(id=i + 1, x=x, y=y, hp=hm, hpMax=hm, rank=R.randint(1, 6), damage=R.randint(2, 20), agility=R.randint(0, 40),
-                               armor=R.randint(0, 10), range=3 if st == 'kiter' else 1, style=st, speed=R.choice([1, 1, 2]),
-                               pct=R.choice([50, 100, 100, 100, 150]), attacked=False, gone=False, rate=R.choice([.5, 1, 1, 1.5])))
+                if 0 <= x <= 2 * c and 0 <= y <= 2 * c and (x, y) != (c, c) and not self._occ_any(x, y): break
+            hp = R.randint(40, 300) * (2 if role == 'tank' else 1)
+            melee = role in ('tank', 'melee')
+            q = dict(id=i + 1, x=x, y=y, hp=hp, hpMax=hp, rank=R.randint(1, 6), agility=R.randint(0, 40), role=role, speed=R.choice([1, 1, 2]),
+                     armor=R.randint(15, 30) if role == 'tank' else R.randint(0, 10), magicArmor=R.randint(0, 15), pct=R.choice([50, 100, 100, 100, 150]),
+                     damage=R.randint(2, 10) if role == 'tank' else R.randint(2, 20), h=FLY if role == 'flyer' else 0,
+                     reach=(1 if R.random() < .8 else 2) if melee else R.randint(3, 5) + (FLY if role == 'flyer' else 0),
+                     rate=R.choice([.5, 1, 1, 1.5]), attacked=False, gone=False, coward=R.random() < .2,
+                     spell=dict(dmg=R.randint(10, 40), range=4, cd=0, every=R.randint(3, 6)) if R.random() < .4 else None,
+                     heal=dict(amount=R.randint(20, 60), cd=0, every=3) if R.random() < .2 else None)
+            self.p.append(q)
+            if R.random() < .25 and role != 'flyer':   # invocation qui attaque à ses côtés
+                for dx, dy in DIRS:
+                    if 0 <= x + dx <= 2 * c and 0 <= y + dy <= 2 * c and (x + dx, y + dy) != (c, c) and not self._occ_any(x + dx, y + dy):
+                        hs = R.randint(30, 120)
+                        self.summons.append(dict(owner=q['id'], x=x + dx, y=y + dy, hp=hs, hpMax=hs, damage=R.randint(3, 15), agility=R.randint(0, 30),
+                                                 magicArmor=R.randint(0, 5), h=0, reach=1, speed=1)); break
         self.t = 0; self.done = False
+
+    def _occ_any(self, x, y):
+        return any((q['x'], q['y']) == (x, y) for q in self.p) or any((u['x'], u['y']) == (x, y) for u in self.summons)
+
+    def alive(self): return [q for q in self.p if q['hp'] > 0 and not q['gone']]
+    def units(self): return [u for u in self.summons if u['hp'] > 0 and any(q['id'] == u['owner'] for q in self.alive())]
 
     # -- observation (comme perceive) --
     def obs(self):
-        m = self.m; c = self.size; occ = {(q['x'], q['y']) for q in self.alive()}
+        m = self.m; c = self.size; occ = {(q['x'], q['y'], q['h']) for q in self.alive()} | {(u['x'], u['y'], u['h']) for u in self.units()}
         far = max(m['zones']['combat'], m['zones']['aggro'], m['zones']['flee']) + 1
         en = []
         for q in self.alive():
             if cheb(q, m['home']) > far: continue
             en.append(dict(id=q['id'], x=q['x'], y=q['y'], rank=q['rank'], health=health(q['hp'], q['hpMax']), attackedMe=q['attacked'],
-                           canHit=cheb(q, m) <= m['range']))
+                           canHit=reach3(cheb(q, m), abs(m['h'] - q['h'])) <= m['range'], h=q['h']))
         mv = []
-        for dx, dy in DIRS:
+        for dx, dy in DIRS:   # case prise sur la même couche (sol / vol)
             x, y = m['x'] + dx, m['y'] + dy
-            if not (0 <= x <= 2 * c and 0 <= y <= 2 * c) or (x, y) in occ: continue
+            if not (0 <= x <= 2 * c and 0 <= y <= 2 * c) or (x, y, m['h']) in occ: continue
             k = self.cost[(x, y)]
             if k <= m['energy']: mv.append(dict(x=x, y=y, cost=k))
-        return dict(self={k: v for k, v in m.items()}, enemies=en, moves=mv)
+        sp = {k: {**v, 'ready': v['ready'] and m['energy'] >= v['cost']} for k, v in m['spells'].items()}
+        return dict(self={**{k: v for k, v in m.items() if k != 'spells'}, 'spells': sp}, enemies=en, moves=mv)
 
-    def alive(self): return [q for q in self.p if q['hp'] > 0 and not q['gone']]
+    # -- le monstre agit --
+    def _hurt(self, q, d):
+        d = min(d, q['hp']); q['hp'] -= d; return d / q['hpMax'] + (1.0 if q['hp'] <= 0 else 0.0)
 
-    # -- un pas : le monstre agit, puis les joueurs --
     def _monster(self, a):
         m = self.m; r = 0.0
         if a['kind'] == 'move':
@@ -165,47 +228,74 @@ class Fight:
         elif a['kind'] == 'attack':
             m['energy'] -= m['attackCost']; q = next(q for q in self.p if q['id'] == a['target'])
             if self.R.random() * 100 < hit_chance(m['agility'], q['agility']):
-                d = math.ceil(max(1, m['damage'] - q['armor']) * q['pct'] / 100); d = min(d, q['hp']); q['hp'] -= d
-                r += d / q['hpMax'] + (1.0 if q['hp'] <= 0 else 0.0)
+                r += self._hurt(q, math.ceil(max(1, m['damage'] - q['armor']) * q['pct'] / 100))
+        elif a['kind'] == 'cast' and a['spell'] == 902:   # regain : PV et énergie (bornés au max), force (dégâts) ; une seule fois
+            b = m['spells']['boost']; b['ready'] = False; m['energy'] -= b['cost']
+            m['hp'] = min(m['hpMax'], m['hp'] + b['hp']); m['energy'] = min(m['energyMax'], m['energy'] + b['energy']); m['damage'] += b['strength']
+        elif a['kind'] == 'cast':   # zone : joueurs et invocations à `radius` de la case visée ; esquive, armure magique, sensibilité de race
+            z = m['spells']['zone']; z['ready'] = False; m['energy'] -= z['cost']; at = a['at']
+            for q in self.alive() + self.units():
+                if cheb(q, at) > z['radius'] or self.R.random() * 100 >= hit_chance(m['agility'], q['agility']): continue
+                d = math.ceil(max(1, z['damage'] - q['magicArmor']) * q.get('pct', 100) / 100)
+                if 'role' in q: r += self._hurt(q, d)
+                else: dd = min(d, q['hp']); q['hp'] -= dd; r += 0.3 * dd / q['hpMax']
         return r
 
+    # -- les joueurs et leurs invocations agissent --
+    def _hit_monster(self, att, dmg, magic=False):
+        m = self.m
+        if m['hp'] <= 0 or self.R.random() * 100 >= hit_chance(att['agility'], m['agility']): return 0
+        d = min(max(1, dmg - (m['magicArmor'] if magic else m['armor'])), m['hp']); m['hp'] -= d; return d
+
     def _players(self):
-        m = self.m; home = m['home']; taken = 0
+        m = self.m; home = m['home']; taken = 0; R = self.R
         for q in self.alive():
+            if m['hp'] <= 0: break
             d = cheb(q, m); low = q['hp'] < .4 * q['hpMax']
-            if q['style'] == 'passer':
-                self._walk(q, rnd_dir=True); continue
-            if q['style'] == 'coward' and low:
+            if q['heal'] and q['heal']['cd'] <= 0:   # soigneur : le plus blessé du groupe à 4 cases
+                hurt = min((o for o in self.alive() if cheb(o, q) <= 4), key=lambda o: o['hp'] / o['hpMax'])
+                if hurt['hp'] < .7 * hurt['hpMax']:
+                    hurt['hp'] = min(hurt['hpMax'], hurt['hp'] + q['heal']['amount']); q['heal']['cd'] = q['heal']['every']; continue
+            if q['coward'] and low:
                 self._walk(q, away=True)
                 if cheb(q, home) > max(m['zones']['combat'], m['zones']['flee']) + 2: q['gone'] = True
                 continue
-            if q['style'] == 'kiter' and d < 2: self._walk(q, away=True); continue
-            if d <= q['range']:
-                n = int(q['rate']) + (1 if self.R.random() < q['rate'] % 1 else 0)
-                for _ in range(n):
-                    if m['hp'] <= 0: break
-                    q['attacked'] = True
-                    if self.R.random() * 100 < hit_chance(q['agility'], m['agility']):
-                        dm = min(max(1, q['damage'] - m['armor']), m['hp']); m['hp'] -= dm; taken += dm
+            if q['spell'] and q['spell']['cd'] <= 0 and d <= q['spell']['range']:   # sort offensif : portée au sol
+                q['attacked'] = True; q['spell']['cd'] = q['spell']['every']; taken += self._hit_monster(q, q['spell']['dmg'], magic=True); continue
+            if reach3(d, abs(q['h'] - m['h'])) <= q['reach']:
+                if q['role'] == 'ranged' and d < 2: self._walk(q, away=True); continue
+                for _ in range(int(q['rate']) + (1 if R.random() < q['rate'] % 1 else 0)):
+                    q['attacked'] = True; taken += self._hit_monster(q, q['damage'])
             else: self._walk(q)
-        for q in self.alive():   # menace effacée hors de la zone de combat (perceive)
-            if cheb(q, home) > max(m['zones']['combat'], m['zones']['aggro']): q['attacked'] = False
+        for u in self.units():   # invocation : au contact, elle frappe ; la menace va à son maître
+            if m['hp'] <= 0: break
+            if reach3(cheb(u, m), abs(u['h'] - m['h'])) <= 1:
+                next(q for q in self.p if q['id'] == u['owner'])['attacked'] = True; taken += self._hit_monster(u, u['damage'])
+            else: self._walk(u)
+        for q in self.alive():
+            for k in ('spell', 'heal'):
+                if q[k]: q[k]['cd'] -= 1
+            if cheb(q, home) > max(m['zones']['combat'], m['zones']['aggro']): q['attacked'] = False   # menace effacée hors zone de combat
         return taken
 
-    def _walk(self, q, away=False, rnd_dir=False):
-        m = self.m; c = self.size
+    def _walk(self, q, away=False):
+        m = self.m; c = self.size; dh = abs(q['h'] - m['h'])
+        ideal = max(1, int(math.sqrt(max(0, q['reach'] ** 2 - dh ** 2))))   # distance au sol où il touche encore
         for _ in range(q['speed']):
-            occ = {(o['x'], o['y']) for o in self.alive() if o is not q} | {(m['x'], m['y'])}
+            occ = {(o['x'], o['y']) for o in self.alive() + self.units() if o is not q and o['h'] == q['h']}
+            if q['h'] == m['h']: occ.add((m['x'], m['y']))
             opts = [(q['x'] + dx, q['y'] + dy) for dx, dy in DIRS if 0 <= q['x'] + dx <= 2 * c and 0 <= q['y'] + dy <= 2 * c and (q['x'] + dx, q['y'] + dy) not in occ]
             if not opts: return
-            if rnd_dir: x, y = self.R.choice(opts)
-            else:
-                f = (lambda p: -max(abs(p[0] - m['x']), abs(p[1] - m['y']))) if away else (lambda p: max(abs(p[0] - m['x']), abs(p[1] - m['y'])))
-                x, y = min(opts, key=lambda p: (f(p), (p[0] - m['x']) ** 2 + (p[1] - m['y']) ** 2))
+            dd = lambda p: max(abs(p[0] - m['x']), abs(p[1] - m['y']))
+            if away: x, y = max(opts, key=lambda p: (dd(p), -p[0], -p[1]))
+            else:   # approche jusqu'à sa portée (un tireur reste à distance)
+                x, y = min(opts, key=lambda p: (abs(dd(p) - ideal), (p[0] - m['x']) ** 2 + (p[1] - m['y']) ** 2))
+                if abs(dd((x, y)) - ideal) >= abs(dd((q['x'], q['y'])) - ideal): return
             q['x'], q['y'] = x, y
 
     def _tick(self, action):
-        """Un pas complet ; récompense : dégâts infligés (fraction des PV de la cible) + 1 par joueur vaincu − dégâts subis (fraction) − 2 à la mort."""
+        """Récompense : dégâts infligés (part des PV de la cible) + 1 par joueur vaincu (+ 0,3 × part des PV des invocations
+        touchées par la zone) − dégâts subis (part de ses PV) − 2 à sa mort."""
         r = self._monster(action); taken = self._players(); m = self.m
         r -= taken / m['hpMax']; self.t += 1
         if m['hp'] <= 0: r -= 2.0; self.done = True
@@ -213,7 +303,6 @@ class Fight:
         return r
 
     def advance(self):
-        """Joue les pas sans ennemi légitime avec les règles ; renvoie la récompense accumulée. Après : self.done ou décision à prendre."""
         r = 0.0
         while not self.done and not legit_foes(self.obs()): r += self._tick(rules_decide(self.obs()))
         return r
