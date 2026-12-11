@@ -12,8 +12,9 @@ import math, random
 
 DIRS = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)]   # ordre de freeMoves (dx puis dy)
 K = 4                                                                             # ennemis vus par le modèle
-N_SELF, N_ENEMY = 21, 12
-N_OBS = N_SELF + N_ENEMY * K + 8
+N_SELF, N_ENEMY, N_INTEL = 21, 12, 7
+N_OBS = N_SELF + N_ENEMY * K + 8                     # modèle « appris »
+N_OBS_B = N_SELF + (N_ENEMY + N_INTEL) * K + 8       # modèle « berserker » : + vie, énergie, équipement de chaque ennemi
 A_IDLE, A_MOVE, A_ATK, A_ZONE, A_BOOST = 0, 1, 9, 9 + K, 9 + 2 * K                # 0 rien, 1-8 pas, attaque ×K, zone ×K, regain
 N_ACT = A_BOOST + 1
 HEALTH = ['Souffrant', 'Blessé', 'Bon état', 'En pleine forme']                 # HEALTH_ORDER
@@ -94,7 +95,8 @@ def legal_moves(o):
     me = {'x': s['x'], 'y': s['y']}
     return [m for m in o['moves'] if cheb(m, s['home']) <= lim and (fleeing(s) or gap(m) <= gap(me))]
 
-def encode(o):
+def encode(o, intel=False):
+    """intel (berserker) : par ennemi, + vie, énergie, armure, armure magique, dégâts de son arme, portée de son arme, arme à distance."""
     s = o['self']; z = s['zones']; combat = max(z['combat'], z['aggro']); r = max(combat, 1)
     can = s['energy'] >= s['attackCost']; sp = s.get('spells') or {}; zs, bs = sp.get('zone'), sp.get('boost')
     v = [s['hp'] / max(s['hpMax'], 1), s['energy'] / max(s['energyMax'], 1), float(can), min(1.0, s['attackCost'] / max(s['energyMax'], 1)),
@@ -106,12 +108,16 @@ def encode(o):
          min(1.0, bs['energy'] / max(s['energyMax'], 1)) if bs else 0.0]
     sl, ok = slots(o); me = {'x': s['x'], 'y': s['y']}; foes = [e for e in o['enemies'] if e['id'] in ok]
     for i in range(K):
-        if i >= len(sl): v += [0.0] * N_ENEMY; continue
+        if i >= len(sl): v += [0.0] * (N_ENEMY + (N_INTEL if intel else 0)); continue
         e = sl[i]
         v += [1.0, clip((e['x'] - s['x']) / 5, -2, 2), clip((e['y'] - s['y']) / 5, -2, 2), min(cheb(e, me), 10) / 5,
               clip((e['rank'] - s['rank']) / 3, -2, 2), HEALTH.index(e['health']) / 3, float(e['attackedMe']), float(e['canHit'] and can),
               float(e['id'] in ok), min(e['h'], FLY) / FLY, float(bool(zs and zs['ready'] and cheb(e, me) <= zs['range'])),
               (min(sum(1 for g in foes if cheb(g, e) <= zs['radius']), 4) / 4) if zs else 0.0]
+        if intel:
+            n = e['intel']
+            v += [n['hp'] / max(n['hpMax'], 1), n['energy'] / max(n['energyMax'], 1), n['armor'] / (n['armor'] + 10), n['magicArmor'] / (n['magicArmor'] + 10),
+                  n['damage'] / (n['damage'] + 10), min(n['reach'], 10) / 10, float(n['ranged'])]
     mv = {(m['x'] - s['x'], m['y'] - s['y']) for m in legal_moves(o)}
     v += [float(d in mv) for d in DIRS]
     return v
@@ -181,9 +187,10 @@ class Fight:
                      armor=R.randint(15, 30) if role == 'tank' else R.randint(0, 10), magicArmor=R.randint(0, 15), pct=R.choice([50, 100, 100, 100, 150]),
                      damage=R.randint(2, 10) if role == 'tank' else R.randint(2, 20), h=FLY if role == 'flyer' else 0,
                      reach=(1 if R.random() < .8 else 2) if melee else R.randint(3, 5) + (FLY if role == 'flyer' else 0),
-                     rate=R.choice([.5, 1, 1, 1.5]), attacked=False, gone=False, coward=R.random() < .2,
+                     rate=R.choice([.5, 1, 1, 1.5]), attacked=False, gone=False, coward=R.random() < .2, atkCost=R.randint(3, 8),
                      spell=dict(dmg=R.randint(10, 40), range=4, cd=0, every=R.randint(3, 6)) if R.random() < .4 else None,
                      heal=dict(amount=R.randint(20, 60), cd=0, every=3) if R.random() < .2 else None)
+            q['energy'] = q['energyMax'] = R.randint(80, 300)
             self.p.append(q)
             if R.random() < .25 and role != 'flyer':   # invocation qui attaque à ses côtés
                 for dx, dy in DIRS:
@@ -207,7 +214,9 @@ class Fight:
         for q in self.alive():
             if cheb(q, m['home']) > far: continue
             en.append(dict(id=q['id'], x=q['x'], y=q['y'], rank=q['rank'], health=health(q['hp'], q['hpMax']), attackedMe=q['attacked'],
-                           canHit=reach3(cheb(q, m), abs(m['h'] - q['h'])) <= m['range'], h=q['h']))
+                           canHit=reach3(cheb(q, m), abs(m['h'] - q['h'])) <= m['range'], h=q['h'],
+                           intel=dict(hp=q['hp'], hpMax=q['hpMax'], energy=q['energy'], energyMax=q['energyMax'], armor=q['armor'], magicArmor=q['magicArmor'],
+                                      damage=q['damage'], reach=q['reach'] - (FLY if q['role'] == 'flyer' else 0), ranged=q['role'] in ('ranged', 'flyer'))))
         mv = []
         for dx, dy in DIRS:   # case prise sur la même couche (sol / vol)
             x, y = m['x'] + dx, m['y'] + dy
@@ -252,20 +261,21 @@ class Fight:
         for q in self.alive():
             if m['hp'] <= 0: break
             d = cheb(q, m); low = q['hp'] < .4 * q['hpMax']
-            if q['heal'] and q['heal']['cd'] <= 0:   # soigneur : le plus blessé du groupe à 4 cases
+            if q['heal'] and q['heal']['cd'] <= 0 and q['energy'] >= 10:   # soigneur : le plus blessé du groupe à 4 cases (10 d'énergie)
                 hurt = min((o for o in self.alive() if cheb(o, q) <= 4), key=lambda o: o['hp'] / o['hpMax'])
                 if hurt['hp'] < .7 * hurt['hpMax']:
-                    hurt['hp'] = min(hurt['hpMax'], hurt['hp'] + q['heal']['amount']); q['heal']['cd'] = q['heal']['every']; continue
+                    hurt['hp'] = min(hurt['hpMax'], hurt['hp'] + q['heal']['amount']); q['heal']['cd'] = q['heal']['every']; q['energy'] -= 10; continue
             if q['coward'] and low:
                 self._walk(q, away=True)
                 if cheb(q, home) > max(m['zones']['combat'], m['zones']['flee']) + 2: q['gone'] = True
                 continue
-            if q['spell'] and q['spell']['cd'] <= 0 and d <= q['spell']['range']:   # sort offensif : portée au sol
-                q['attacked'] = True; q['spell']['cd'] = q['spell']['every']; taken += self._hit_monster(q, q['spell']['dmg'], magic=True); continue
+            if q['spell'] and q['spell']['cd'] <= 0 and d <= q['spell']['range'] and q['energy'] >= 10:   # sort offensif : portée au sol, 10 d'énergie
+                q['attacked'] = True; q['spell']['cd'] = q['spell']['every']; q['energy'] -= 10; taken += self._hit_monster(q, q['spell']['dmg'], magic=True); continue
             if reach3(d, abs(q['h'] - m['h'])) <= q['reach']:
                 if q['role'] == 'ranged' and d < 2: self._walk(q, away=True); continue
                 for _ in range(int(q['rate']) + (1 if R.random() < q['rate'] % 1 else 0)):
-                    q['attacked'] = True; taken += self._hit_monster(q, q['damage'])
+                    if q['energy'] < q['atkCost']: break   # épuisé : il ne frappe plus
+                    q['energy'] -= q['atkCost']; q['attacked'] = True; taken += self._hit_monster(q, q['damage'])
             else: self._walk(q)
         for u in self.units():   # invocation : au contact, elle frappe ; la menace va à son maître
             if m['hp'] <= 0: break

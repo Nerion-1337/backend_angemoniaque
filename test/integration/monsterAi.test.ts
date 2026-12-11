@@ -119,6 +119,28 @@ describe.skipIf(!process.env.DATABASE_URL)('IA des monstres', () => {
     await put(T.a, 6, 6); await put(T.b, -6, -6); await pool.query('UPDATE characters SET hp_current=hp_max WHERE id = ANY($1)', [[T.a, T.b]]);
     await pool.query('UPDATE monsters SET energy_current=100, hp_current=hp_max WHERE id=$1', [T.m]);
   });
+  test('berserker (migration 87) : réglé en admin, automatique selon les exemplaires chez les joueurs ; lui seul voit vie, énergie et équipement', async () => {
+    const body = { enabled: false, homeX: T.at.x, homeY: T.at.y, aggro: null, combat: null, flee: null, fleeHp: null };
+    const it = (await call('/admin/content/items', { name: `Arcane${s}`, slot: 'weapon', weapon_damage: 2 }, T.adm)).j.id;
+    const when = [{ kind: 'item', ref: it, min: 2 }];
+    expect((await call(`/admin/bestiary/ai/${T.m}`, { ...body, mode: 'learned', berserkWhen: [{ kind: 'item', ref: it, min: 0 }] }, T.adm, 'PUT')).status).toBe(400);
+    expect((await call(`/admin/bestiary/ai/${T.m}`, { ...body, mode: 'learned', berserkWhen: when }, T.adm, 'PUT')).status).toBe(200);
+    const row = async () => (await pool.query('SELECT * FROM monsters WHERE id=$1', [T.m])).rows[0];
+    expect((await row()).ai_berserk_when).toEqual(when);
+    expect(await ai.aiModeOf(pool, await row())).toBe('learned');
+    for (const c of [T.a, T.b]) await call(`/admin/players/${c}/grant`, { kind: 'item', refId: it }, T.adm);
+    expect(await ai.aiModeOf(pool, await row())).toBe('berserker');   // 2 exemplaires chez les joueurs
+    await put(T.a, 1, 0);
+    const m1 = (await pool.query(`SELECT m.*, p.id pos_id, p.map_id, p.coord_x, p.coord_y, p.air, mp.width map_w, mp.height map_h, m.ai_home_x hx, m.ai_home_y hy,
+      2 z_aggro, 4 z_combat, 5 z_flee, 30 flee_hp, m.locomotion loco, false immune FROM monsters m JOIN positions p ON p.monsters_id=m.id JOIN maps mp ON mp.id=p.map_id WHERE m.id=$1`, [T.m])).rows[0];
+    expect((await ai.perceive(pool, m1, false)).obs.enemies.find((e: any) => e.id === T.a).intel).toBeUndefined();   // appris / règles : jamais
+    const ch = (await pool.query('SELECT hp_current, hp_max, energy_current FROM characters WHERE id=$1', [T.a])).rows[0];
+    expect((await ai.perceive(pool, m1, true)).obs.enemies.find((e: any) => e.id === T.a).intel).toMatchObject({ hp: ch.hp_current, hpMax: ch.hp_max, energy: ch.energy_current });
+    expect(await tick()).toBeLessThanOrEqual(1);   // la boucle tourne en berserker sans erreur
+    await call(`/admin/bestiary/ai/${T.m}`, { ...body, mode: 'rules', berserkWhen: [] }, T.adm, 'PUT');
+    await pool.query('DELETE FROM character_items WHERE item_id=$1', [it]); await put(T.a, 6, 6);
+    await pool.query('UPDATE monsters SET energy_current=100, hp_current=hp_max WHERE id=$1', [T.m]);
+  });
   test('IA attribuée par monstre : sans elle, la boucle ne le fait pas agir', async () => {
     await put(T.b, -6, -6); await put(T.a, 1, 1); const before = await hp(T.a);
     await ai.monsterAiTick(); expect(await hp(T.a)).toBe(before);   // ai_enabled faux (défaut)

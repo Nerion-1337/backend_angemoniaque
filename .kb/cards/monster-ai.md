@@ -2,7 +2,7 @@
 title: IA des monstres (partie 1) : zones d'aggro / combat / fuite, ciblage du rang le plus faible, attaque par défaut
 slug: monster-ai
 status: done
-updated: 2026-12-10
+updated: 2026-12-11
 files:
   - src/game/monsterAi.ts
   - src/routes/combat.ts
@@ -38,7 +38,7 @@ perceive (base → observation) → decide (pur) → act (base). `decide` est la
 - Ennemis = personnages (non bloqués, vivants) de la carte ; legitimes : dans la zone d'aggro, ou qui l'ont attaqué (`monster_threats`) et sont dans la zone de combat. Menace effacée dès que l'attaquant sort de la zone de combat / de la carte.
 - Attaque (coup, raté, sort offensif) d'un personnage sur un monstre → `noteThreat` (combat.ts, spells.ts), même via son invocation contrôlée (le personnage est visé).
 - Cible : rang le plus faible (`specializations.current_rank`), puis état public le plus mauvais, puis le plus proche ; prioritaire hors d'atteinte et pas de pas possible → il frappe qui il peut.
-- Observation : le monstre connaît exactement SES caractéristiques et leur état ; d'un ennemi seulement rang, état de forme PUBLIC (`getPublicHealthState`), position, « m'a attaqué », « à portée » — jamais ses PV (`toEnemy`).
+- Observation : le monstre connaît exactement SES caractéristiques et leur état ; d'un ennemi seulement rang, état de forme PUBLIC (`getPublicHealthState`), position, hauteur, « m'a attaqué », « à portée » — jamais ses PV (`toEnemy`). Exception : mode berserker (migration 87, `perceive(db, m, true)` → `Enemy.intel`, card `monster-rl`).
 - Fuite : vie ≤ fleeHp % (0 = jamais) → pas qui éloigne le plus de l'ennemi le plus proche, sans quitter la zone de fuite ; acculé : se défend si un ennemi est à portée, sinon reste.
 - Poursuite : pas vers la cible sans quitter la zone de combat. Sans ennemi : retour pas à pas au point d'attache. Un pas = 1 case (8 voisines), couche du monstre, jamais hors carte, MÊMES RÈGLES qu'un joueur : coût `stepCost` (type de case du monde, volant 1 partout, aquatique 1 sur l'eau, eau profonde interdite à pied), énergie divine des cases spéciales ; case non payable = pas impossible ; effets d'entrée des zones de structure (`zoneEntry(…, 'monster')`, migration 75). Arrivée sur une case (`stepEffects`) : monstre AU SOL d'un type non immunisé → brûlure du volcan (`burn_until`, BURN_DAMAGE / h au tick, jamais mortelle) ; volant ou `ground_immune` (type, migration 76) : rien.
 - Attaque par défaut (en attendant les sorts) : coûte l'énergie d'une attaque de joueur — `energy_cost` de l'arme portée (main principale d'abord, la sienne ou celle du type), sinon 5 —, payée même esquivée ; énergie insuffisante → pas d'attaque (il reste à côté ou s'approche) ; l'équilibrage passe par `energy_max` / `recovery` du type (régénération horaire) ; toucher = `hitChanceOn(agilité)` ; dégâts = arme portée (la sienne ou celle du type) × (Force − Force requise), sinon Force (≥ 1) ; − armure ; portée `range` (distance 3D) ; refusée en zone de paix (monstre ou cible) et selon les modes d'attaque (`range` > 1 = distance, sinon corps à corps).

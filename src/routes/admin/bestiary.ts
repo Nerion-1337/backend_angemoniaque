@@ -1,6 +1,6 @@
 import { def, router, z, P } from '../../lib/route.js'; import { pool, fail } from '../../lib/db.js';
 import { audit } from '../../lib/audit.js'; import { bumpContent } from '../../game/content.js';
-import { terrain } from '../../game/terrain.js'; import { cellTaken, isAirLoco, canToggleAir, setAirborne } from '../../game/layers.js'; import { attachDivine } from '../../game/respawn.js';
+import { terrain } from '../../game/terrain.js'; import { cellTaken, isAirLoco, canToggleAir, setAirborne } from '../../game/layers.js'; import { attachDivine } from '../../game/respawn.js'; import { BerserkWhen } from '../../game/monsterAi.js';
 export const bestiaryRoutes = router();
 /**
  * Statut bestiaire pour le dashboard (Étape 2 phase 2) :
@@ -12,7 +12,7 @@ def(bestiaryRoutes, 'get', '/admin/bestiary/status', null, async c => {
     `SELECT m.id, m.name, m.hp_current, m.hp_max, p.id pos_id, p.map_id, p.coord_x x, p.coord_y y,
        (m.data->>'spawned')::boolean spawned, (m.data->>'placed')::boolean placed,
        (m.data->>'prototype')::int prototype, m.guards_item, m.gold_current gold,
-       m.reincarnate_delay_h reincarnate_h, m.airborne, p.air, m.ai_enabled, m.ai_mode, m.ai_home_x, m.ai_home_y, m.respawn, m.respawn_limits, m.divine_family, m.xp_reward, m.rank,
+       m.reincarnate_delay_h reincarnate_h, m.airborne, p.air, m.ai_enabled, m.ai_mode, m.ai_berserk_when, m.ai_home_x, m.ai_home_y, m.respawn, m.respawn_limits, m.divine_family, m.xp_reward, m.rank,
        (SELECT count(*)::int FROM divine_items di WHERE di.guardian_monster_id=m.id AND di.holder_character_id IS NULL) divine_carried,
        mr.due_at respawn_due_at,
        EXISTS (SELECT 1 FROM character_monster cm WHERE cm.monster_id=m.id) linked,
@@ -100,15 +100,15 @@ def(bestiaryRoutes, 'put', '/admin/bestiary/place/{posId}', z.object({ mapId: z.
 /** IA d'un monstre posé (migration 77) : attribuée ou non, point d'ancrage (centre des zones et case de réapparition), zones propres
  *  (null = celles du type). L'ancrage reste sur la carte du monstre, jamais sur l'eau (volcan : type volant ou insensible). */
 const InstAi = z.object({ enabled: z.boolean(), homeX: z.number().int(), homeY: z.number().int(),
-  airborne: z.boolean().optional(), aggro: z.number().int().min(0).max(50).nullable(), combat: z.number().int().min(0).max(50).nullable(), flee: z.number().int().min(0).max(50).nullable(), fleeHp: z.number().int().min(0).max(100).nullable(), mode: z.enum(['rules', 'learned']).optional() });   // mode : règles ou IA apprise (migration 85)
+  airborne: z.boolean().optional(), aggro: z.number().int().min(0).max(50).nullable(), combat: z.number().int().min(0).max(50).nullable(), flee: z.number().int().min(0).max(50).nullable(), fleeHp: z.number().int().min(0).max(100).nullable(), mode: z.enum(['rules', 'learned', 'berserker']).optional(), berserkWhen: BerserkWhen.optional() });   // mode : règles, IA apprise (85), berserker (87) ; berserker automatique
 def(bestiaryRoutes, 'put', '/admin/bestiary/ai/{monsterId}', InstAi, async (c, b) => {
   const { rows: [m] } = await pool.query(`SELECT m.id, p.map_id, mp.width w, mp.height h, (m.ground_immune OR COALESCE(pr.ground_immune, false)) ground_immune, COALESCE(pr.locomotion, m.locomotion) locomotion
     FROM monsters m JOIN positions p ON p.monsters_id=m.id JOIN maps mp ON mp.id=p.map_id LEFT JOIN monsters pr ON pr.id=NULLIF(m.data->>'prototype','')::int WHERE m.id=$1`, [P(c, 'monsterId')]);
   if (!m) fail(404, 'Monstre absent des cartes');
   if (b.homeX < 0 || b.homeY < 0 || b.homeX >= m.w || b.homeY >= m.h) fail(400, 'Ancrage hors de la carte');
   if (badCell(terrain(b.homeX, b.homeY, m.map_id).kind, m)) fail(400, 'Ancrage sur une case invadable (eau/volcan)');
-  await pool.query('UPDATE monsters SET ai_enabled=$2, ai_home_x=$3, ai_home_y=$4, ai_aggro=$5, ai_combat=$6, ai_flee=$7, ai_flee_hp=$8, ai_mode=COALESCE($9, ai_mode) WHERE id=$1',
-    [m.id, b.enabled, b.homeX, b.homeY, b.aggro, b.combat, b.flee, b.fleeHp, b.mode ?? null]);
+  await pool.query('UPDATE monsters SET ai_enabled=$2, ai_home_x=$3, ai_home_y=$4, ai_aggro=$5, ai_combat=$6, ai_flee=$7, ai_flee_hp=$8, ai_mode=COALESCE($9, ai_mode), ai_berserk_when=COALESCE($10::jsonb, ai_berserk_when) WHERE id=$1',
+    [m.id, b.enabled, b.homeX, b.homeY, b.aggro, b.combat, b.flee, b.fleeHp, b.mode ?? null, b.berserkWhen ? JSON.stringify(b.berserkWhen) : null]);
   if (b.airborne !== undefined && canToggleAir(m.locomotion)) await setAirborne(pool, 'monster', m.id, b.airborne);   // en vol / au sol (migration 78)
   await audit(c, 'monster.ai', 'monster', m.id, null, b); return { ok: true };
 });

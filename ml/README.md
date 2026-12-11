@@ -1,5 +1,8 @@
 # IA apprise des monstres (renforcement)
 
+Deux modèles : « appris » (ce qu'un joueur voit de ses adversaires) et « berserker » (migration 87 : + vie, énergie, équipement de chaque ennemi),
+choisi en admin ou activé automatiquement (conditions « à partir de N exemplaires chez les joueurs »).
+
 Complète l'IA à règles (`src/game/monsterAi.ts`) : un monstre posé dont l'IA est « apprise » (admin › Bestiaire › Sur les cartes, migration 85)
 choisit ses actions de combat (coups, pas, sort de zone, regain) avec un petit réseau (77 → 128 → 128 → 18) entraîné ici. Hors combat, et pour toute action impossible, les règles décident.
 
@@ -12,7 +15,8 @@ choisit ses actions de combat (coups, pas, sort de zone, regain) avec un petit r
 
 ```bash
 uv venv -p 3.11 /tmp/rl/.v && . /tmp/rl/.v/bin/activate && uv pip install numpy torch   # le processeur suffit
-cd ml && python train.py --steps 20000000 --workers 12   # ~10 min sur 13 cœurs
+cd ml && python train.py --variant learned               # modèle « appris », ~16 min sur 13 cœurs (25 M pas)
+python train.py --variant berserker                      # modèle « berserker » (+ vie, énergie, équipement des joueurs)
 python train.py --eval-only                              # comparer les poids exportés aux règles
 python train.py --steps 0                                # les règles seules (équilibrage du simulateur)
 ```

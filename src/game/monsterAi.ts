@@ -22,7 +22,9 @@ export const AI_DEFAULTS: AiCfg = { intervalS: 10, aggro: 3, combat: 6, flee: 8,
 export const aiConfig = async (): Promise<AiCfg> => { const { enabled: _old, ...c } = (await cfgAll()).monster_ai ?? {}, r = AiConfig.safeParse({ ...AI_DEFAULTS, ...c }); return r.success ? r.data : AI_DEFAULTS; };
 
 type Cell = { x: number; y: number };
-export type Enemy = { id: number; x: number; y: number; rank: number; health: string; attackedMe: boolean; canHit: boolean; h: number };   // h : hauteur visible (monture, vol)
+export type Intel = { hp: number; hpMax: number; energy: number; energyMax: number; armor: number; magicArmor: number; damage: number; reach: number; ranged: boolean };
+/** h : hauteur visible (monture, vol). intel : SEULEMENT pour un monstre berserker (migration 87) : vie, énergie et équipement exacts. */
+export type Enemy = { id: number; x: number; y: number; rank: number; health: string; attackedMe: boolean; canHit: boolean; h: number; intel?: Intel };
 export type Obs = {
   self: { id: number; x: number; y: number; home: Cell; hp: number; hpMax: number; energy: number; energyMax: number; strength: number; agility: number;
     armor: number; magicArmor: number; range: number; rank: number; attackCost: number; damage: number; h: number; spells: MonsterSpells; zones: { aggro: number; combat: number; flee: number }; fleeHp: number };
@@ -126,7 +128,7 @@ async function monsterDamage(db: any, m: any) {
 export const ATTACK_COST = 5;
 
 /** Observation d'un monstre (et cibles complètes, gardées côté serveur pour agir). Efface les menaces sorties de la zone de combat. */
-export async function perceive(db: any, m: any) {
+export async function perceive(db: any, m: any, intel = false) {
   const home = { x: m.hx, y: m.hy }, zones = { aggro: m.z_aggro, combat: Math.max(m.z_combat, m.z_aggro), flee: m.z_flee }, far = Math.max(zones.combat, zones.flee) + 1;
   await db.query(`DELETE FROM monster_threats t WHERE t.monster_id=$1 AND NOT EXISTS (SELECT 1 FROM positions cp JOIN characters c ON c.id=cp.character_id
     WHERE c.id=t.character_id AND cp.map_id=$2 AND NOT c.blocked AND c.hp_current > 0 AND GREATEST(abs(cp.coord_x-$3), abs(cp.coord_y-$4)) <= $5)`, [m.id, m.map_id, home.x, home.y, zones.combat]);
@@ -142,7 +144,9 @@ export async function perceive(db: any, m: any) {
     const t = (await loadTarget(db, r))!; targets.set(t.id, t);
     const th = await targetElevation(db, t), inRange = dist3(dist(self.pos, r), Math.abs(myH - th)) <= range;
     const canHit = inRange && !peaceHere && !(await zoneAt(db, 'peace_radius', m.map_id, r.coord_x, r.coord_y)) && !(await modeBlock(db, self, t, mode));
-    enemies.push(toEnemy({ id: t.id, x: r.coord_x, y: r.coord_y, rank: r.rank, hp: r.hp_current, hpMax: r.hp_max, attackedMe: r.attacked, canHit, h: th }));
+    const en = toEnemy({ id: t.id, x: r.coord_x, y: r.coord_y, rank: r.rank, hp: r.hp_current, hpMax: r.hp_max, attackedMe: r.attacked, canHit, h: th });
+    if (intel) en.intel = await enemyIntel(db, t.row);   // berserker : ce que les autres IA ne voient jamais
+    enemies.push(en);
   }
   const gear = await monsterDamage(db, m), ms = await monsterSpells(db, m);
   const obs: Obs = { self: { attackCost: gear.cost, damage: gear.dmg, h: myH, spells: ms.spells, id: m.id, x: m.coord_x, y: m.coord_y, home, hp: m.hp_current, hpMax: m.hp_max ?? m.hp_current, energy: m.energy_current ?? 0, energyMax: m.energy_max ?? 0,
@@ -150,6 +154,26 @@ export async function perceive(db: any, m: any) {
   return { obs, targets, self, gear, spells: ms.rows };
 }
 
+/** Berserker (migration 87) : vie, énergie, armures et arme portée (dégâts, portée, à distance) d'un personnage ennemi. */
+export async function enemyIntel(db: any, c: any): Promise<Intel> {
+  const { rows } = await db.query(`SELECT i.weapon_damage, i.req_strength, i.reach, i.ranged, ci.equipped_slot FROM character_items ci JOIN items i ON i.id=ci.item_id
+    WHERE ci.character_id=$1 AND ci.equipped_slot IS NOT NULL`, [c.id]);
+  const w = rows.filter((r: any) => /^weapon_/.test(r.equipped_slot) && r.weapon_damage > 0).sort((a: any, b: any) => Number(b.equipped_slot === 'weapon_main') - Number(a.equipped_slot === 'weapon_main'))[0];
+  const req = rows.reduce((s: number, r: any) => s + (r.req_strength ?? 0), 0);
+  return { hp: c.hp_current ?? 0, hpMax: c.hp_max ?? 0, energy: c.energy_current ?? 0, energyMax: c.energy_max ?? 0, armor: c.armor ?? 0, magicArmor: c.magic_armor ?? 0,
+    damage: w ? computeCharacterDamage(c.strength ?? 0, req, w.weapon_damage) : Math.max(1, c.strength ?? 0), reach: Math.max(1, Number(w?.reach) || 1), ranged: !!w?.ranged };
+}
+/** Conditions du berserker automatique : au moins `min` exemplaires chez les joueurs (même comptage que respawn_limits). */
+export const BerserkWhen = z.array(z.object({ kind: z.enum(['item', 'spell', 'resource']), ref: z.union([z.number().int(), z.string().min(1).max(60)]), min: z.number().int().min(1).max(1e6) })).max(10);
+/** Mode effectif : berserker s'il est choisi, ou si TOUTES ses conditions (au moins une) sont remplies ; sinon le mode choisi. */
+export async function aiModeOf(db: any, m: { ai_mode?: string; ai_berserk_when?: any }): Promise<'rules' | 'learned' | 'berserker'> {
+  const mode = (m.ai_mode ?? 'rules') as 'rules' | 'learned' | 'berserker';
+  if (mode === 'berserker') return mode;
+  const w = BerserkWhen.safeParse(m.ai_berserk_when ?? []); if (!w.success || !w.data.length) return mode;
+  const { inCirculation } = await import('./respawn.js');
+  for (const c of w.data) if (await inCirculation(db, { kind: c.kind, ref: c.ref, max: c.min }) < c.min) return mode;
+  return 'berserker';
+}
 /** Arrivée sur une case : volcan (monstre au sol, type non immunisé : brûlé comme un joueur), effets d'entrée des zones de structure. */
 export async function stepEffects(db: any, m: { id: number; map_id: number; air: boolean; immune: boolean }, to: Cell) {
   if (!m.air && !m.immune && terrain(to.x, to.y, m.map_id).burn) await (await import('./burn.js')).igniteMonster(db, m.id);
@@ -191,7 +215,8 @@ export async function monsterAiTick(only?: number[]): Promise<number> {   // `on
     try {
       await tx(async db => {
         if (m.ai_home_x == null) await db.query('UPDATE monsters SET ai_home_x=$2, ai_home_y=$3 WHERE id=$1', [m.id, m.hx, m.hy]);
-        const { obs, targets, self, gear, spells } = await perceive(db, m), a = m.ai_mode === 'learned' ? rlDecide(obs) : decide(obs);   // IA apprise (migration 85) ou règles
+        const mode = await aiModeOf(db, m), { obs, targets, self, gear, spells } = await perceive(db, m, mode === 'berserker');
+        const a = mode === 'rules' ? decide(obs) : rlDecide(obs, mode === 'berserker');   // règles, IA apprise (migration 85) ou berserker (87)
         if (a.kind !== 'idle') n++;
         if (await act(db, m, a, targets, self, gear, spells)) moved.add(m.map_id);
       });
