@@ -41,7 +41,7 @@ Protections contre le spam et les robots, politique de mot de passe, et contrôl
 
 ## Gotchas
 - Amorçage admin sans vérification d'email : tant qu'aucun admin n'existe, le premier à s'inscrire avec ADMIN_EMAIL devient admin → créer l'admin dès l'installation.
-- Jetons de 24 h sans liste de révocation : changer de mot de passe ou se déconnecter n'invalide pas un jeton volé avant son échéance (le rôle admin, lui, est relu en base).
+- Jetons de 72 h (décision du 2026-12-11) sans liste de révocation : changer de mot de passe ou se déconnecter n'invalide pas un jeton volé avant son échéance (le rôle admin, lui, est relu en base).
 - Derrière un autre proxy, sans IP réelle transmise, tous les visiteurs partagent les limites par IP.
 - Les comptes existants à mot de passe faible restent valides (la politique s'applique à l'inscription).
 

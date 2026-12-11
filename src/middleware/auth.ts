@@ -1,11 +1,11 @@
 import { sign, verify } from 'hono/jwt'; import { env } from '../config/env.js'; import { pool } from '../lib/db.js';
 /**
- * Authentification par jeton Bearer (24 h). Sécurité :
+ * Authentification par jeton Bearer (72 h, décision du 2026-12-11). Sécurité :
  *  - un jeton à portée restreinte (`scope`, ex. cookie des fichiers admin) n'est JAMAIS accepté comme jeton d'API ;
  *  - les droits admin / modérateur sont relus EN BASE à chaque requête protégée (`dbRole`) : un compte rétrogradé, supprimé ou
  *    un jeton dont le rôle aurait été altéré n'y donne pas accès ; le rôle inscrit dans le jeton ne sert qu'à l'affichage.
  */
-export const signToken = (sub: number, role: string) => sign({ sub, role, exp: Math.floor(Date.now() / 1000) + 86400 }, env.jwt, 'HS256');
+export const signToken = (sub: number, role: string) => sign({ sub, role, exp: Math.floor(Date.now() / 1000) + 72 * 3600 }, env.jwt, 'HS256');
 const bearer = async (c: any) => { const p: any = await verify((c.req.header('authorization') ?? '').replace('Bearer ', ''), env.jwt, 'HS256'); if (p.scope || !Number.isInteger(p.sub)) throw new Error('portée'); return p; };
 export const roleOf = (c: any) => c.get('acc')?.role ?? 'player';
 /** Rôle du compte connecté lu en base (mis en cache pour la requête) ; 'guest' sans compte, compte inconnu ou bloqué. */
