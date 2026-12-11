@@ -6,10 +6,10 @@
  * chaque ennemi, `Enemy.intel`). Encodage et actions identiques à ml/sim.py (test/fixtures/monsterRl*.json).
  */
 import { POLICY } from './monsterPolicy.weights.js'; import { POLICY as POLICY_B } from './monsterPolicyBerserker.weights.js';
-import { decide, legitFoes, HEALTH_ORDER, type Obs, type Action, type Enemy } from './monsterAi.js';
+import { decide, legitFoes, HEALTH_ORDER, type Obs, type Action, type Enemy, type Intel } from './monsterAi.js';
 
 type Cell = { x: number; y: number };
-export const K = 4, FLY = 6, N_SELF = 21, N_ENEMY = 12, N_INTEL = 7;
+export const K = 4, FLY = 6, N_SELF = 21, N_ENEMY = 12, N_INTEL = 10;
 export const nObs = (intel: boolean) => N_SELF + (N_ENEMY + (intel ? N_INTEL : 0)) * K + 8;
 /** Vie (%) sous laquelle le modèle peut lancer son regain (les règles : BOOST_HP). */
 export const BOOST_MAX = 50;
@@ -34,7 +34,12 @@ export function legalMoves(o: Obs) {
   return o.moves.filter(m => cheb(m, s.home) <= lim && (fleeing(s) || gap(m) <= gap(s)));
 }
 
-/** intel (berserker) : par ennemi, + vie, énergie, armure, armure magique, dégâts de son arme, portée de son arme, arme à distance. */
+/** Coups pour tuer cet ennemi : ses PV / (mes dégâts − son armure, au moins 1). */
+export const killHits = (s: Obs['self'], n: Intel) => Math.max(1, Math.ceil(n.hp / Math.max(1, s.damage - n.armor)));
+/** Ce que cet ennemi me fait par coup : ses dégâts − mon armure (au moins 1). */
+export const harm = (s: Obs['self'], n: Intel) => Math.max(1, n.damage - s.armor);
+/** intel (berserker) : par ennemi, + vie, énergie, armure, armure magique, dégâts de son arme, portée de son arme, arme à distance,
+ *  puis le calcul de cible : 1 / coups pour le tuer, ce qu'il me fait par coup, rentabilité (ce qu'il me fait / coups pour le tuer). */
 export function encode(o: Obs, intel = false): number[] {
   const s = o.self, z = s.zones, combat = Math.max(z.combat, z.aggro), r = Math.max(combat, 1), can = s.energy >= s.attackCost;
   const zs = s.spells?.zone, bs = s.spells?.boost;
@@ -51,7 +56,8 @@ export function encode(o: Obs, intel = false): number[] {
       HEALTH_ORDER.indexOf(e.health) / 3, +e.attackedMe, +(e.canHit && can), +ok.has(e.id), Math.min(e.h ?? 0, FLY) / FLY,
       +!!(zs?.ready && cheb(e, me) <= zs.range), zs ? Math.min(foes.filter(g => cheb(g, e) <= zs.radius).length, 4) / 4 : 0);
     if (intel) { const n = e.intel!; v.push(n.hp / Math.max(n.hpMax, 1), n.energy / Math.max(n.energyMax, 1), n.armor / (n.armor + 10), n.magicArmor / (n.magicArmor + 10),
-      n.damage / (n.damage + 10), Math.min(n.reach, 10) / 10, +n.ranged); }
+      n.damage / (n.damage + 10), Math.min(n.reach, 10) / 10, +n.ranged);
+      const k = killHits(s, n), d = harm(s, n); v.push(1 / k, d / (d + 10), (d / k) / (d / k + 5)); }
   }
   const mv = new Set(legalMoves(o).map(m => `${m.x - s.x},${m.y - s.y}`));
   for (const [dx, dy] of DIRS) v.push(+mv.has(`${dx},${dy}`));

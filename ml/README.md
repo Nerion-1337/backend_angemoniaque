@@ -19,6 +19,7 @@ cd ml && python train.py --variant learned               # modèle « appris »,
 python train.py --variant berserker                      # modèle « berserker » (+ vie, énergie, équipement des joueurs)
 python train.py --eval-only                              # comparer les poids exportés aux règles
 python train.py --steps 0                                # les règles seules (équilibrage du simulateur)
+python targets.py                                        # choix de cible : rentabilité, armure, PV, danger (règles, appris, berserker)
 ```
 
 Toute modification de l'observation (`encode`), des actions ou des règles de combat se fait des deux côtés (`sim.py` et `monsterRl.ts` / `monsterAi.ts`), puis on réentraîne :

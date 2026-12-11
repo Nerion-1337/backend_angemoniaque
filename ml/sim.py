@@ -12,7 +12,7 @@ import math, random
 
 DIRS = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)]   # ordre de freeMoves (dx puis dy)
 K = 4                                                                             # ennemis vus par le modèle
-N_SELF, N_ENEMY, N_INTEL = 21, 12, 7
+N_SELF, N_ENEMY, N_INTEL = 21, 12, 10
 N_OBS = N_SELF + N_ENEMY * K + 8                     # modèle « appris »
 N_OBS_B = N_SELF + (N_ENEMY + N_INTEL) * K + 8       # modèle « berserker » : + vie, énergie, équipement de chaque ennemi
 A_IDLE, A_MOVE, A_ATK, A_ZONE, A_BOOST = 0, 1, 9, 9 + K, 9 + 2 * K                # 0 rien, 1-8 pas, attaque ×K, zone ×K, regain
@@ -81,6 +81,12 @@ def rules_decide(o):
 
 # ---------- encodage partagé avec le serveur ----------
 def clip(v, lo, hi): return lo if v < lo else hi if v > hi else v
+def kill_hits(s, n):
+    """Coups pour tuer cet ennemi : ses PV / (mes dégâts − son armure, au moins 1)."""
+    return max(1, math.ceil(n['hp'] / max(1, s['damage'] - n['armor'])))
+def harm(s, n):
+    """Ce que cet ennemi me fait par coup : ses dégâts − mon armure (au moins 1)."""
+    return max(1, n['damage'] - s['armor'])
 def fleeing(s): return s['fleeHp'] > 0 and s['hp'] * 100 <= s['fleeHp'] * s['hpMax']
 
 def slots(o):
@@ -96,7 +102,8 @@ def legal_moves(o):
     return [m for m in o['moves'] if cheb(m, s['home']) <= lim and (fleeing(s) or gap(m) <= gap(me))]
 
 def encode(o, intel=False):
-    """intel (berserker) : par ennemi, + vie, énergie, armure, armure magique, dégâts de son arme, portée de son arme, arme à distance."""
+    """intel (berserker) : par ennemi, + vie, énergie, armure, armure magique, dégâts de son arme, portée de son arme, arme à distance,
+    puis le calcul de cible : 1 / coups pour le tuer, ce qu'il me fait par coup, rentabilité (ce qu'il me fait / coups pour le tuer)."""
     s = o['self']; z = s['zones']; combat = max(z['combat'], z['aggro']); r = max(combat, 1)
     can = s['energy'] >= s['attackCost']; sp = s.get('spells') or {}; zs, bs = sp.get('zone'), sp.get('boost')
     v = [s['hp'] / max(s['hpMax'], 1), s['energy'] / max(s['energyMax'], 1), float(can), min(1.0, s['attackCost'] / max(s['energyMax'], 1)),
@@ -118,6 +125,8 @@ def encode(o, intel=False):
             n = e['intel']
             v += [n['hp'] / max(n['hpMax'], 1), n['energy'] / max(n['energyMax'], 1), n['armor'] / (n['armor'] + 10), n['magicArmor'] / (n['magicArmor'] + 10),
                   n['damage'] / (n['damage'] + 10), min(n['reach'], 10) / 10, float(n['ranged'])]
+            k, d = kill_hits(s, n), harm(s, n)
+            v += [1 / k, d / (d + 10), (d / k) / (d / k + 5)]
     mv = {(m['x'] - s['x'], m['y'] - s['y']) for m in legal_moves(o)}
     v += [float(d in mv) for d in DIRS]
     return v
@@ -185,12 +194,13 @@ class Fight:
             melee = role in ('tank', 'melee')
             q = dict(id=i + 1, x=x, y=y, hp=hp, hpMax=hp, rank=R.randint(1, 6), agility=R.randint(0, 40), role=role, speed=R.choice([1, 1, 2]),
                      armor=R.randint(15, 30) if role == 'tank' else R.randint(0, 10), magicArmor=R.randint(0, 15), pct=R.choice([50, 100, 100, 100, 150]),
-                     damage=R.randint(2, 10) if role == 'tank' else R.randint(2, 20), h=FLY if role == 'flyer' else 0,
+                     h=FLY if role == 'flyer' else 0,
                      reach=(1 if R.random() < .8 else 2) if melee else R.randint(3, 5) + (FLY if role == 'flyer' else 0),
                      rate=R.choice([.5, 1, 1, 1.5]), attacked=False, gone=False, coward=R.random() < .2, atkCost=R.randint(3, 8),
                      spell=dict(dmg=R.randint(10, 40), range=4, cd=0, every=R.randint(3, 6)) if R.random() < .4 else None,
                      heal=dict(amount=R.randint(20, 60), cd=0, every=3) if R.random() < .2 else None)
             q['energy'] = q['energyMax'] = R.randint(80, 300)
+            q['damage'] = max(1, round(R.randint(4, 24) * (1 - q['armor'] / 40)))   # l'armure lourde prend de la force : il frappe moins fort
             self.p.append(q)
             if R.random() < .25 and role != 'flyer':   # invocation qui attaque à ses côtés
                 for dx, dy in DIRS:
