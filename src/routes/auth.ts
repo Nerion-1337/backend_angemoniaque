@@ -13,7 +13,7 @@ import { passwordProblems, issueChallenge, verifyPow, botCheck, rateOn, hit, pee
 export const authRoutes = router();
 const hash = (p: string) => { const s = randomBytes(16).toString('hex'); return `${s}:${scryptSync(p, s, 32).toString('hex')}`; };
 const check = (p: string, h: string) => { const [s, k] = h.split(':'); return timingSafeEqual(Buffer.from(k, 'hex'), scryptSync(p, s, 32)); };
-const ADM = 'ange_adm';
+const ADM = 'ange_adm', DUMMY = hash(randomBytes(12).toString('hex'));   // compte inconnu : même calcul (scrypt) qu'un vrai, temps de réponse identique
 /** Cookie des fichiers admin (12 h) posé pour un compte admin ; retiré sinon. */
 export async function adminCookie(c: any, acc: { id: number; role: string }) {
   const secure = (c.req.header('x-forwarded-proto') ?? '').includes('https') || (process.env.PUBLIC_URL ?? '').startsWith('https');
@@ -43,7 +43,7 @@ def(authRoutes, 'post', '/auth/login', Log, async (c, b) => {
   if (rateOn() && (await peek(key, 900)) >= 8) fail(429, 'Trop d\'échecs de connexion pour ce compte : réessayez dans 15 min');
   const { rows: [a] } = await pool.query('SELECT * FROM accounts WHERE email=$1', [email]);
   if (a && !a.password_hash) fail(401, 'Ce compte se connecte avec Google');   // compte créé par Google (migration 39)
-  if (!a || !check(b.password, a.password_hash)) { await hit(key, 900); fail(401, 'Email ou mot de passe incorrect'); }
+  if (!check(b.password, a?.password_hash ?? DUMMY) || !a) { await hit(key, 900); fail(401, 'Email ou mot de passe incorrect'); }
   let role = a.role ?? (a.is_admin ? 'admin' : 'player');
   // Amorçage aussi à la connexion : compte créé AVANT de régler ADMIN_EMAIL (ou avant le 1er admin) → promu s'il n'existe encore aucun admin.
   if (role !== 'admin' && (await bootstrapRole(email)) === 'admin') { await pool.query("UPDATE accounts SET role='admin' WHERE id=$1", [a.id]); role = 'admin'; }

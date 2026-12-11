@@ -1,5 +1,5 @@
 import { OpenAPIHono } from '@hono/zod-openapi'; import { def, router, z, P } from '../lib/route.js'; import { pool, tx, ownChar, posOf, fail } from '../lib/db.js'; import { summonStats } from '../game/summonGear.js'; import { attackCost } from './combat.js';
-import { statUpgradeCost, upgradeTier, multisOf } from '../game/rules.js'; import { applySpec } from '../game/divine.js'; import { spawn } from '../game/spawn.js'; import { Kit, startRank, grantKit } from '../game/startKit.js'; import { nextRank, rankUp, MODES } from '../game/rankUp.js'; import { activeMount, actor } from '../game/movement.js'; import { gearStats, maxSummons, statBreakdown } from '../game/stats.js'; import { weaponReach, attackRange } from '../game/reach.js'; import { chestLimits } from './market.js'; import { canUseDivineEnergy } from '../game/rules.js';
+import { statUpgradeCost, upgradeTier, multisOf, UPGRADABLE } from '../game/rules.js'; import { applySpec } from '../game/divine.js'; import { spawn } from '../game/spawn.js'; import { Kit, startRank, grantKit } from '../game/startKit.js'; import { nextRank, rankUp, MODES } from '../game/rankUp.js'; import { activeMount, actor } from '../game/movement.js'; import { gearStats, maxSummons, statBreakdown } from '../game/stats.js'; import { weaponReach, attackRange } from '../game/reach.js'; import { chestLimits } from './market.js'; import { canUseDivineEnergy } from '../game/rules.js';
 import { dbRole } from '../middleware/auth.js'; import { cfgAll } from '../game/content.js'; import { evolutions, evolve, deleteCharacter } from '../game/raceEvolution.js'; import { gainXp, rankCombat } from '../game/xp.js'; import { log } from '../lib/db.js'; import { slotLimit, slotState } from '../game/shop.js';
 export const characters = router();
 /**
@@ -117,7 +117,8 @@ def(characters, 'post', '/characters/{id}/train', null, (c) => tx(async db => {
   return { ok: true, xp, energy: r.train_energy };
 }));
 def(characters, 'post', '/characters/{id}/upgrade/{stat}', null, (c) => tx(async db => {
-  const ch = await ownChar(db, c, P(c, 'id')); const stat = c.req.param('stat');
+  const stat = c.req.param('stat'); if (!(UPGRADABLE as readonly string[]).includes(stat)) fail(400, 'Statistique inconnue');   // nom de colonne : liste fermée
+  const ch = await ownChar(db, c, P(c, 'id'));
   const { rows: [r] } = await db.query('SELECT * FROM stat_cost_rules WHERE stat=$1', [stat]); if (!r) fail(400, 'Statistique inconnue');
   const bought = ch.upgrades[stat] ?? 0; const cost = statUpgradeCost(r, bought); if (ch.xp < cost) fail(409, `XP insuffisante (${cost})`);
   const pool_ = RESERVE[stat] ? `, ${RESERVE[stat]}=${RESERVE[stat]}+1` : '';   // vie / énergie max +1 → réserve actuelle +1 aussi

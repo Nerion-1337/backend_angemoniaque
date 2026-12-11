@@ -2,7 +2,7 @@
 title: Sécurité : anti-spam, anti-robot, mots de passe, accès admin
 slug: security
 status: done
-updated: 2026-11-26
+updated: 2026-12-11
 files:
   - src/lib/security.ts
   - src/middleware/auth.ts
@@ -34,8 +34,14 @@ Protections contre le spam et les robots, politique de mot de passe, et contrôl
 - Inscription : champ piège `website` rempli → 400 ; preuve de travail (`/auth/challenge`, HMAC, 10 min, usage unique, `POW_BITS` = 16) ; mot de passe : 12 caractères, 3 types sur 4, pas de mot courant, de suite (1234, azer), de 4 caractères identiques ni de partie locale de l'email, ≥ 60 bits estimés.
 - Protections RATE_LIMIT / BOT_CHECK : actives sauf « 0 » ; sous Vitest coupées sauf si un test les force à « 1 ».
 - CORS : seule l'origine PUBLIC_URL est admise (aucune sinon : le front appelle /api sur la même origine).
+- Chemins publics sans jeton : `/auth/(login|register|challenge|logout|admin-asset|google/…)`, `/ws` exactement, `/pay/webhook` ; `/openapi.json` (carte de toute l'API, routes admin comprises) est réservé à l'admin.
+- Connexion : email inconnu → même calcul scrypt (empreinte factice) qu'un vrai compte : pas de différence de temps de réponse.
+- Noms de colonnes dans le SQL : toujours une liste fermée (Zod `enum`, `UPGRADABLE`, CAPS, colonnes lues dans information_schema) ; valeurs toujours en paramètres `$n`.
+- Textes des joueurs toujours bornés (`max`) : messages 1000, sujets / messages de guilde 10 000, pseudos 40.
 
 ## Gotchas
+- Amorçage admin sans vérification d'email : tant qu'aucun admin n'existe, le premier à s'inscrire avec ADMIN_EMAIL devient admin → créer l'admin dès l'installation.
+- Jetons de 24 h sans liste de révocation : changer de mot de passe ou se déconnecter n'invalide pas un jeton volé avant son échéance (le rôle admin, lui, est relu en base).
 - Derrière un autre proxy, sans IP réelle transmise, tous les visiteurs partagent les limites par IP.
 - Les comptes existants à mot de passe faible restent valides (la politique s'applique à l'inscription).
 

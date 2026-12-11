@@ -2,7 +2,7 @@
 title: Moteur de sorts paramétrable (zone, cible, dégâts, durée, caractéristiques) et liens sort ↔ objet / bâtiment / monstre
 slug: spell-engine
 status: done
-updated: 2026-12-10
+updated: 2026-12-11
 files:
   - src/routes/admin/core.ts
   - src/game/timeShift.ts
@@ -32,6 +32,7 @@ Moteur de sorts paramétrable (`spells.effects`) : cible, portée, zone, camp vi
 modifications de caractéristiques ; et liens d'un sort avec des objets, bâtiments (et monstres) qui le rendent lançable ou passif.
 
 ## Business rules
+- `shiftCap(db, table, id, stat, delta)` : seule façon de modifier une capacité (sorts, conditions, fin des bonus temporaires des personnages et des monstres) : jamais sous 0, et la réserve liée (PV, énergie, énergie divine) ramenée sous le nouveau maximum dans la même requête ; `stat` vient toujours d'une liste fermée.
 - (2026-12-04) Sort à bouclier lancé par un joueur sur une case : les structures de la case / zone le reçoivent aussi, selon `affects` (`shieldsBuilding`) : « tous » = toute structure ; « alliés » = la sienne, de sa guilde (propriétaire ou capitale de guilde), de sa race (propriétaire de sa race ou capitale de sa race) ; « ennemis » = aucune. Sans personnage ni structure valable : 409 « Aucune cible valable ».
 - (2026-12-04) GET /characters/{id} : `shields` de l'acteur (nom du sort, énergie, max, régénération /h, `left_s` ; null = sans fin) : barre du haut.
 - (migration 66) Bouclier (`effects.shield = { max, regen }`, game/shields.ts) : posé sur la cible (renouvelé par le même sort) ; `applyDamage` fait encaisser les boucliers d'abord (le plus proche de l'échéance), le reste va aux PV ; régénération par heure, disparu à l'échéance du sort ; état public (`shield` : Intact / Entamé / Fissuré / Presque brisé, `shield_pct`) sur /map/area et /map/cell.

@@ -7,7 +7,7 @@ import { spells } from './routes/spells.js'; import { inventory } from './routes
 export const app = router();
 // CORS : le front appelle l'API sur la même origine (/api) ; seule PUBLIC_URL est admise en cross-origin (aucune sinon).
 app.use('*', cors({ origin: o => (process.env.PUBLIC_URL && o === process.env.PUBLIC_URL.replace(/\/+$/, '') ? o : null) as any }));
-app.use('*', auth); app.use('*', rateLimit); app.use('/admin/*', admin);
+app.use('*', auth); app.use('*', rateLimit); app.use('/admin/*', admin); app.use('/openapi.json', admin);   // carte de l'API (routes admin comprises) : admin seulement
 [authRoutes, googleRoutes, forum, bugReports, ranking, spells, characters, actions, combat, divine, mapRoutes, pacts, faiths, guilds, messages, buildings, market, inventory, monsters, craft, shop, adminRoutes].forEach(r => app.route('/', r));
 app.doc('/openapi.json', { openapi: '3.0.0', info: { title: 'Angemoniaque API', version: '0.2.0' } });
 app.onError((e: any, c) => {

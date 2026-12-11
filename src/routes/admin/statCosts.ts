@@ -1,4 +1,4 @@
-import { def, router, z } from '../../lib/route.js'; import { pool, fail } from '../../lib/db.js'; import { audit } from '../../lib/audit.js'; import { multisOf } from '../../game/rules.js';
+import { def, router, z } from '../../lib/route.js'; import { pool, fail } from '../../lib/db.js'; import { audit } from '../../lib/audit.js'; import { multisOf, UPGRADABLE } from '../../game/rules.js';
 /**
  * Section admin « Améliorations » : coût en XP des améliorations de caractéristiques (stat_cost_rules). Coût du prochain point =
  * base × multiplicateur du palier ; palier = achats ÷ « améliorations par palier » ; autant de paliers que de multiplicateurs
@@ -6,7 +6,7 @@ import { def, router, z } from '../../lib/route.js'; import { pool, fail } from 
  * Une caractéristique sans ligne ne s'améliore pas. Liste fermée (la colonne est écrite telle quelle par l'amélioration).
  */
 export const statCostRoutes = router();
-export const UPGRADABLE = ['hp_max', 'energy_max', 'divine_energy_max', 'recovery', 'see', 'range', 'strength', 'agility', 'armor', 'magic_armor'] as const;
+export { UPGRADABLE };
 const M = z.number().min(0).max(1000);
 const Rule = z.object({ base_xp_cost: z.number().int().min(0).max(1e9), numb_up: z.number().int().min(1).max(1e6),
   multis: z.array(M).min(1).max(20).optional(), multi_1: M.optional(), multi_2: M.optional(), multi_3: M.optional() })

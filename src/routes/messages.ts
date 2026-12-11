@@ -2,7 +2,7 @@ import { OpenAPIHono } from '@hono/zod-openapi'; import { def, router, z, P } fr
 export const messages = router();
 const VISION = `SELECT m.id,m.body,m.created_at,ch.pseudo,ch.race FROM messages m JOIN characters ch ON ch.id=m.sender_id JOIN positions p ON p.character_id=m.sender_id
   WHERE m.channel='vision' AND m.created_at>now()-interval '12 hours' AND p.map_id=$1 AND GREATEST(abs(p.coord_x-$2),abs(p.coord_y-$3))<=$4`;
-def(messages, 'post', '/messages', z.object({ characterId: z.number(), channel: z.enum(['vision', 'guild', 'mail']), body: z.string().min(1).max(1000), to: z.string().optional(), subject: z.string().max(80).optional() }), (c, b) => tx(async db => {
+def(messages, 'post', '/messages', z.object({ characterId: z.number(), channel: z.enum(['vision', 'guild', 'mail']), body: z.string().min(1).max(1000), to: z.string().max(40).optional(), subject: z.string().max(80).optional() }), (c, b) => tx(async db => {
   const me = await ownChar(db, c, b.characterId); const mp = await posOf(db, me.id);
   if (b.channel === 'guild') { if (!me.guild_id) fail(403, 'Aucune guilde');
     await db.query("INSERT INTO messages(channel,sender_id,guild_id,body) VALUES ('guild',$1,$2,$3)", [me.id, me.guild_id, b.body]);

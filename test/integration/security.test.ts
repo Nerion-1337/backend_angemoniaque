@@ -60,4 +60,15 @@ describe.skipIf(!process.env.DATABASE_URL)('Sécurité : admin, inscription, dé
     });
     const r = await req('/forum', { h: { origin: 'https://evil.example' } }); expect(r.headers.get('access-control-allow-origin')).toBeNull();
   });
+  test('carte de l’API (/openapi.json) : admin seulement ; amélioration hors liste fermée refusée ; textes de guilde bornés', async () => {
+    expect((await call('/openapi.json')).status).toBe(401);
+    const p = (await reg(`oa${s}@x.fr`)).j, id = (await call('/auth/me', { tk: p.token })).j.id;
+    expect((await call('/openapi.json', { tk: p.token })).status).toBe(403);
+    expect((await call('/wsx', { tk: undefined })).status).toBe(401);   // seul /ws est public, pas un chemin qui commence par « ws »
+    await pool.query("UPDATE accounts SET role='admin' WHERE id=$1", [id]);
+    expect((await call('/openapi.json', { tk: await signToken(id, 'admin') })).status).toBe(200);
+    await pool.query("UPDATE accounts SET role='player' WHERE id=$1", [id]);
+    expect((await call('/characters/1/upgrade/xp', { tk: p.token, method: 'POST' })).status).toBe(400);
+    expect((await call('/guilds/posts', { tk: p.token, body: { characterId: 1, topicId: 1, body: 'x'.repeat(10001) } })).status).toBe(400);
+  });
 });

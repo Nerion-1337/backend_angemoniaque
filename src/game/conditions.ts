@@ -1,4 +1,4 @@
-import { z } from '../lib/route.js'; import { fail } from '../lib/db.js'; import { CAPS, POOLS } from './spellEffects.js'; import { resName } from './deposits.js';
+import { z } from '../lib/route.js'; import { fail } from '../lib/db.js'; import { CAPS, POOLS, shiftCap } from './spellEffects.js'; import { resName } from './deposits.js';
 /**
  * Conditions d'un sort (lancer) ou d'un objet (utiliser / équiper), migration 63 — un PRIX payé par le personnage, combinable :
  * - ressources (du sac) : consommées ou seulement possédées ;
@@ -48,8 +48,7 @@ export async function payCond(db: any, ch: any, raw: any, source: string, label:
   for (const s of c.stats) {
     if (POOLS[s.stat]) { const [cur] = POOLS[s.stat]; await db.query(`UPDATE characters SET ${cur}=GREATEST(${s.stat === 'hp' ? 1 : 0}, ${cur}-$2) WHERE id=$1`, [ch.id, s.value]); }
     else {
-      await db.query(`UPDATE characters SET ${s.stat}=GREATEST(0, ${s.stat}-$2) WHERE id=$1`, [ch.id, s.value]);
-      for (const [, [cur, max]] of Object.entries(POOLS)) if (max === s.stat) await db.query(`UPDATE characters SET ${cur}=LEAST(${cur}, ${max}) WHERE id=$1`, [ch.id]);
+      await shiftCap(db, 'characters', ch.id, s.stat, -s.value);
       if (dur) await db.query("INSERT INTO temp_buffs(character_id,stat,delta,source,expires_at) VALUES ($1,$2,$3,$4,now()+make_interval(secs => $5::numeric * 3600))", [ch.id, s.stat, -s.value, source, c.durationH]);
     }
     out.push(`-${s.value} ${s.stat}${dur && !POOLS[s.stat] ? ` (${c.durationH} h)` : ''}`);

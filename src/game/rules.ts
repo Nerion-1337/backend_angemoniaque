@@ -49,3 +49,5 @@ export const rng = { roll: () => Math.random() * 100 };
 export const hitChanceOn = (attackerAgi: number, t: { kind: string; agility?: number }) => (t.kind === 'building' ? 100 : computeHitChance(attackerAgi, t.agility ?? 0));
 /** L'armure réduit DIRECTEMENT les dégâts : dégâts subis = dégâts − armure (minimum 1). Armure physique contre les attaques physiques, magique contre les sorts. */
 export const applyArmor = (rawDamage: number, armor: number) => Math.max(1, rawDamage - armor);
+/** Caractéristiques améliorables avec l'XP (liste fermée : la colonne est écrite telle quelle par l'amélioration). */
+export const UPGRADABLE = ['hp_max', 'energy_max', 'divine_energy_max', 'recovery', 'see', 'range', 'strength', 'agility', 'armor', 'magic_armor'] as const;

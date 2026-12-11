@@ -49,7 +49,7 @@ def(faiths, 'post', '/faiths/{id}/accept', z.object({ characterId: z.number(), a
   if (!r.rowCount) fail(404, 'Demande introuvable'); return { ok: true };
 }));
 /** Prière : une caractéristique proposée en admin ; limitée à `prayers` par période (toutes fois confondues). */
-def(faiths, 'post', '/faiths/{id}/pray', z.object({ characterId: z.number(), stat: z.string() }), (c, b) => tx(async db => {
+def(faiths, 'post', '/faiths/{id}/pray', z.object({ characterId: z.number(), stat: z.string().max(40) }), (c, b) => tx(async db => {
   const me = await ownChar(db, c, b.characterId), f = await faithCfg();
   const { rows: [x] } = await db.query("SELECT * FROM faiths WHERE id=$1 AND follower_id=$2 AND status='accepted'", [P(c, 'id'), me.id]); if (!x) fail(404, 'Foi introuvable');
   if (!f.blessings[b.stat as keyof typeof f.blessings]) fail(400, 'Votre dieu ne peut pas accorder cette caractéristique');
@@ -60,7 +60,7 @@ def(faiths, 'post', '/faiths/{id}/pray', z.object({ characterId: z.number(), sta
   await log(db, x.god_id, `${me.pseudo} vous prie (${b.stat})`); return { ok: true, prayers: await prayerState(db, me.id) };
 }));
 /** Bénédiction par le dieu : valeur 1..max, durée 1..maxH heures ; coût en énergie divine proportionnel (arrondi au supérieur). */
-def(faiths, 'post', '/faiths/{id}/bless', z.object({ characterId: z.number(), stat: z.string(), value: z.number().int().min(1), hours: z.number().int().min(1) }), (c, b) => tx(async db => {
+def(faiths, 'post', '/faiths/{id}/bless', z.object({ characterId: z.number(), stat: z.string().max(40), value: z.number().int().min(1), hours: z.number().int().min(1) }), (c, b) => tx(async db => {
   const g = await god(db, c, b.characterId), f = await faithCfg(), bl = f.blessings[b.stat as keyof typeof f.blessings];
   const { rows: [x] } = await db.query("SELECT * FROM faiths WHERE id=$1 AND god_id=$2 AND status='accepted'", [P(c, 'id'), g.id]); if (!x) fail(404, 'Fidèle introuvable');
   if (!bl) fail(400, 'Caractéristique non accordée par les dieux');
