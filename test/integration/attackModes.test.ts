@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll } from 'vitest';
 // Modes d'attaque par élément (migration 67) : structure occupée (occupant_attack) et type de monstre (attack_modes), dans les deux sens.
 describe.skipIf(!process.env.DATABASE_URL)('Modes d\'attaque des structures et des monstres', () => {

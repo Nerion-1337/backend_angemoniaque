@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 // Race créée en admin jouable de bout en bout + équipement de départ par race (races.start_kit).
 describe.skipIf(!process.env.DATABASE_URL)('Race libre et équipement de départ', () => {

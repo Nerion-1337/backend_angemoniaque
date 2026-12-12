@@ -38,7 +38,7 @@ passerelle WebSocket diffusée par Redis, horloge du monde. Documentation de tou
 - Chaque endpoint déclare son schéma Zod via `def()` (`lib/route.ts`) ; une erreur de validation renvoie 400 `{error}` lisible.
 - Les erreurs sont traduites une seule fois dans `app.onError` : `HttpError` → son statut, PG 23505 → 409, P0001/23514 → 400, le reste → 500 « Erreur interne ».
 - Toute route exige un JWT HS256 (24 h, `{sub, role}`) SAUF `/auth/login`, `/auth/register`, `/ws`, `/openapi*` (liste blanche par regex dans `middleware/auth.ts`).
-- `/admin/*` exige `role === 'admin'` ; un jeton sans rôle vaut `player`. Le compte dont l'e-mail = `ADMIN_EMAIL` devient admin à l'inscription.
+- `/admin/*` exige `role === 'admin'` ; un jeton sans rôle vaut `player`. Premier admin : commande serveur `src/scripts/makeAdmin.ts` (plus d'amorçage par `ADMIN_EMAIL`).
 - Mots de passe : scrypt `salt:hash`, comparaison à temps constant.
 - Toutes les requêtes SQL tournent dans `search_path=game_schema` ; le schéma appartient au dépôt infra (aucune table créée ici).
 - Les événements temps réel passent par Redis `map:{id}` et sont redistribués aux WebSocket de cette carte : plusieurs instances backend sont possibles. `map:all` (`broadcastAll`) va à TOUS les clients : signal de messagerie `{type:'chat', channel:'guild'|'mail'}` sans texte ni personnage (chaque client relit sa boîte) ; Vision reste sur `map:{id}`. Les messages (vision, guilde, courrier) renvoient `race` de l'auteur (couleur du pseudo côté jeu).

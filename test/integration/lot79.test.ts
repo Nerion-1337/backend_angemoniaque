@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 // Migration 79 : invocation unique, énergie divine des invocations, sensibilité de race, XP de structure attaquée, entretien des sorts.
 describe.skipIf(!process.env.DATABASE_URL)('Lot 79', () => {

@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll } from 'vitest';
 // Lot du 2026-11-29 (2, migration 52) : un sort s'apprend, il ne se vend pas. Boutique : parchemins de sort ; marché : objets
 // (parchemins compris) et ressources, jamais de sort.

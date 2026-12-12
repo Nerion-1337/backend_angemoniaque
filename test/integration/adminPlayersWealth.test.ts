@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 // Fiche joueur admin, onglet « Ressources & or » : or (sur soi / coffre), ressources (sac / coffre), parchemins repérés.
 describe.skipIf(!process.env.DATABASE_URL)('Admin : ressources, parchemins et or d\'un personnage', () => {

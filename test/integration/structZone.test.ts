@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll } from 'vitest';
 // Migration 61 : effets des structures par sorts liés, zone, portée choisie par le propriétaire, activation sur la zone, portails reliés.
 describe.skipIf(!process.env.DATABASE_URL)('Zone et portée des structures, portails', () => {

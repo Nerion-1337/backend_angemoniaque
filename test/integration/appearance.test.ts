@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll } from 'vitest'; import { summonAndRide } from './_ride';
 // Design 3D et icône d'un type de monstre (migration 41) : réglés en admin, recopiés au monstre posé, transmis à la carte,
 // à l'invocation et à l'invocation montée (HUD).

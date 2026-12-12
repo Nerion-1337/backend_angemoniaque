@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll } from 'vitest'; import { summonAndRide } from './_ride';
 // Portée des armes et hauteur (migration 36) : un cavalier (hauteur 1) collé n'est pas touché par une arme de portée 1,
 // l'est avec une arme de portée 2 ; arme à distance : pleine puissance jusqu'à N cases (aperçu) ; réglages validés en admin.

@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll } from 'vitest';
 // Migration 65 : une usine récolte sur sa zone (quantité par case et par heure), dans son stockage (capacité) ; le propriétaire récupère.
 describe.skipIf(!process.env.DATABASE_URL)('Usines : récolte sur la zone, stockage, récupération', () => {

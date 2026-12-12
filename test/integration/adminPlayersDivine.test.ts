@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 // Objets divins (familles libres + objets du catalogue + exemplaires) et section admin « Joueurs ».
 describe.skipIf(!process.env.DATABASE_URL)('Admin : familles divines et fiche joueur', () => {

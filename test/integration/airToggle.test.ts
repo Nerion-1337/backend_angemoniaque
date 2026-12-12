@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll } from 'vitest';
 import { summonAndRide } from './_ride';
 // Migration 78 : une créature qui combine le vol avec un autre déplacement décolle / se pose ; en vol, pas de corps à corps ;

@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 // Migration 80 : expérience des invocations (par heure, coups, sorts), amélioration avec leur XP, gardée ou non à la mort.
 describe.skipIf(!process.env.DATABASE_URL)('XP des invocations', () => {

@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 // Migration 81 : niveaux des objets, sorts, structures et monstres ; le joueur monte de niveau avec son XP.
 describe.skipIf(!process.env.DATABASE_URL)('Niveaux', () => {

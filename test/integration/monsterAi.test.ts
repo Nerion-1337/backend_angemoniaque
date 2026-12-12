@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 // IA des monstres, partie 1 (migration 74) : zones d'aggro / de combat / de fuite, attaque par défaut, réglages admin.
 describe.skipIf(!process.env.DATABASE_URL)('IA des monstres', () => {

@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll } from 'vitest';
 // Lot A : parties du corps retirables ; réapparition réglée par type (non recréé, conditions sur les éléments limités).
 describe.skipIf(!process.env.DATABASE_URL)('Monstres : parties du corps et réapparition', () => {

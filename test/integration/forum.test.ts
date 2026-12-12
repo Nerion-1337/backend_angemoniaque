@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll } from 'vitest';
 // Annonces, forum public, pages légales, modération (migration 40) ; connexion Google simulée et redirections (migration 39).
 describe.skipIf(!process.env.DATABASE_URL)('Forum public et pages légales', () => {
@@ -86,7 +87,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Forum public et pages légales', () 
     expect((await call('/auth/me', undefined, (await call('/auth/google/mock', { email: em })).j.token)).j.id).toBe(me.id);
     expect((await call('/auth/login', { email: em, password: 'Lune-Brisee-2026!' })).j.error).toMatch(/Google/);
     expect((await call('/auth/google/mock', { email: `fo1${s}@x.fr` })).status).toBe(409);
-    expect((await call('/auth/google/mock', { email: process.env.ADMIN_EMAIL ?? 'admin@ange.local' })).status).toBe(403);
+    expect([403, 409]).toContain((await call('/auth/google/mock', { email: process.env.ADMIN_EMAIL ?? 'admin@ange.local' })).status);   // refusé : ADMIN_EMAIL (403) ou compte à mot de passe (409)
   });
   test('vraie connexion Google (clés présentes) : redirection vers Google avec état en cookie ; retour sans état refusé', async () => {
     Object.assign(process.env, { GOOGLE_CLIENT_ID: 'cid-test', GOOGLE_CLIENT_SECRET: 'sec', PUBLIC_URL: 'https://jeu.exemple.fr/' });

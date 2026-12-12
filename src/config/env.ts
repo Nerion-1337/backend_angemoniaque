@@ -9,4 +9,5 @@ function jwtSecret() {
   return randomBytes(48).toString('hex');
 }
 export const env = { pg: process.env.DATABASE_URL ?? 'postgres://ange:ange@localhost:5432/angemoniaque', redis: process.env.REDIS_URL ?? 'redis://localhost:6379',
-  jwt: jwtSecret(), adminEmail: process.env.ADMIN_EMAIL ?? 'admin@ange.local', port: 3000 };
+  // adminEmail : sans valeur par défaut ; ne donne AUCUN droit (premier admin : src/scripts/makeAdmin.ts), refuse seulement le Google simulé.
+  jwt: jwtSecret(), adminEmail: (process.env.ADMIN_EMAIL ?? '').trim().toLowerCase(), port: 3000 };

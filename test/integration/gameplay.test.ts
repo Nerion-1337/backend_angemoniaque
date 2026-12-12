@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll } from 'vitest';
 describe.skipIf(!process.env.DATABASE_URL)('Gameplay intégration', () => {
   let app: any; const s = Date.now(); const T: any = {};

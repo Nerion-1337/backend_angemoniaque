@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll } from 'vitest';
 beforeAll(async () => { (await import('../../src/game/rules')).rng.roll = () => 0; });   // sorts offensifs : jamais esquivés ici
 // Migration 56 : rappeler une invocation la met en réserve (vie, énergie, sorts gardés ; régénérée au tick) ; elle revient à côté du

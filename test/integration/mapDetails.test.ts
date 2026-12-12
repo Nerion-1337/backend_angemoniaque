@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll } from 'vitest';
 // « Plus d'informations » : état, équipement, propriétaire / maître (race, rang, guilde) ; zone d'action des structures sur la carte.
 describe.skipIf(!process.env.DATABASE_URL)('Carte : fiche détaillée et zone des structures', () => {

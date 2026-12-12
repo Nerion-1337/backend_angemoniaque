@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 beforeAll(async () => { (await import('../../src/game/rules')).rng.roll = () => 0; });   // sorts offensifs : jamais esquivés ici
 // Lot 4 : bâtiments occupables (bonus, règles d'attaque de l'occupant), armure, sorts passifs / actifs de la structure.

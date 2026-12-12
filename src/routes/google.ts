@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'; import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
-import { def, router, z } from '../lib/route.js'; import { pool, fail } from '../lib/db.js'; import { signToken } from '../middleware/auth.js'; import { env } from '../config/env.js'; import { adminCookie, bootstrapRole } from './auth.js';
+import { def, router, z } from '../lib/route.js'; import { pool, fail } from '../lib/db.js'; import { signToken } from '../middleware/auth.js'; import { env } from '../config/env.js'; import { adminCookie } from './auth.js';
 /**
  * Connexion avec Google (migration 39) — flux « authorization code » côté serveur, sans dépendance :
  *  1. GET /auth/google/start : jeton anti-CSRF (`state`) en cookie HttpOnly 10 min, redirection vers Google ;
@@ -9,7 +9,7 @@ import { def, router, z } from '../lib/route.js'; import { pool, fail } from '..
  * Réglages (.env du back) : GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, PUBLIC_URL (ex. https://jeu.exemple.fr) ; l'URI de redirection
  * à autoriser dans la console Google est `${PUBLIC_URL}/api/auth/google/callback`.
  * Sans clé : mode SIMULÉ (POST /auth/google/mock { email }) tant que GOOGLE_MOCK ≠ "0" et NODE_ENV ≠ production (jamais en prod) ; il ne crée ou
- * n'ouvre que des comptes Google (jamais un compte à mot de passe existant, jamais le compte admin).
+ * n'ouvre que des comptes Google (jamais un compte à mot de passe existant, jamais l'email ADMIN_EMAIL). Aucun compte n'y devient admin.
  */
 export const googleRoutes = router();
 export const googleCfg = () => {
@@ -33,7 +33,7 @@ export function checkClaims(t: any, clientId: string) {
 }
 /** Compte lié à Google : par identifiant, sinon lié par email (email vérifié par Google), sinon créé sans mot de passe. */
 export async function googleAccount(sub: string, emailIn: string, mock = false) {
-  const email = emailIn.trim().toLowerCase(), isAdmin = email === env.adminEmail.toLowerCase();
+  const email = emailIn.trim().toLowerCase(), isAdmin = !!env.adminEmail && email === env.adminEmail;
   const { rows: [bySub] } = await pool.query('SELECT id, role FROM accounts WHERE google_sub=$1', [sub]);
   if (bySub) return bySub;
   if (mock && isAdmin) fail(403, 'La connexion Google simulée est refusée pour le compte administrateur');
@@ -43,7 +43,7 @@ export async function googleAccount(sub: string, emailIn: string, mock = false) 
     if (byMail.google_sub) fail(409, 'Ce compte est déjà lié à un autre compte Google');
     await pool.query('UPDATE accounts SET google_sub=$2 WHERE id=$1', [byMail.id, sub]); return byMail;
   }
-  const { rows: [a] } = await pool.query('INSERT INTO accounts(email, password_hash, role, google_sub) VALUES ($1, NULL, $2, $3) RETURNING id, role', [email, isAdmin ? await bootstrapRole(email) : 'player', sub]);
+  const { rows: [a] } = await pool.query('INSERT INTO accounts(email, password_hash, role, google_sub) VALUES ($1, NULL, $2, $3) RETURNING id, role', [email, 'player', sub]);
   return a;
 }
 const session = async (a: any) => ({ token: await signToken(a.id, a.role), admin: a.role === 'admin', role: a.role });

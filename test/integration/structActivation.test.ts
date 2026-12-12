@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 // Lot du 2026-11-28 (migration 49) : éléments d'activation d'une structure (objet, sort, or, XP ; consommé ou possédé ; durée ou
 // définitif ; plusieurs éléments), XP totale accumulée, structure invisible, zone de paix exposée par la carte.

@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll } from 'vitest';
 // Socle de l'espace admin : rôles, CRUD générique, règles transverses, divins, production, audit.
 describe.skipIf(!process.env.DATABASE_URL)('Admin phase 1 (socle)', () => {

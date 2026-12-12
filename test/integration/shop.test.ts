@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll, vi } from 'vitest';
 // Boutique (migration 71) : cosmétiques, places de personnage, Stripe Checkout simulé, webhook signé (seul à accorder l'achat).
 describe.skipIf(!process.env.DATABASE_URL)('Boutique et paiements Stripe', () => {

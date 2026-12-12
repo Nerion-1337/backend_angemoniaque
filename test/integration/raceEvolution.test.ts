@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 // Migration 54 : race proposée ou non à la création ; évolution vers une race sous conditions (combinaisons) ; suppression d'un personnage.
 describe.skipIf(!process.env.DATABASE_URL)('Races : création, évolution ; suppression de personnage', () => {

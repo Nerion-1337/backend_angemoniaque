@@ -2,11 +2,12 @@
 title: Sécurité : anti-spam, anti-robot, mots de passe, accès admin
 slug: security
 status: done
-updated: 2026-12-11
+updated: 2026-12-12
 files:
   - src/lib/security.ts
   - src/middleware/auth.ts
   - src/routes/auth.ts
+  - src/scripts/makeAdmin.ts
   - src/config/env.ts
   - src/app.ts
 symbols:
@@ -15,7 +16,7 @@ symbols:
   - src/lib/security.ts:passwordProblems
   - src/middleware/auth.ts:dbRole
   - src/routes/auth.ts:adminCookie
-  - src/routes/auth.ts:bootstrapRole
+  - src/scripts/makeAdmin.ts:setRole
 tests:
   - test/security.test.ts
   - test/integration/security.test.ts
@@ -27,7 +28,7 @@ Protections contre le spam et les robots, politique de mot de passe, et contrôl
 - Jetons : signés avec JWT_SECRET (≥ 16 caractères, pas une valeur d'exemple) ; sinon secret aléatoire du processus, jamais un secret connu (`config/env.ts`).
 - Un jeton portant un `scope` (ex. cookie des fichiers admin) est refusé comme jeton d'API (401).
 - Admin et modérateur : rôle relu en base à chaque requête protégée (`dbRole`, mis en cache par requête) ; le rôle du jeton n'est jamais une preuve ; compte rétrogradé = refus immédiat (403). Création de personnage sans limite : seulement si le rôle EN BASE est admin.
-- Amorçage admin : ADMIN_EMAIL ne reçoit le rôle admin (inscription ou Google) que s'il n'existe aucun admin.
+- Premier administrateur : seulement par la commande serveur `src/scripts/makeAdmin.ts` (compte déjà inscrit ; `make dev-admin|prod-admin EMAIL=…`). Aucun compte ne devient admin par l'inscription, la connexion ou Google, même avec ADMIN_EMAIL et sans aucun admin (email jamais vérifié : audit, faille 4). ADMIN_EMAIL n'a plus de valeur par défaut et ne sert qu'à refuser le Google simulé.
 - Cookie `ange_adm` (HttpOnly, SameSite=Strict, 12 h, portée « admin-assets ») posé à la connexion / inscription / restauration de session d'un admin, retiré sinon et à `/auth/logout` ; `GET /auth/admin-asset` répond 204 seulement si cookie valide ET compte admin en base (Nginx `auth_request` avant de servir le code admin).
 - Limitation de débit (`rateLimit`, après l'authentification) : fenêtres fixes dans Redis (repli mémoire) ; IP = X-Real-IP de Nginx ; règles : global 900/min/IP, inscription 5/h/IP, connexion 15/5 min/IP, Google simulé 10/5 min, challenge 30/5 min, chat 15/min/compte, sujets de forum 3/5 min, réponses 6/min, signalements 10/h, guilde 8/min, écritures 240/min/compte (hors admin) ; 429 + Retry-After.
 - Connexion : 8 échecs sur un même email en 15 min → 429 pour cet email jusqu'à la fin de la fenêtre (même avec le bon mot de passe).
@@ -40,7 +41,7 @@ Protections contre le spam et les robots, politique de mot de passe, et contrôl
 - Textes des joueurs toujours bornés (`max`) : messages 1000, sujets / messages de guilde 10 000, pseudos 40.
 
 ## Gotchas
-- Amorçage admin sans vérification d'email : tant qu'aucun admin n'existe, le premier à s'inscrire avec ADMIN_EMAIL devient admin → créer l'admin dès l'installation.
+- Tests d'intégration : `test/integration/_admin.ts` (importé en tête des fichiers qui utilisent l'admin) crée le compte admin des tests ; une config Vitest (setupFiles) est impossible, les sources sont en lecture seule dans la stack.
 - Jetons de 72 h (décision du 2026-12-11) sans liste de révocation : changer de mot de passe ou se déconnecter n'invalide pas un jeton volé avant son échéance (le rôle admin, lui, est relu en base).
 - Derrière un autre proxy, sans IP réelle transmise, tous les visiteurs partagent les limites par IP.
 - Les comptes existants à mot de passe faible restent valides (la politique s'applique à l'inscription).

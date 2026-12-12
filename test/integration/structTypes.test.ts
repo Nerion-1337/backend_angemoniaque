@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 // Lot du 2026-11-28 (3, migration 50) : types de structures (réglages globaux) et structures posées individualisables, apparence,
 // or du coffre de la capitale (plafond par emplacement, coût d'un emplacement), attaque avec identifiants nuls.

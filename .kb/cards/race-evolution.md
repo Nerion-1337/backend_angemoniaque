@@ -2,7 +2,7 @@
 title: Races : création (sélectionnable), transformation sous conditions, couleur ; suppression de personnage ; admin promu à la connexion
 slug: race-evolution
 status: done
-updated: 2026-12-10
+updated: 2026-12-12
 files:
   - src/game/raceEvolution.ts
   - src/game/activation.ts
@@ -29,7 +29,7 @@ Une race peut être réservée à l'évolution ; un personnage y accède en remp
 - Évolution (POST /characters/{id}/evolve) : 1re option remplie, race changée (2026-12-10 : avatar, portrait et apparence 3D choisis remis à NULL → ceux par défaut de la nouvelle race ; les articles achetés restent acquis), 1er rang de la race (applySpec : caractéristiques ajustées), déplacé dans la zone d'apparition de la race, journal.
 - GET /characters/{id}/evolutions : races accessibles, chaque option avec ce qui manque.
 - Suppression (DELETE /characters/{id}, son compte seulement) : bonus de pactes / fidélités retirés aux deux parties (expireBuffs) puis pactes, fidélités, annonces du marché, objets, sorts, positions (et celles de ses invocations) supprimés ; objets divins rendus ; constructions sans propriétaire. Refus s'il dirige une guilde.
-- Admin : à la CONNEXION aussi, l'email ADMIN_EMAIL devient admin s'il n'existe encore aucun admin (compte créé avant de régler ADMIN_EMAIL).
+- Admin : plus d'amorçage à la connexion (audit, faille 4) ; premier admin par `src/scripts/makeAdmin.ts`.
 
 ## Gotchas
 - Après une évolution, le compte peut avoir plusieurs races : la règle « une seule race par compte » bloque alors la création de nouveaux personnages.

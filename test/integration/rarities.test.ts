@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 // Raretés réglables (admin Règles générales) : liste (clé, libellé, couleur) publique ; ajout, édition, suppression
 // (les éléments d'une rareté supprimée repassent en « commun ») ; commun et divin indispensables ; validation dynamique.

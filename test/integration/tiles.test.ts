@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 // Section admin « Cases » : types de case par monde (nom, description, coût d'énergie, sort passif).
 describe.skipIf(!process.env.DATABASE_URL)('Admin « Cases » (types de case)', () => {

@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 // 2026-12-10 : créature contrôlée = seulement ses sorts ; race Spectre (migration 82), transformation des humains.
 describe.skipIf(!process.env.DATABASE_URL)('Contrôle et Spectre', () => {

@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 beforeAll(async () => { (await import('../../src/game/rules')).rng.roll = () => 0; });   // sorts offensifs : jamais esquivés ici
 // Lot 2 : moteur de sorts (zone, soin, dégâts, durée, caractéristiques) et liens sort ↔ objet / monstre / bâtiment.

@@ -4,14 +4,14 @@ import { passwordProblems, issueChallenge, verifyPow, botCheck, rateOn, hit, pee
 /**
  * Comptes : inscription, connexion, session.
  *  - Inscription : mot de passe fort (lib/security.passwordProblems), champ piège `website` vide, preuve de travail anti-robot
- *    (`GET /auth/challenge` puis `pow: { token, nonce }`), CGU. L'email ADMIN_EMAIL ne devient admin QUE s'il n'existe encore
- *    aucun administrateur (amorçage unique) : personne ne peut s'attribuer le rôle ensuite.
+ *    (`GET /auth/challenge` puis `pow: { token, nonce }`), CGU. Aucun compte ne devient admin par l'inscription ni par la connexion
+ *    (l'email n'est pas vérifié) : le rôle se donne en ligne de commande sur le serveur (`src/scripts/makeAdmin.ts`) ou en admin.
  *  - Connexion : après 8 échecs sur un même email en 15 min, ce compte est verrouillé jusqu'à la fin de la fenêtre (429).
  *  - Fichiers de l'interface admin : un admin reçoit un cookie HttpOnly / SameSite=Strict (`ange_adm`, jeton à portée
  *    « admin-assets », inutilisable comme jeton d'API) que Nginx fait vérifier par `GET /auth/admin-asset` avant de servir le code admin.
  */
 export const authRoutes = router();
-const hash = (p: string) => { const s = randomBytes(16).toString('hex'); return `${s}:${scryptSync(p, s, 32).toString('hex')}`; };
+export const hash = (p: string) => { const s = randomBytes(16).toString('hex'); return `${s}:${scryptSync(p, s, 32).toString('hex')}`; };
 const check = (p: string, h: string) => { const [s, k] = h.split(':'); return timingSafeEqual(Buffer.from(k, 'hex'), scryptSync(p, s, 32)); };
 const ADM = 'ange_adm', DUMMY = hash(randomBytes(12).toString('hex'));   // compte inconnu : même calcul (scrypt) qu'un vrai, temps de réponse identique
 /** Cookie des fichiers admin (12 h) posé pour un compte admin ; retiré sinon. */
@@ -20,8 +20,6 @@ export async function adminCookie(c: any, acc: { id: number; role: string }) {
   if (acc.role !== 'admin') { deleteCookie(c, ADM, { path: '/' }); return; }
   setCookie(c, ADM, await sign({ sub: acc.id, scope: 'admin-assets', exp: Math.floor(Date.now() / 1000) + 43200 }, env.jwt, 'HS256'), { httpOnly: true, sameSite: 'Strict', path: '/', maxAge: 43200, secure });
 }
-/** L'email admin ne reçoit le rôle que si aucun admin n'existe encore. */
-export const bootstrapRole = async (email: string) => (email === env.adminEmail.toLowerCase() && !(await pool.query("SELECT 1 FROM accounts WHERE role='admin'")).rowCount ? 'admin' : 'player');
 const Reg = z.object({ email: z.string().email('adresse email invalide').max(120), password: z.string().min(12, '12 caractères minimum').max(100), acceptTos: z.boolean().optional(),
   website: z.string().max(200).optional(), pow: z.object({ token: z.string().max(400), nonce: z.union([z.string().max(40), z.number()]) }).optional() });
 const Log = z.object({ email: z.string().email('adresse email invalide'), password: z.string().min(1, 'mot de passe requis').max(200) });
@@ -33,7 +31,7 @@ def(authRoutes, 'post', '/auth/register', Reg, async (c, b) => {
   const weak = passwordProblems(b.password, email); if (weak.length) fail(400, `Mot de passe trop faible : ${weak.join(' ; ')}`);
   // CGU acceptées à l'inscription (case du formulaire) : version en vigueur enregistrée (migration 40)
   const { rows } = await pool.query(`INSERT INTO accounts(email,password_hash,role,tos_version,tos_accepted_at) VALUES ($1,$2,$3,
-    CASE WHEN $4 THEN (SELECT version FROM legal_pages WHERE key='cgu') END, CASE WHEN $4 THEN now() END) ON CONFLICT (email) DO NOTHING RETURNING id,role`, [email, hash(b.password), await bootstrapRole(email), !!b.acceptTos]);
+    CASE WHEN $4 THEN (SELECT version FROM legal_pages WHERE key='cgu') END, CASE WHEN $4 THEN now() END) ON CONFLICT (email) DO NOTHING RETURNING id,role`, [email, hash(b.password), 'player', !!b.acceptTos]);
   if (!rows[0]) fail(409, 'Cet email est déjà utilisé');
   await adminCookie(c, rows[0]);
   return { token: await signToken(rows[0].id, rows[0].role), admin: rows[0].role === 'admin', role: rows[0].role };   // connexion automatique après inscription
@@ -44,9 +42,7 @@ def(authRoutes, 'post', '/auth/login', Log, async (c, b) => {
   const { rows: [a] } = await pool.query('SELECT * FROM accounts WHERE email=$1', [email]);
   if (a && !a.password_hash) fail(401, 'Ce compte se connecte avec Google');   // compte créé par Google (migration 39)
   if (!check(b.password, a?.password_hash ?? DUMMY) || !a) { await hit(key, 900); fail(401, 'Email ou mot de passe incorrect'); }
-  let role = a.role ?? (a.is_admin ? 'admin' : 'player');
-  // Amorçage aussi à la connexion : compte créé AVANT de régler ADMIN_EMAIL (ou avant le 1er admin) → promu s'il n'existe encore aucun admin.
-  if (role !== 'admin' && (await bootstrapRole(email)) === 'admin') { await pool.query("UPDATE accounts SET role='admin' WHERE id=$1", [a.id]); role = 'admin'; }
+  const role = a.role ?? (a.is_admin ? 'admin' : 'player');
   await adminCookie(c, { id: a.id, role });
   return { token: await signToken(a.id, role), admin: role === 'admin', role };
 });

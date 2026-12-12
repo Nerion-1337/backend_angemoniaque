@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll } from 'vitest';
 // Équipement à deux mains (plus d'emplacement « arc »), détail des caractéristiques, amélioration de carte vendue à l'Hôtel de ville.
 describe.skipIf(!process.env.DATABASE_URL)('Équipement et carte des ressources', () => {

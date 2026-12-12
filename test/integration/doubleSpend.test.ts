@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 // Audit de sécurité, faille 2 (double dépense) : deux achats SIMULTANÉS du même personnage, avec de l'or pour un seul. ownChar verrouille
 // le personnage (FOR UPDATE) : un seul achat passe, l'or ne devient jamais négatif (CHECK de la migration 88), la réserve non plus.

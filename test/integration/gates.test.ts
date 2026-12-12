@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 // Lot du 2026-11-28 (migration 48) : portes activées par objets divins, franchissement par la porte en face, choix de la porte
 // d'arrivée, porte du Royaume des Morts, perte à la mort, zones de paix / sans construction, reconstruction des structures,

@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 // Lot E : conditions d'activation d'un bâtiment (groupes alternatifs, consommation) ; porte et sorts « à activer ».
 describe.skipIf(!process.env.DATABASE_URL)('Activation des bâtiments', () => {

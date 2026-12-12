@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll } from 'vitest';
 // Carte du monde : capitales et portes (même destructibles, migration 48) sont des repères ; une structure invisible (migration 49) jamais.
 describe.skipIf(!process.env.DATABASE_URL)('Repères de la carte du monde', () => {
