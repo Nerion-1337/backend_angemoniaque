@@ -31,7 +31,8 @@ export function checkClaims(t: any, clientId: string) {
   if (!t.sub || !t.email || !(t.email_verified === true || t.email_verified === 'true')) return 'Email Google non vérifié';
   return null;
 }
-/** Compte lié à Google : par identifiant, sinon lié par email (email vérifié par Google), sinon créé sans mot de passe. */
+/** Compte lié à Google : par identifiant, sinon lié par email (email vérifié par Google ; le mot de passe du compte est alors effacé),
+ *  sinon créé sans mot de passe. */
 export async function googleAccount(sub: string, emailIn: string, mock = false) {
   const email = emailIn.trim().toLowerCase(), isAdmin = !!env.adminEmail && email === env.adminEmail;
   const { rows: [bySub] } = await pool.query('SELECT id, role FROM accounts WHERE google_sub=$1', [sub]);
@@ -41,7 +42,9 @@ export async function googleAccount(sub: string, emailIn: string, mock = false) 
   if (byMail) {
     if (mock) fail(409, 'Ce compte se connecte par mot de passe : la connexion Google simulée ne peut pas s\'y lier');
     if (byMail.google_sub) fail(409, 'Ce compte est déjà lié à un autre compte Google');
-    await pool.query('UPDATE accounts SET google_sub=$2 WHERE id=$1', [byMail.id, sub]); return byMail;
+    // Liaison par email (vérifié par Google) : le mot de passe est EFFACÉ. Sans cela, quelqu'un qui aurait inscrit cet email avant le
+    // vrai propriétaire (email jamais vérifié à l'inscription) garderait l'accès par mot de passe au compte (audit, faille 5).
+    await pool.query('UPDATE accounts SET google_sub=$2, password_hash=NULL WHERE id=$1', [byMail.id, sub]); return byMail;
   }
   const { rows: [a] } = await pool.query('INSERT INTO accounts(email, password_hash, role, google_sub) VALUES ($1, NULL, $2, $3) RETURNING id, role', [email, 'player', sub]);
   return a;

@@ -14,6 +14,7 @@ symbols:
   - src/routes/google.ts:authUrl
   - src/routes/google.ts:googleAccount
 tests:
+  - test/integration/googleLink.test.ts
   - test/forumAccess.test.ts
   - test/integration/forum.test.ts
 ---
@@ -21,6 +22,7 @@ tests:
 Connexion avec Google (OAuth 2.0 / OpenID Connect, flux « authorization code » côté serveur, sans dépendance) ; mode simulé tant qu'aucune clé n'est réglée (migration 39).
 
 ## Business rules
+- Liaison d'un compte existant par email (email vérifié par Google) : le mot de passe du compte est EFFACÉ (password_hash=NULL). Quelqu'un qui aurait inscrit l'email avant son propriétaire (email jamais vérifié à l'inscription) perd l'accès par mot de passe (audit, faille 5). Un jeton déjà émis reste valable jusqu'à son échéance (72 h, non révocable).
 - Connexion Google SIMULÉE (`/auth/google/mock`, email seul) : seulement sans clés Google, avec GOOGLE_MOCK ≠ "0" ET NODE_ENV ≠ production ; l'image de production (NODE_ENV=production) ne l'ouvre jamais, même si GOOGLE_MOCK est oublié (audit, faille 3).
 - Mode (`googleCfg`, lu à chaque appel) : `google` si GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET, sinon `mock` sauf GOOGLE_MOCK=0 (`off`) ; la prod force GOOGLE_MOCK=0.
 - `/auth/google/start` : jeton `state` aléatoire en cookie HttpOnly SameSite=Lax 10 min (`g_state`) puis redirection vers Google (scope openid email profile).

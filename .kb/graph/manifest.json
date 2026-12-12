@@ -648,9 +648,9 @@
     "semantic_hash": ""
   },
   "src/routes/google.ts": {
-    "mtime": 1797033723.5855355,
-    "seen": 1797033784.8817885,
-    "ast_hash": "073d24705c25b1f524917f2c86c5573b",
+    "mtime": 1797033838.7218187,
+    "seen": 1797033848.0534315,
+    "ast_hash": "a56ae62d7340100c64fa44a497dd8e24",
     "semantic_hash": ""
   },
   "src/routes/guilds.ts": {
@@ -1395,6 +1395,12 @@
     "mtime": 1797033723.701536,
     "seen": 1797033784.8818035,
     "ast_hash": "4c6248e576f4c6c1fbe1e765e0810f45",
+    "semantic_hash": ""
+  },
+  "test/integration/googleLink.test.ts": {
+    "mtime": 1797033838.8018188,
+    "seen": 1797033848.053463,
+    "ast_hash": "4c6f6884aabac8248565434a778793a5",
     "semantic_hash": ""
   },
   "package-lock.json": {
