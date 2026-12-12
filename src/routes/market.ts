@@ -55,7 +55,9 @@ def(market, 'post', '/shop/buy', z.object({ characterId: z.number(), itemId: z.n
   const { rows: [it] } = await db.query(`SELECT * FROM items WHERE id=$2 AND ${FOR_RACE}`, [me.race, b.itemId]); if (!it) fail(404, 'Article introuvable');
   await checkCap(db, 'item', it.id, me.id);   // plafond de détenteurs (migration 63)
   if (it.shop_stock <= 0) fail(409, 'Réserve de la faction épuisée'); if (me.gold < it.price) fail(409, 'Or insuffisant'); if (await bagRoom(db, me.id) <= 0) fail(409, 'Inventaire plein');
-  await db.query('UPDATE items SET shop_stock=shop_stock-1 WHERE id=$1', [it.id]); await db.query('UPDATE characters SET gold=gold-$2 WHERE id=$1', [me.id, it.price]); await db.query('INSERT INTO character_items(character_id,item_id) VALUES ($1,$2)', [me.id, it.id]); return { ok: true };
+  // Réserve décomptée de façon atomique : deux acheteurs, une seule pièce → un seul passe.
+  if (!(await db.query('UPDATE items SET shop_stock=shop_stock-1 WHERE id=$1 AND (shop_stock IS NULL OR shop_stock > 0)', [it.id])).rowCount) fail(409, 'Réserve de la faction épuisée');
+  await db.query('UPDATE characters SET gold=gold-$2 WHERE id=$1', [me.id, it.price]); await db.query('INSERT INTO character_items(character_id,item_id) VALUES ($1,$2)', [me.id, it.id]); return { ok: true };
 }));
 /** Mettre en vente (marché de sa race) : un objet du sac (parchemins compris, jamais équipé) ou une quantité d'une ressource du sac.
  *  Un sort ne se vend pas : il est appris (vendre son parchemin). */

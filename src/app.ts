@@ -13,6 +13,8 @@ app.doc('/openapi.json', { openapi: '3.0.0', info: { title: 'Angemoniaque API', 
 app.onError((e: any, c) => {
   if (e instanceof HttpError) return c.json({ error: e.message }, e.status as any);
   if (e.code === '23505') return c.json({ error: 'Déjà existant ou case occupée' }, 409);
+  if (e.code === '23514' && e.constraint === 'characters_gold_nonneg') return c.json({ error: 'Or insuffisant' }, 409);   // filet de la migration 88
+  if (e.code === '40P01') return c.json({ error: 'Action simultanée en conflit : réessayez' }, 409);   // verrous croisés (ownChar FOR UPDATE)
   if (e.code === 'P0001' || e.code === '23514') return c.json({ error: e.message }, 400);
   console.error(e); return c.json({ error: 'Erreur interne' }, 500);
 });

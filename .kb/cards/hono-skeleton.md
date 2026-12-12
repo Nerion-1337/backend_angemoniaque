@@ -2,7 +2,7 @@
 title: Hono + Zod OpenAPI skeleton: entry, router, auth, realtime WS
 slug: hono-skeleton
 status: done
-updated: 2026-12-02
+updated: 2026-12-12
 files:
   - src/index.ts
   - src/app.ts
@@ -34,6 +34,7 @@ Socle de l'API du jeu : application Hono + `@hono/zod-openapi` (port 3000), un m
 passerelle WebSocket diffusée par Redis, horloge du monde. Documentation de toute la surface sur `/openapi.json`.
 
 ## Business rules
+- `ownChar` verrouille le personnage (`SELECT … FOR UPDATE`) jusqu'à la fin de la transaction : deux requêtes simultanées d'un même personnage s'exécutent l'une après l'autre (audit, double dépense). Verrous croisés (deadlock, 40P01) → 409 « réessayez » ; violation de `characters_gold_nonneg` (migration 88) → 409 « Or insuffisant ».
 - Chaque endpoint déclare son schéma Zod via `def()` (`lib/route.ts`) ; une erreur de validation renvoie 400 `{error}` lisible.
 - Les erreurs sont traduites une seule fois dans `app.onError` : `HttpError` → son statut, PG 23505 → 409, P0001/23514 → 400, le reste → 500 « Erreur interne ».
 - Toute route exige un JWT HS256 (24 h, `{sub, role}`) SAUF `/auth/login`, `/auth/register`, `/ws`, `/openapi*` (liste blanche par regex dans `middleware/auth.ts`).
