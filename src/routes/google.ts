@@ -8,13 +8,13 @@ import { def, router, z } from '../lib/route.js'; import { pool, fail } from '..
  *     email, sinon créé (sans mot de passe) ; retour vers le front `/#google-token=…` (ou `#google-error=…`).
  * Réglages (.env du back) : GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, PUBLIC_URL (ex. https://jeu.exemple.fr) ; l'URI de redirection
  * à autoriser dans la console Google est `${PUBLIC_URL}/api/auth/google/callback`.
- * Sans clé : mode SIMULÉ (POST /auth/google/mock { email }) tant que GOOGLE_MOCK ≠ "0" (la prod le met à 0) ; il ne crée ou
+ * Sans clé : mode SIMULÉ (POST /auth/google/mock { email }) tant que GOOGLE_MOCK ≠ "0" et NODE_ENV ≠ production (jamais en prod) ; il ne crée ou
  * n'ouvre que des comptes Google (jamais un compte à mot de passe existant, jamais le compte admin).
  */
 export const googleRoutes = router();
 export const googleCfg = () => {
   const id = process.env.GOOGLE_CLIENT_ID ?? '', secret = process.env.GOOGLE_CLIENT_SECRET ?? '';
-  return { id, secret, publicUrl: (process.env.PUBLIC_URL ?? '').replace(/\/+$/, ''), mode: id && secret ? 'google' : process.env.GOOGLE_MOCK === '0' ? 'off' : 'mock' } as const;
+  return { id, secret, publicUrl: (process.env.PUBLIC_URL ?? '').replace(/\/+$/, ''), mode: id && secret ? 'google' : process.env.GOOGLE_MOCK === '0' || process.env.NODE_ENV === 'production' ? 'off' : 'mock' } as const;   // jamais simulé en production (audit)
 };
 /** Adresse publique du site (PUBLIC_URL, sinon déduite des en-têtes du proxy). */
 export const baseUrl = (c: any) => googleCfg().publicUrl || `${c.req.header('x-forwarded-proto') ?? 'http'}://${c.req.header('x-forwarded-host') ?? c.req.header('host') ?? 'localhost'}`;

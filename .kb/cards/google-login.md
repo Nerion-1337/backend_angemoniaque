@@ -2,8 +2,9 @@
 title: Connexion avec Google (OAuth, mode simulé)
 slug: google-login
 status: done
-updated: 2026-11-26
+updated: 2026-12-12
 files:
+  - test/googleProd.test.ts
   - src/routes/google.ts
   - src/routes/auth.ts
   - src/middleware/auth.ts
@@ -20,6 +21,7 @@ tests:
 Connexion avec Google (OAuth 2.0 / OpenID Connect, flux « authorization code » côté serveur, sans dépendance) ; mode simulé tant qu'aucune clé n'est réglée (migration 39).
 
 ## Business rules
+- Connexion Google SIMULÉE (`/auth/google/mock`, email seul) : seulement sans clés Google, avec GOOGLE_MOCK ≠ "0" ET NODE_ENV ≠ production ; l'image de production (NODE_ENV=production) ne l'ouvre jamais, même si GOOGLE_MOCK est oublié (audit, faille 3).
 - Mode (`googleCfg`, lu à chaque appel) : `google` si GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET, sinon `mock` sauf GOOGLE_MOCK=0 (`off`) ; la prod force GOOGLE_MOCK=0.
 - `/auth/google/start` : jeton `state` aléatoire en cookie HttpOnly SameSite=Lax 10 min (`g_state`) puis redirection vers Google (scope openid email profile).
 - `/auth/google/callback` : `state` = cookie (sinon retour `#google-error=`), échange du code, id_token vérifié par Google (tokeninfo) puis `checkClaims` : audience = notre client, émetteur Google, non expiré, email vérifié.
