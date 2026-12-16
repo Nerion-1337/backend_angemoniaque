@@ -32,6 +32,8 @@ export const RULES: Rule[] = [
   { m: '*', re: /^\//, max: 900, win: 60, by: 'ip', name: 'global' },
   { m: 'POST', re: /^\/auth\/register$/, max: 5, win: 3600, by: 'ip', name: 'register', msg: 'Trop de créations de compte depuis votre connexion' },
   { m: 'POST', re: /^\/auth\/login$/, max: 15, win: 300, by: 'ip', name: 'login', msg: 'Trop de tentatives de connexion' },
+  { m: 'POST', re: /^\/auth\/(forgot|verify\/resend)$/, max: 5, win: 3600, by: 'ip', name: 'mailreq', msg: 'Trop de demandes d’email depuis votre connexion' },
+  { m: 'POST', re: /^\/auth\/(reset|verify)$/, max: 20, win: 3600, by: 'ip', name: 'linkuse' },
   { m: 'POST', re: /^\/auth\/google\/mock$/, max: 10, win: 300, by: 'ip', name: 'gmock' },
   { m: 'GET', re: /^\/auth\/(google\/start|challenge)$/, max: 30, win: 300, by: 'ip', name: 'authget' },
   { m: 'POST', re: /^\/messages$/, max: 15, win: 60, by: 'acc', name: 'chat', msg: 'Vous écrivez trop vite' },

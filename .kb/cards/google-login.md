@@ -2,7 +2,7 @@
 title: Connexion avec Google (OAuth, mode simulé)
 slug: google-login
 status: done
-updated: 2026-12-12
+updated: 2026-12-16
 files:
   - test/googleProd.test.ts
   - src/routes/google.ts
@@ -22,6 +22,7 @@ tests:
 Connexion avec Google (OAuth 2.0 / OpenID Connect, flux « authorization code » côté serveur, sans dépendance) ; mode simulé tant qu'aucune clé n'est réglée (migration 39).
 
 ## Business rules
+- (2026-12-16) Compte Google créé ou lié par email : email_verified_at posé (migration 90) ; le mot de passe oublié permet ensuite à un compte Google d'avoir aussi un mot de passe (lien reçu = boîte prouvée).
 - Liaison d'un compte existant par email (email vérifié par Google) : le mot de passe du compte est EFFACÉ (password_hash=NULL). Quelqu'un qui aurait inscrit l'email avant son propriétaire (email jamais vérifié à l'inscription) perd l'accès par mot de passe (audit, faille 5). Un jeton déjà émis reste valable jusqu'à son échéance (72 h, non révocable).
 - Connexion Google SIMULÉE (`/auth/google/mock`, email seul) : seulement sans clés Google, avec GOOGLE_MOCK ≠ "0" ET NODE_ENV ≠ production ; l'image de production (NODE_ENV=production) ne l'ouvre jamais, même si GOOGLE_MOCK est oublié (audit, faille 3).
 - Mode (`googleCfg`, lu à chaque appel) : `google` si GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET, sinon `mock` sauf GOOGLE_MOCK=0 (`off`) ; la prod force GOOGLE_MOCK=0.

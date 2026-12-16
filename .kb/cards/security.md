@@ -2,7 +2,7 @@
 title: Sécurité : anti-spam, anti-robot, mots de passe, accès admin
 slug: security
 status: done
-updated: 2026-12-12
+updated: 2026-12-16
 files:
   - src/lib/security.ts
   - src/middleware/auth.ts
@@ -25,6 +25,7 @@ tests:
 Protections contre le spam et les robots, politique de mot de passe, et contrôle d'accès admin réellement vérifié côté serveur.
 
 ## Business rules
+- (2026-12-16) Email vérifié avant la 1re connexion par mot de passe, mot de passe oublié par lien (1 h), sessions fermées après réinitialisation (Redis revoked:<compte>) : card email-verification. Routes publiques ajoutées : /auth/verify, /auth/verify/resend, /auth/forgot, /auth/reset, /agent/* (jeton propre, card server-agent-api).
 - Jetons : signés avec JWT_SECRET (≥ 16 caractères, pas une valeur d'exemple) ; sinon secret aléatoire du processus, jamais un secret connu (`config/env.ts`).
 - Un jeton portant un `scope` (ex. cookie des fichiers admin) est refusé comme jeton d'API (401).
 - Admin et modérateur : rôle relu en base à chaque requête protégée (`dbRole`, mis en cache par requête) ; le rôle du jeton n'est jamais une preuve ; compte rétrogradé = refus immédiat (403). Création de personnage sans limite : seulement si le rôle EN BASE est admin.

@@ -44,9 +44,9 @@ export async function googleAccount(sub: string, emailIn: string, mock = false) 
     if (byMail.google_sub) fail(409, 'Ce compte est déjà lié à un autre compte Google');
     // Liaison par email (vérifié par Google) : le mot de passe est EFFACÉ. Sans cela, quelqu'un qui aurait inscrit cet email avant le
     // vrai propriétaire (email jamais vérifié à l'inscription) garderait l'accès par mot de passe au compte (audit, faille 5).
-    await pool.query('UPDATE accounts SET google_sub=$2, password_hash=NULL WHERE id=$1', [byMail.id, sub]); return byMail;
+    await pool.query('UPDATE accounts SET google_sub=$2, password_hash=NULL, email_verified_at=COALESCE(email_verified_at, now()) WHERE id=$1', [byMail.id, sub]); return byMail;
   }
-  const { rows: [a] } = await pool.query('INSERT INTO accounts(email, password_hash, role, google_sub) VALUES ($1, NULL, $2, $3) RETURNING id, role', [email, 'player', sub]);
+  const { rows: [a] } = await pool.query('INSERT INTO accounts(email, password_hash, role, google_sub, email_verified_at) VALUES ($1, NULL, $2, $3, now()) RETURNING id, role', [email, 'player', sub]);
   return a;
 }
 const session = async (a: any) => ({ token: await signToken(a.id, a.role), admin: a.role === 'admin', role: a.role });
