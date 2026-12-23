@@ -1,5 +1,5 @@
 import { def, router, z, P } from '../../lib/route.js'; import { pool, tx, fail } from '../../lib/db.js';
-import { audit } from '../../lib/audit.js'; import { freeCell } from '../../game/spawn.js'; import { applySpec } from '../../game/divine.js'; import { RESCATALOG, SCROLL } from './core.js';
+import { audit } from '../../lib/audit.js'; import { mailLink, revokeSessions } from '../auth.js'; import { freeCell } from '../../game/spawn.js'; import { applySpec } from '../../game/divine.js'; import { RESCATALOG, SCROLL } from './core.js';
 /** Endpoints hérités de l'admin historique — complétés en phase 4 (modération, rôles mod). */
 export const playerRoutes = router();
 const STATS = ['hp_max', 'energy_max', 'divine_energy_max', 'recovery', 'see', 'strength', 'agility', 'armor', 'magic_armor', 'range', 'xp', 'gold'];
@@ -61,9 +61,39 @@ def(playerRoutes, 'get', '/admin/accounts', null, async c => {
   const { rows: [t] } = await pool.query(`SELECT count(*)::int n FROM accounts a ${where}`, v);
   const { rows } = await pool.query(`SELECT a.id, a.email, a.role, a.password_hash IS NOT NULL has_password, a.google_sub IS NOT NULL google,
       (SELECT count(*)::int FROM characters ch WHERE ch.account_id=a.id) chars,
-      COALESCE((SELECT jsonb_agg(DISTINCT ch.race) FROM characters ch WHERE ch.account_id=a.id), '[]') races
+      COALESCE((SELECT jsonb_agg(DISTINCT ch.race) FROM characters ch WHERE ch.account_id=a.id), '[]') races,
+      a.email_verified_at verified_at, a.blocked_at,
+      (SELECT jsonb_build_object('sent', t.created_at, 'expires', t.expires_at) FROM account_tokens t
+        WHERE t.account_id=a.id AND t.kind='verify' AND t.used_at IS NULL ORDER BY t.created_at DESC LIMIT 1) verify_link
     FROM accounts a ${where} ORDER BY a.id DESC LIMIT ${per} OFFSET ${(page - 1) * per}`, v);
   return { total: t.n, page, per, pages: Math.max(1, Math.ceil(t.n / per)), rows };
+});
+const account = async (id: number) => { const { rows: [a] } = await pool.query('SELECT id, email, role, email_verified_at FROM accounts WHERE id=$1', [id]); if (!a) fail(404, 'Compte inconnu'); return a; };
+/** Bloquer / débloquer un compte (migration 93) : bloqué, il n'obtient plus de session et ses sessions ouvertes sont fermées.
+ *  Ni son propre compte ni un administrateur (retirer d'abord le rôle). */
+def(playerRoutes, 'post', '/admin/accounts/{id}/block', z.object({ blocked: z.boolean() }), async (c, b) => {
+  const a = await account(P(c, 'id'));
+  if (b.blocked && a.id === c.get('acc').sub) fail(400, 'Vous ne pouvez pas bloquer votre propre compte');
+  if (b.blocked && a.role === 'admin') fail(400, 'Un administrateur ne peut pas être bloqué : retirez d’abord son rôle');
+  await pool.query('UPDATE accounts SET blocked_at=CASE WHEN $2 THEN COALESCE(blocked_at, now()) END WHERE id=$1', [a.id, b.blocked]);
+  if (b.blocked) await revokeSessions(a.id);
+  await audit(c, b.blocked ? 'account.block' : 'account.unblock', 'account', a.id, null, b);
+  return { ok: true };
+});
+/** Envoyer au joueur un lien par email : choisir un nouveau mot de passe (reset) ou activer son compte (verify, compte non vérifié). */
+def(playerRoutes, 'post', '/admin/accounts/{id}/mail', z.object({ kind: z.enum(['reset', 'verify']) }), async (c, b) => {
+  const a = await account(P(c, 'id'));
+  if (b.kind === 'verify' && a.email_verified_at) fail(400, 'Email déjà vérifié');
+  await mailLink(a, b.kind); await audit(c, `account.mail.${b.kind}`, 'account', a.id, null, b);
+  return { ok: true };
+});
+/** Valider l'email du joueur sans qu'il ouvre le lien : ses liens d'activation en attente sont annulés. */
+def(playerRoutes, 'post', '/admin/accounts/{id}/verify', null, async c => {
+  const a = await account(P(c, 'id'));
+  await pool.query('UPDATE accounts SET email_verified_at=COALESCE(email_verified_at, now()) WHERE id=$1', [a.id]);
+  await pool.query("DELETE FROM account_tokens WHERE account_id=$1 AND kind='verify' AND used_at IS NULL", [a.id]);
+  await audit(c, 'account.verify', 'account', a.id, null, {});
+  return { ok: true };
 });
 def(playerRoutes, 'get', '/admin/players/{id}', null, async c => {
   const id = P(c, 'id');

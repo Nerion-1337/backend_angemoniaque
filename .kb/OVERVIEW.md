@@ -15,7 +15,8 @@ _Généré par `kb overview` — ne pas éditer ici ; notes manuelles dans `.kb/
 - Docker test target : `npm run typecheck && npm test` (utilisé par le hook pre-commit et CI)
 - kb : backend d'embedding `hash` (offline) dans `.kb/config.json`
 
-## Features (56)
+## Features (57)
+- **account-admin** [done] (.kb/cards/account-admin.md) Admin › Comptes : bloquer un compte, liens par email, activation visible et validable sans le lien — L'admin gère les comptes depuis Joueurs › Comptes (front card admin-accounts-ui) : blocage, lien de mot de passe, activation de l'email. — files: src/routes/admin/players.ts, src/middleware/auth.ts
 - **account-settings** [done] (.kb/cards/account-settings.md) Compte du joueur (mot de passe), comptes en admin, races réservées absentes de la création — Le joueur gère son compte ; l'admin voit tous les comptes, même sans personnage. — files: src/routes/auth.ts, src/routes/admin/players.ts, src/routes/characters.ts
 - **admin-players-divine** [done] (.kb/cards/admin-players-divine.md) Admin « Joueurs » (liste paginée + fiche éditable) et objets divins à familles libres — Section admin « Joueurs » (liste paginée par race, fiche éditable : caractéristiques, XP, or, rang, objets équipés / sac / coffre, sorts, bâtiments, divins ; plus de montures) et objets divins gérés c — files: src/routes/admin/players.ts, src/routes/admin/items.ts, src/game/content.ts, src/routes/admin/core.ts
 - **admin-socle** [done] (.kb/cards/admin-socle.md) Socle admin (Étape 2 phase 1) : rôles, CRUD contenu, règles transverses, production, audit — Socle du back-office (Étape 2) : rôles de compte, CRUD générique du contenu (races, rangs, monstres — dont les types montables, card `summon-ride` —, objets, bâtiments), règles transverses (coûts, pla — files: src/routes/admin.ts, src/routes/admin/core.ts, src/routes/admin/races.ts, src/routes/admin/monsters.ts (+11)
@@ -74,4 +75,4 @@ _Généré par `kb overview` — ne pas éditer ici ; notes manuelles dans `.kb/
 - **world2-angel-demon** [done] (.kb/cards/world2-angel-demon.md) Monde Anges & Démons (carte 2, 300x300) : zones, ressources, logique partagée — Monde 2 (Anges & Démons) : grille de zones 300×300 — démons à l'ouest, anges à l'est, bande neutre du Voile au centre. — files: src/game/world2.ts, src/game/resources2.ts, src/game/angelDemonMap.ts, src/game/terrain.ts (+1)
 
 ## File map
-- … 234 autres fichiers (utiliser `kb search`)
+- … 235 autres fichiers (utiliser `kb search`)

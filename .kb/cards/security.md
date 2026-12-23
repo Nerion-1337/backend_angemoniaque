@@ -2,7 +2,7 @@
 title: Sécurité : anti-spam, anti-robot, mots de passe, accès admin
 slug: security
 status: done
-updated: 2026-12-16
+updated: 2026-12-23
 files:
   - src/lib/security.ts
   - src/middleware/auth.ts
@@ -40,6 +40,7 @@ Protections contre le spam et les robots, politique de mot de passe, et contrôl
 - Connexion : email inconnu → même calcul scrypt (empreinte factice) qu'un vrai compte : pas de différence de temps de réponse.
 - Noms de colonnes dans le SQL : toujours une liste fermée (Zod `enum`, `UPGRADABLE`, CAPS, colonnes lues dans information_schema) ; valeurs toujours en paramètres `$n`.
 - Textes des joueurs toujours bornés (`max`) : messages 1000, sujets / messages de guilde 10 000, pseudos 40.
+- (2026-12-24) Compte bloqué (migration 93) : aucune session émise (signToken), rôle lu comme visiteur (dbRole), sessions fermées au blocage (card account-admin).
 
 ## Gotchas
 - Tests d'intégration : `test/integration/_admin.ts` (importé en tête des fichiers qui utilisent l'admin) crée le compte admin des tests ; une config Vitest (setupFiles) est impossible, les sources sont en lecture seule dans la stack.

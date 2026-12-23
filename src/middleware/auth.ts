@@ -1,4 +1,4 @@
-import { sign, verify } from 'hono/jwt'; import { env } from '../config/env.js'; import { pool } from '../lib/db.js'; import { pub } from '../realtime/ws.js';
+import { sign, verify } from 'hono/jwt'; import { env } from '../config/env.js'; import { pool, fail } from '../lib/db.js'; import { pub } from '../realtime/ws.js';
 /**
  * Authentification par jeton Bearer (72 h, décision du 2026-12-11). Sécurité :
  *  - un jeton à portée restreinte (`scope`, ex. cookie des fichiers admin) n'est JAMAIS accepté comme jeton d'API ;
@@ -6,7 +6,12 @@ import { sign, verify } from 'hono/jwt'; import { env } from '../config/env.js';
  *    un jeton dont le rôle aurait été altéré n'y donne pas accès ; le rôle inscrit dans le jeton ne sert qu'à l'affichage.
  */
 const TTL = 72 * 3600;
-export const signToken = (sub: number, role: string) => sign({ sub, role, exp: Math.floor(Date.now() / 1000) + TTL }, env.jwt, 'HS256');
+/** Session d'un compte (connexion, inscription, lien d'activation, Google : point de passage unique) ; refusée à un compte bloqué (migration 93). */
+export const signToken = async (sub: number, role: string) => {
+  const { rows: [a] } = await pool.query('SELECT blocked_at FROM accounts WHERE id=$1', [sub]);
+  if (a?.blocked_at) fail(403, 'Compte bloqué par l’administration : contactez l’équipe via le forum');
+  return sign({ sub, role, exp: Math.floor(Date.now() / 1000) + TTL }, env.jwt, 'HS256');
+};
 /** Jeton émis avant une réinitialisation du mot de passe (clé `revoked:<compte>`, routes/auth.revokeSessions) : refusé. */
 const revoked = async (p: any) => { try { if (pub.status !== 'ready') return false; const t = Number(await pub.get(`revoked:${p.sub}`)); return !!t && p.exp - TTL < t; } catch { return false; } };
 const bearer = async (c: any) => { const p: any = await verify((c.req.header('authorization') ?? '').replace('Bearer ', ''), env.jwt, 'HS256'); if (p.scope || !Number.isInteger(p.sub)) throw new Error('portée'); if (await revoked(p)) throw new Error('révoqué'); return p; };
@@ -15,7 +20,7 @@ export const roleOf = (c: any) => c.get('acc')?.role ?? 'player';
 export async function dbRole(c: any): Promise<string> {
   if (c.get('dbRole')) return c.get('dbRole');
   const sub = c.get('acc')?.sub; let role = 'guest';
-  if (sub) { const { rows: [a] } = await pool.query('SELECT role FROM accounts WHERE id=$1', [sub]); role = a?.role ?? 'guest'; }
+  if (sub) { const { rows: [a] } = await pool.query('SELECT role, blocked_at FROM accounts WHERE id=$1', [sub]); role = a && !a.blocked_at ? a.role : 'guest'; }
   c.set('dbRole', role); return role;
 }
 export const auth = async (c: any, next: any) => {
