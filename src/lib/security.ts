@@ -81,7 +81,7 @@ export async function verifyPow(token: unknown, nonce: unknown): Promise<string 
   const now = Date.now(); for (const [k, e] of used) if (e < now) used.delete(k); if (used.has(ch.s)) return 'Vérification anti-robot déjà utilisée'; used.set(ch.s, ch.e); return null;
 }
 // ---------------------------------------------------------------- mot de passe (miroir de front/src/lib/password.js)
-const COMMON = ['password', 'motdepasse', 'azerty', 'qwerty', 'qwertz', 'abc', 'admin', 'welcome', 'bienvenue', 'soleil', 'bonjour', 'iloveyou', 'jetaime', 'dragon', 'monkey', 'football', 'letmein', 'angemoniaque', 'master', 'secret', 'princesse', 'loulou', 'chouchou'];
+const COMMON = ['password', 'motdepasse', 'azerty', 'qwerty', 'qwertz', 'abc', 'admin', 'welcome', 'bienvenue', 'soleil', 'bonjour', 'iloveyou', 'jetaime', 'dragon', 'monkey', 'football', 'letmein', 'angemoniaque', 'augurion', 'master', 'secret', 'princesse', 'loulou', 'chouchou'];
 const SEQ = '0123456789 abcdefghijklmnopqrstuvwxyz azertyuiop qsdfghjklm wxcvbn qwertyuiop asdfghjkl zxcvbnm';
 export function passwordClasses(pw: string) { return [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter(r => r.test(pw)).length; }
 /** Entropie estimée (bits) : longueur × log2(taille de l'alphabet utilisé), pénalisée par les répétitions. */

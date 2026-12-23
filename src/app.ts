@@ -9,7 +9,7 @@ export const app = router();
 app.use('*', cors({ origin: o => (process.env.PUBLIC_URL && o === process.env.PUBLIC_URL.replace(/\/+$/, '') ? o : null) as any }));
 app.use('*', auth); app.use('*', rateLimit); app.use('/admin/*', admin); app.use('/openapi.json', admin);   // carte de l'API (routes admin comprises) : admin seulement
 [authRoutes, googleRoutes, forum, bugReports, ranking, spells, characters, actions, combat, divine, mapRoutes, pacts, faiths, guilds, messages, buildings, market, inventory, monsters, craft, shop, agentRoutes, adminRoutes].forEach(r => app.route('/', r));
-app.doc('/openapi.json', { openapi: '3.0.0', info: { title: 'Angemoniaque API', version: '0.2.0' } });
+app.doc('/openapi.json', { openapi: '3.0.0', info: { title: 'Augurion API', version: '0.2.0' } });
 app.onError((e: any, c) => {
   if (e instanceof HttpError) return c.json({ error: e.message }, e.status as any);
   if (e.code === '23505') return c.json({ error: 'Déjà existant ou case occupée' }, 409);

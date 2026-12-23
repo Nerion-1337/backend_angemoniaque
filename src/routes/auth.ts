@@ -23,8 +23,8 @@ const sha = (t: string) => createHash('sha256').update(t).digest('hex');
 /** Adresse du site pour les liens envoyés : PUBLIC_URL (obligatoire en production : un en-tête Host forgé enverrait le lien
  *  vers un autre site et le jeton avec). */
 const site = () => { const u = (process.env.PUBLIC_URL ?? '').replace(/\/+$/, ''); if (!u && process.env.NODE_ENV === 'production') fail(503, 'Envoi d’email indisponible (PUBLIC_URL non réglée)'); return u || 'http://localhost:8080'; };
-const LINKS = { verify: { ttl: '48 hours', subject: 'Angemoniaque : confirmez votre adresse email', intro: 'Bienvenue ! Pour activer votre compte, ouvrez ce lien (valable 48 h) :' },
-  reset: { ttl: '1 hour', subject: 'Angemoniaque : réinitialisation du mot de passe', intro: 'Pour choisir un nouveau mot de passe, ouvrez ce lien (valable 1 h, une seule fois) :' } } as const;
+const LINKS = { verify: { ttl: '48 hours', subject: 'Augurion : confirmez votre adresse email', intro: 'Bienvenue ! Pour activer votre compte, ouvrez ce lien (valable 48 h) :' },
+  reset: { ttl: '1 hour', subject: 'Augurion : réinitialisation du mot de passe', intro: 'Pour choisir un nouveau mot de passe, ouvrez ce lien (valable 1 h, une seule fois) :' } } as const;
 /** Envoie un lien à usage unique (les liens précédents du même type sont annulés). Lien en #… : le jeton ne part ni dans les journaux du serveur ni dans le Referer. */
 export async function mailLink(acc: { id: number; email: string }, kind: keyof typeof LINKS) {
   const t = randomBytes(32).toString('base64url'), L = LINKS[kind], url = `${site()}/#${kind}/${t}`;
