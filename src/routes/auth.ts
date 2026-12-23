@@ -106,9 +106,14 @@ def(authRoutes, 'post', '/auth/reset', z.object({ token: Tok, password: z.string
   return { ok: true };
 });
 def(authRoutes, 'get', '/auth/me', null, async c => {
-  const { rows: [a] } = await pool.query('SELECT id,email,role,password_hash IS NOT NULL has_password, google_sub IS NOT NULL google FROM accounts WHERE id=$1', [c.get('acc').sub]); if (!a) fail(401, 'Compte inconnu');
+  const { rows: [a] } = await pool.query('SELECT id,email,role,password_hash IS NOT NULL has_password, google_sub IS NOT NULL google, tutorial_done_at IS NULL tutorial FROM accounts WHERE id=$1', [c.get('acc').sub]); if (!a) fail(401, 'Compte inconnu');
   await adminCookie(c, a);   // session restaurée : cookie des fichiers admin renouvelé (ou retiré si le compte n'est plus admin)
-  return { id: a.id, email: a.email, role: a.role, admin: a.role === 'admin', hasPassword: a.has_password, google: a.google };
+  return { id: a.id, email: a.email, role: a.role, admin: a.role === 'admin', hasPassword: a.has_password, google: a.google, tutorial: a.tutorial };
+});
+/** Tutoriel guidé terminé ou passé (migration 92) : ne se remontre plus pour ce compte, sur aucun appareil. */
+def(authRoutes, 'post', '/auth/tutorial', null, async c => {
+  await pool.query('UPDATE accounts SET tutorial_done_at=COALESCE(tutorial_done_at, now()) WHERE id=$1', [c.get('acc').sub]);
+  return { ok: true };
 });
 /**
  * Changer son mot de passe (compte à mot de passe seulement ; un compte créé par Google n'en a pas) : mot de passe actuel exigé
