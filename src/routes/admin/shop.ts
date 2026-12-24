@@ -17,6 +17,7 @@ def(shopAdminRoutes, 'get', '/admin/shop', null, async c => {
   return { stripe: { ready: stripeReady(), test: testMode(), publishable: !!s.publishable, secret: !!s.secret, webhookSecret: !!s.whsec }, webhookUrl: `${baseUrl(c)}/api/pay/webhook`,
     settings: (await pool.query('SELECT max_characters, currency FROM pay_settings WHERE id=1')).rows[0],
     tiers: (await pool.query('SELECT slot, price_cents FROM char_slot_prices ORDER BY slot')).rows,
+    storage: (await pool.query(`SELECT o.*, (SELECT count(*)::int FROM payments p WHERE p.kind='storage' AND p.storage_kind=o.kind AND p.status='paid') sold FROM storage_offers o ORDER BY array_position(ARRAY['bag','chest','guild_chest'], o.kind)`)).rows,
     cosmetics: (await pool.query(`SELECT c.*, (SELECT count(*)::int FROM cosmetic_owned o WHERE o.cosmetic_id=c.id) + (SELECT count(*)::int FROM guild_crests g WHERE g.cosmetic_id=c.id) sold
       FROM cosmetics c ORDER BY kind, race NULLS FIRST, sort_order, id`)).rows };
 });
@@ -46,5 +47,13 @@ def(shopAdminRoutes, 'put', '/admin/shop/slots', z.object({ maxCharacters: z.num
   for (const t of b.tiers) await db.query('INSERT INTO char_slot_prices(slot,price_cents) VALUES ($1,$2)', [t.slot, t.price_cents]);
   await audit(c, 'shop.slots', 'shop', undefined, null, b); return { ok: true };
 }));
+/** Places payantes (migration 97) : sac, coffre de capitale de race, coffre de capitale de guilde — prix, places par achat, achats max. */
+def(shopAdminRoutes, 'put', '/admin/shop/storage/{kind}', z.object({ price_cents: z.number().int().min(1).max(1_000_000), slots: z.number().int().min(1).max(1000),
+  max_buys: z.number().int().min(0).max(1000), active: z.boolean() }), async (c, b) => {
+  const kind = c.req.param('kind'); if (!['bag', 'chest', 'guild_chest'].includes(kind)) fail(404, 'Offre inconnue');
+  const { rows: [r] } = await pool.query(`INSERT INTO storage_offers(kind,price_cents,slots,max_buys,active) VALUES ($1,$2,$3,$4,$5)
+    ON CONFLICT (kind) DO UPDATE SET price_cents=EXCLUDED.price_cents, slots=EXCLUDED.slots, max_buys=EXCLUDED.max_buys, active=EXCLUDED.active RETURNING *`, [kind, b.price_cents, b.slots, b.max_buys, b.active]);
+  await audit(c, 'shop.storage', 'shop', undefined, null, { kind, ...b }); return r;
+});
 def(shopAdminRoutes, 'get', '/admin/shop/payments', null, async () => (await pool.query(`SELECT p.id, p.kind, p.label, p.amount_cents, p.currency, p.status, p.created_at, p.paid_at, a.email
   FROM payments p LEFT JOIN accounts a ON a.id=p.account_id ORDER BY p.id DESC LIMIT 100`)).rows);

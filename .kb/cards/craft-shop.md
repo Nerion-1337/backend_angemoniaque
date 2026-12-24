@@ -2,7 +2,7 @@
 title: Boutique par race et parchemins de fabrication (objet, sort, bâtiment)
 slug: craft-shop
 status: done
-updated: 2026-12-04
+updated: 2026-12-24
 files:
   - src/routes/buildings.ts
   - src/routes/craft.ts
@@ -44,7 +44,7 @@ ressources de sa recette donnent un objet, un sort appris ou un bâtiment (copie
 - Sac et coffre (`game/bag.ts`, migration 33) : les ressources (`characters.resources` = sac, `chest_resources` = coffre) occupent des emplacements par piles de `stack_max` (défaut 20) ; place libre du sac = `bag_size` − (objets non équipés hors coffre + piles) ; tout ajout d'objet au sac passe par `bagRoom` (achat, retrait du coffre, fabrication, déséquipement de monture, invocation d'objet).
 - (migration 68) Deux coffres : `chestState(db, id, 'race' | 'guild')` et `chestCols` ; le sac exclut les deux (`in_chest`).
 - `POST /chest/resource` (à la capitale) : déplace une ressource (tout ou `qty`) sac ⇄ coffre, place vérifiée en piles côté destination (409 « Coffre plein » / « Sac plein ») ; `GET /chest` renvoie `used` et les piles `resources`.
-- Coffre réglé par capitale (`chestLimits`, buildings.data.chestStart / chestMax ; défaut 10 / sans limite) : taille de départ donnée à la création du personnage ; `/chest/expand` refusé (409) à la capacité maximale ; `GET /chest` renvoie `max`.
+- Coffre réglé par capitale (`chestLimits`, buildings.data.chestStart / chestMax ; défaut 10 / sans limite) : taille de départ donnée à la création du personnage ; `/chest/expand` refusé (409) à la capacité maximale ; `GET /chest` renvoie `max`. Les places payées (migration 97, fiche `storage-paid`) s'ajoutent en plus et ne comptent pas dans `chestMax`.
 
 ## Gotchas
 - Les anciens parchemins de construction (`data.kind` wall/tower/factory/totem) gardent leur propre route `/buildings/place` ; le parchemin de navire est supprimé (migration 43, card `summon-ride`).

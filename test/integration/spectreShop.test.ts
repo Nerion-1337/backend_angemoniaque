@@ -9,9 +9,9 @@ describe.skipIf(!process.env.DATABASE_URL)('Boutique : avatars du Spectre', () =
   };
   beforeAll(async () => { app = (await import('../../src/app')).app; pool = (await import('../../src/lib/db')).pool; });
 
-  test('5 avatars Spectre, payants, en WebP 256×256', async () => {
+  test('avatars Spectre (5 de la migration 89, 3 de la migration 96), payants, en WebP 256×256', async () => {
     const { rows } = await pool.query("SELECT name, image, price_cents FROM cosmetics WHERE kind='avatar' AND race='spectre' AND active ORDER BY sort_order");
-    expect(rows.map((r: any) => r.name)).toEqual(['Spectre du Linceul', 'Dame des Brumes', 'Veilleur des Tombes', 'Revenant Écarlate', 'Âme Errante']);
+    expect(rows.map((r: any) => r.name)).toEqual(['Spectre du Linceul', 'Dame des Brumes', 'Veilleur des Tombes', 'Revenant Écarlate', 'Âme Errante', 'Roi Fantôme', 'Lanternier des Âmes', 'Banshee Hurlante']);
     for (const r of rows) {
       expect(r.price_cents).toBeGreaterThan(0);
       const b = Buffer.from(r.image.replace(/^data:image\/webp;base64,/, ''), 'base64');

@@ -42,6 +42,7 @@ export async function applyDamage(db: any, t: Target, dmg0: number, killerCharId
     await db.query(`UPDATE buildings SET structure_current=NULL, destroyed_at=now(), home=jsonb_build_object('map', $2::int, 'x', $3::int, 'y', $4::int) WHERE id=$1`, [t.id, t.pos.map_id, t.pos.coord_x, t.pos.coord_y]);
     await db.query('DELETE FROM positions WHERE building_id=$1', [t.id]);
     if (t.row.kind === 'door') await (await import('./gates.js')).syncGates(db);   // pactes / alliances qui dépendent de cette porte
+    if (t.row.kind === 'capital') await (await import('./guildCapital.js')).onCapitalDestroyed(db, t.row);   // dernière capitale de guilde : coffres de guilde perdus
     await log(db, killerCharId, `Structure détruite : ${t.name}`); return { hp: 0, killed: true };
   }
   const tbl = { character: 'characters', monster: 'monsters', summon: 'summons' }[t.kind];

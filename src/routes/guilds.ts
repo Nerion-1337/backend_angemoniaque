@@ -72,6 +72,8 @@ def(guilds, 'get', '/guilds/{characterId}', null, c => tx(async db => {
   return { guild: g, me: { rank: m.rank.name, leader: m.leader, permissions: m.leader ? ALL : m.rank.permissions }, unread,
     ranks: (await db.query('SELECT id,name,is_leader,permissions FROM guild_ranks WHERE guild_id=$1 ORDER BY sort_order,id', [gid])).rows,
     members: (await db.query('SELECT c.id,c.pseudo,c.race,r.name rank,r.id rank_id,s.name game_rank FROM characters c LEFT JOIN guild_ranks r ON r.id=c.guild_rank_id LEFT JOIN specializations s ON s.id=c.specialization_id WHERE c.guild_id=$1 ORDER BY r.id,c.pseudo', [gid])).rows,
+    // invitations envoyées encore sans réponse (2026-12-24) : un refus supprime la ligne, le joueur disparaît de la liste ; un joueur entré entre-temps dans une guilde aussi
+    invites: m.can('send_invites') ? (await db.query('SELECT i.id,c.pseudo,c.race,f.pseudo from_pseudo FROM guild_invitations i JOIN characters c ON c.id=i.character_id LEFT JOIN characters f ON f.id=i.from_id WHERE i.guild_id=$1 AND c.guild_id IS NULL ORDER BY i.id DESC', [gid])).rows : [],
     applicants: m.can('accept_applicants') ? (await db.query('SELECT a.id,c.pseudo,c.race FROM guild_applications a JOIN characters c ON c.id=a.character_id WHERE a.guild_id=$1', [gid])).rows : [], folders };
 }));
 def(guilds, 'post', '/guilds/presentation', z.object({ characterId: z.number(), mantra: z.string().max(120, '120 caractères maximum').optional(), description: z.string().optional() }), (c, b) => tx(async db => {

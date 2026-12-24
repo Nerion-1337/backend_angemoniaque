@@ -2,7 +2,7 @@
 title: Options payantes (Stripe Checkout + webhook signé) : cosmétiques, places de personnage, admin Boutique
 slug: shop-payments
 status: done
-updated: 2026-12-05
+updated: 2026-12-24
 files:
   - src/lib/stripe.ts
   - src/game/shop.ts
@@ -28,6 +28,7 @@ personnage (clé du catalogue du front), places de personnage au-delà de la lim
 accordé UNIQUEMENT par le webhook signé.
 
 ## Business rules
+- (migration 97) Places payantes du sac et des coffres (`storage_offers`, paiement `kind='storage'`) : règles dans la fiche `storage-paid`.
 - Variables d'environnement : `ID_STRIPE` (clé publiable, info), `KEY_STRIPE` (clé secrète ; `sk_test_` = mode test), `STRIPE_ENDPOINT_SECRET` (secret du webhook). Aucune n'est jamais renvoyée par l'API (`GET /admin/shop` dit seulement présent / absent).
 - Sans `KEY_STRIPE` + `STRIPE_ENDPOINT_SECRET` : `payable=false`, achat payant → 503 ; les articles gratuits restent utilisables.
 - Stripe sans SDK : `POST {STRIPE_API|https://api.stripe.com}/v1/checkout/sessions` (form-encoded, SANS clé d’idempotence : les n° de paiement repartent de 1 dans chaque base et Stripe garde une clé 24 h sur tout le compte → refus « same parameters »), montant et devise venant de la base, `metadata[payment_id]` + `client_reference_id`, `customer_email` = email du compte.

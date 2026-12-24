@@ -38,11 +38,28 @@ export async function slotState(db: any, accountId: number) {
   return { count: mine.length, base, extra, cap, limit, currency: s?.currency ?? 'eur', next: canBuy && tierPrice(tiers, nextSlot) ? { slot: nextSlot, price_cents: tierPrice(tiers, nextSlot)! } : null };
 }
 
+/** Places payantes du sac et des coffres (migration 97) : une offre par réserve (prix, places par achat, achats max par personnage). */
+export const STORAGE = ['bag', 'chest', 'guild_chest'] as const;
+export type StorageKind = typeof STORAGE[number];
+export const STORAGE_LABEL: Record<StorageKind, string> = { bag: 'Sac à dos', chest: 'Coffre de capitale de race', guild_chest: 'Coffre de capitale de guilde' };
+/** Offre d'une réserve pour un personnage : achats faits, places payées, prochain achat (null = inactive ou plafond atteint). */
+export async function storageState(db: any, characterId: number) {
+  const { rows: offers } = await db.query('SELECT * FROM storage_offers');
+  const { rows: [c] } = await db.query('SELECT bag_paid_slots, bag_paid_buys, chest_paid_slots, chest_paid_buys, guild_chest_paid_slots, guild_chest_paid_buys FROM characters WHERE id=$1', [characterId]);
+  return Object.fromEntries(STORAGE.map(k => {
+    const o = offers.find((x: any) => x.kind === k), buys = Number(c?.[`${k}_paid_buys`] ?? 0);
+    return [k, { label: STORAGE_LABEL[k], price_cents: o?.price_cents ?? null, slots: o?.slots ?? null, max_buys: o?.max_buys ?? 0, buys, paid_slots: Number(c?.[`${k}_paid_slots`] ?? 0),
+      available: !!o && o.active && buys < o.max_buys }];
+  })) as Record<StorageKind, { label: string; price_cents: number | null; slots: number | null; max_buys: number; buys: number; paid_slots: number; available: boolean }>;
+}
+
 /** Paiement confirmé (webhook) : idempotent (seul le passage pending/expired → paid accorde). Renvoie la ligne accordée ou null. */
 export async function grantPayment(db: any, id: number) {
   const { rows: [p] } = await db.query("UPDATE payments SET status='paid', paid_at=now() WHERE id=$1 AND status IN ('pending','expired','failed') RETURNING *", [id]);
   if (!p) return null;
   if (p.kind === 'slot') await db.query('UPDATE accounts SET extra_slots=GREATEST(extra_slots,$2) WHERE id=$1', [p.account_id, p.slot]);
+  if (p.kind === 'storage' && p.character_id && (STORAGE as readonly string[]).includes(p.storage_kind))   // places payées : s'ajoutent, hors limites de la capitale
+    await db.query(`UPDATE characters SET ${p.storage_kind}_paid_slots=${p.storage_kind}_paid_slots+$2, ${p.storage_kind}_paid_buys=${p.storage_kind}_paid_buys+1 WHERE id=$1`, [p.character_id, p.slot]);
   if (p.kind === 'cosmetic' && p.cosmetic_id) {
     const cos = (await db.query('SELECT * FROM cosmetics WHERE id=$1', [p.cosmetic_id])).rows[0];
     if (cos?.kind === 'crest' && p.guild_id) await db.query('INSERT INTO guild_crests(guild_id,cosmetic_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [p.guild_id, cos.id]);
