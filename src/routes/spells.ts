@@ -72,11 +72,11 @@ def(spells, 'post', '/spells/cast', z.object({ characterId: z.number(), spellId:
     }
     if (!targets.length && !e.summon && !shieldBs.length) fail(409, 'Aucune cible valable');   // bouclier : une structure alliée suffit
   }
-  // Téléportation (migration 98) : destination vérifiée avant tout paiement ; son coût s'ajoute à celui du sort.
-  const tp = e.teleport || e.worldTeleport ? b.teleport ?? fail(400, 'Choisissez sur la carte où vous téléporter') : null, tpCost = tp ? await planTeleport(db, a, e, tp) : 0;
+  // Téléportation (migration 98) : destination vérifiée avant tout paiement ; son énergie remplace celle du sort (prorata, migration 99).
+  const tp = e.teleport || e.worldTeleport ? b.teleport ?? fail(400, 'Choisissez sur la carte où vous téléporter') : null, energy = tp ? await planTeleport(db, a, e, sp.energy_cost ?? 0, tp) : sp.energy_cost ?? 0;
   const paid = await payCond(db, me, sp.conditions, `spell:${sp.id}`, sp.name);   // conditions : prix du lanceur (ressources, objets, PV, caractéristiques)
   await spendDivine(db, me, sp.divine_energy_cost ?? 0, a, payer);   // énergie divine : payée comme l'énergie (créature contrôlée : elle)
-  await spend(db, me, a, (sp.energy_cost ?? 0) + tpCost, payer);
+  await spend(db, me, a, energy, payer);
   const results: any[] = [];
   // Esquive (2026-12-04) : un sort offensif suit l'équation d'agilité contre un personnage, un monstre ou une invocation ; une structure n'esquive pas.
   const casterAgi = isHarmful(e) ? (await (await import('./combat.js')).attacker(db, me, a)).agility : 0;
@@ -89,7 +89,7 @@ def(spells, 'post', '/spells/cast', z.object({ characterId: z.number(), spellId:
   for (const bd of shieldBs) { await (await import('../game/shields.js')).putShield(db, 'building', bd.id, sp.id, e.shield!.max, e.shield!.regen, e.durationH); results.push({ target: bd.name, effect: `bouclier ${e.shield!.max}${e.shield!.regen ? ` (+${e.shield!.regen}/h)` : ''}` }); }
   const made: { summonId?: number } = {};
   if (e.summon) results.push({ target: me.pseudo, effect: await castSummon(db, me, a.mp, { ...e.summon, durationH: e.durationH }, sp.id, !!b.ride && !a.sm, affectsTargets(e) ? undefined : { x: b.x, y: b.y }, e.range, made) });
-  if (tp) { await doTeleport(db, me, a, tp); results.push({ target: a.sm?.name ?? me.pseudo, effect: `se téléporte en (${tp.x}, ${tp.y})${tpCost ? ` (−${tpCost} énergie)` : ''}` }); }
+  if (tp) { await doTeleport(db, me, a, tp); results.push({ target: a.sm?.name ?? me.pseudo, effect: `se téléporte en (${tp.x}, ${tp.y})${energy ? ` (−${energy} énergie)` : ''}` }); }
   await (await import('../game/upkeep.js')).startUpkeep(db, me.id, sp, e.durationH ?? 0, made.summonId ?? null);   // entretien par heure (migration 79)
   if (!affectsTargets(e) && !e.summon && !tp) results.push({ target: me.pseudo, effect: 'aucun effet' });
   // XP du sort (spells.xp_use) : une fois par lancer, pondérée par l'écart de rang avec la première cible autre que soi.
@@ -105,7 +105,7 @@ def(spells, 'post', '/spells/cast', z.object({ characterId: z.number(), spellId:
 def(spells, 'get', '/spells/{characterId}/teleport/{spellId}', null, c => tx(async db => { const me = await ownChar(db, c, P(c, 'characterId'));
   const { rows: [sp] } = await db.query(`${CASTABLE} WHERE s.id=$2 LIMIT 1`, [me.id, P(c, 'spellId')]); if (!sp) fail(404, 'Sort inconnu');
   const e = Effects.parse(sp.effects ?? {}); if (!e.teleport && !e.worldTeleport) fail(409, 'Ce sort ne téléporte pas');
-  return { name: sp.name, baseEnergy: sp.energy_cost ?? 0, ...(await teleportInfo(db, await actor(db, me), e)) }; }));
+  return { name: sp.name, ...(await teleportInfo(db, await actor(db, me), e, sp.energy_cost ?? 0)) }; }));
 def(spells, 'get', '/summons/{characterId}', null, c => tx(async db => { const me = await ownChar(db, c, P(c, 'characterId'));
   return (await db.query(`SELECT s.*, p.coord_x x, p.coord_y y, (s.id=$2) controlled, (s.id=$3) ridden, (s.recalled_at IS NOT NULL) reserve, COALESCE(t.mountable, false) mountable
     FROM summons s LEFT JOIN positions p ON p.summon_id=s.id LEFT JOIN monsters t ON t.id=s.monster_id WHERE s.owner_id=$1 ORDER BY s.id`, [me.id, me.controlled_summon_id ?? -1, me.riding_summon_id ?? -1])).rows; }));

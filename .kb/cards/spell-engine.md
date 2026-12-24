@@ -50,7 +50,7 @@ modifications de caractéristiques ; et liens d'un sort avec des objets, bâtime
 - Cible : `self` (lanceur), `single` (entité de la case visée), `area` (toutes les entités à `radius` de la case visée) ; la case visée doit être à `range` cases au plus du lanceur (409).
 - Camp : alliés = même race que le lanceur + ses invocations ; ennemis = le reste (monstres compris) ; `all` = tous. Aucune cible valable → 409.
 - Effet hostile (dégâts, dégâts sur la durée, caractéristique négative) sur un autre personnage : refusé si le lanceur ou la cible est en zone sacrée (403).
-- Coût : `energy_cost` payé après les contrôles.
+- Coût : `energy_cost` payé après les contrôles (téléportation : c’est un tarif, voir `death-teleport`).
 - Dégâts instantanés réduits par l'armure magique, peuvent tuer ; soin borné au PV max.
 - Dégâts sur la durée : n PV par heure au tick pendant `hours`, jamais mortels (PV min 1) ; n réduit par l'armure magique de la cible au lancer (minimum 1 / h).
 - Réserves (`hp`, `energy`, `divine_energy`) : valeur actuelle rendue ou retirée, bornée à [0 (1 pour hp), max].

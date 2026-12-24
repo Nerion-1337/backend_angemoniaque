@@ -34,10 +34,10 @@ Lot du 2026-12-24 (migration 98) : mourir en un lieu ouvre une transformation (S
 - Spectre : Humain mort à 2 cases au plus de (21, 13), carte 3.
 - `DEAD_CIRCLE` : dessin de terrain à ce même endroit (pierre seule, clairière, anneau d'arbres ouvert au sud-est) ; aucun nom, aucun repère. Déplacer la zone en admin ne déplace PAS le dessin.
 - `race_pvp` (game_config, GET / PUT /admin/content/rules) : paires INTERDITES par carte, « race|race » triées ; absente = attaque permise. Dans les deux sens ; race|race = même race. Vaut pour les attaques et les sorts offensifs entre joueurs et leurs invocations (race du maître) ; 403, et `blocked` dans /combat/preview. Un sort de zone épargne seulement les cibles interdites. Pas concernés : monstres, structures (leurs sorts de zone compris).
-- `effects.teleport { maxCells, maxEnergy }` : même carte, énergie = ceil(maxEnergy × distance / maxCells).
-- `effects.worldTeleport { maps, energy }` : autre monde de la liste, à DOOR_RADIUS (20) cases au plus d'une porte posée et visible, ouverte ou non.
-- Les deux : zone autour des portes = 20 + maxCells ; énergie = `energy` + prorata des seules cases au-delà de 20.
-- Ces coûts s'AJOUTENT à `energy_cost`. Payeur : celui du sort (créature contrôlée ou monture pour une capacité).
+- `effects.teleport { maxCells }` : même carte, énergie = ceil(energy_cost × distance / maxCells) (migration 99).
+- `effects.worldTeleport { maps, energy }` : énergie = `energy_cost` si l'option est seule (`energy` ignoré) ; autre monde de la liste, à DOOR_RADIUS (20) cases au plus d'une porte posée et visible, ouverte ou non.
+- Les deux : zone autour des portes = 20 + maxCells ; jusqu'à 20 cases d'une porte, énergie = `energy` SEULE ; au-delà, + prorata de `energy_cost` pour les cases en plus.
+- `energy_cost` n'est jamais payé en plus : c'est le tarif. L'énergie divine reste due entière. Payeur : celui du sort (créature contrôlée ou monture pour une capacité).
 - POST /spells/cast exige `teleport { mapId, x, y }` (400 sinon) ; case sur la carte, praticable, libre (409). Tout est vérifié avant paiement ; les autres effets du sort s'appliquent d'abord, depuis la case de départ. Créature contrôlée : même carte seulement.
 - GET /spells/{perso}/teleport/{sort} : départ, coûts, mondes et portes pour la carte du jeu.
 

@@ -2,9 +2,9 @@ import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 import { teleportCost } from '../../src/game/teleport'; import { terrain, DEAD_CIRCLE } from '../../src/game/terrain';
 test('coût de téléportation : prorata de la distance, arrondi au supérieur', () => {
-  const t = { maxCells: 30, maxEnergy: 50 };
-  expect([1, 15, 16, 30].map(d => teleportCost(t, d))).toEqual([2, 25, 27, 50]);
-  expect(teleportCost(t, 0)).toBe(0); expect(teleportCost(t, -5)).toBe(0); expect(teleportCost(null, 10)).toBe(0);
+  const t = { maxCells: 30 };
+  expect([1, 15, 16, 30].map(d => teleportCost(t, 50, d))).toEqual([2, 25, 27, 50]);
+  expect(teleportCost(t, 50, 0)).toBe(0); expect(teleportCost(t, 50, -5)).toBe(0); expect(teleportCost(null, 50, 10)).toBe(0);
 });
 test('le cercle du Monde des Morts : pierre, clairière, anneau d’arbres ouvert ; les autres cartes ne changent pas', () => {
   const { x, y } = DEAD_CIRCLE, k = (dx: number, dy: number, m = 3) => terrain(x + dx, y + dy, m).kind;
@@ -79,28 +79,29 @@ describe.skipIf(!process.env.DATABASE_URL)('Mort, races et téléportation', () 
     await rules({});
   });
 
-  test('téléportation sur la carte : distance, prorata ajouté au coût du sort, destination obligatoire et libre', async () => {
-    await refill(); const id = await spell('Pas', { target: 'single', range: 0, teleport: { maxCells: 30, maxEnergy: 50 } }, 3), o = await at(3, 40, 110, 1); await put(T.a, 3, o.x, o.y);
+  test('téléportation sur la carte : distance, prorata du coût du sort, destination obligatoire et libre', async () => {
+    await refill(); const id = await spell('Pas', { target: 'single', range: 0, teleport: { maxCells: 30 } }, 50), o = await at(3, 40, 110, 1); await put(T.a, 3, o.x, o.y);
     const cast = (teleport?: any) => call('/spells/cast', { characterId: T.a, spellId: id, teleport }, T.atk);
     expect((await cast()).status).toBe(400);
     expect((await cast({ mapId: 3, x: o.x + 31, y: o.y })).status).toBe(409); expect((await cast({ mapId: 1, x: 100, y: 100 })).status).toBe(409);
     await put(T.b, 3, (await at(3, o.x, o.y, 4)).x, (await at(3, o.x, o.y, 4)).y); expect((await cast({ mapId: 3, ...(({ x, y }) => ({ x, y }))(await pos(T.b)) })).status).toBe(409);   // occupée
     expect(await energy()).toBe(1000); expect(await pos(T.a)).toMatchObject({ x: o.x, y: o.y });   // refus : rien n'est payé
     const to = await at(3, o.x, o.y, 16), r = await cast(to); expect(r.status, JSON.stringify(r.j)).toBe(200);
-    expect(await pos(T.a)).toEqual({ m: 3, x: to.x, y: to.y }); expect(await energy()).toBe(1000 - 3 - 27);
+    expect(await pos(T.a)).toEqual({ m: 3, x: to.x, y: to.y }); expect(await energy()).toBe(1000 - 27);
   });
 
-  test('autre monde : près d’une porte (20 cases) ; les deux options : zone élargie, cases en plus payées au prorata', async () => {
+  test('autre monde : près d’une porte (20 cases) ; les deux options : seule l’énergie du monde jusqu’à 20 cases, puis les cases en plus au prorata', async () => {
     const { rows: ds } = await pool.query("SELECT p.coord_x x, p.coord_y y FROM buildings b JOIN positions p ON p.building_id=b.id WHERE b.kind='door' AND b.visible AND NOT b.is_type AND p.map_id=1"); expect(ds.length).toBeGreaterThan(0);
     const near = (c: any) => Math.min(...ds.map((d: any) => Math.max(Math.abs(d.x - c.x), Math.abs(d.y - c.y)))), pick = async (n: number) => { for (const d of ds) try { return await at(1, d.x, d.y, n, c => near(c) === n); } catch { /* porte suivante */ } throw new Error('aucune case'); };
     const c20 = await pick(20), c26 = await pick(26), o = await at(3, 40, 110, 1), back = () => put(T.a, 3, o.x, o.y);
-    const world = await spell('Voile', { target: 'single', range: 0, worldTeleport: { maps: [1], energy: 80 } }), both = await spell('Voile long', { target: 'single', range: 0, teleport: { maxCells: 10, maxEnergy: 25 }, worldTeleport: { maps: [1], energy: 80 } });
+    const world = await spell('Voile', { target: 'single', range: 0, worldTeleport: { maps: [1] } }, 80), both = await spell('Voile long', { target: 'single', range: 0, teleport: { maxCells: 10 }, worldTeleport: { maps: [1], energy: 60 } }, 25);
     const cast = (id: number, teleport: any) => call('/spells/cast', { characterId: T.a, spellId: id, teleport }, T.atk);
     const info = (await call(`/spells/${T.a}/teleport/${both}`, undefined, T.atk)).j; await back();
-    expect(info).toMatchObject({ energy: 80, doorRadius: 20, teleport: { maxCells: 10, maxEnergy: 25 } }); 
+    expect(info).toMatchObject({ energyCost: 25, worldEnergy: 60, doorRadius: 20, teleport: { maxCells: 10 } });
     await refill(); expect((await cast(world, { mapId: 3, x: o.x + 1, y: o.y })).status).toBe(409); expect((await cast(world, { mapId: 2, x: 150, y: 150 })).status).toBe(409); expect((await cast(world, c26)).status).toBe(409);
     expect((await cast(world, c20)).status).toBe(200); expect((await pos(T.a)).m).toBe(1); expect(await energy()).toBe(920);
-    await back(); await refill(); expect((await cast(both, c26)).status).toBe(200); expect(await energy()).toBe(1000 - 80 - 15);   // 6 cases de plus : 25 × 6 / 10
+    await back(); await refill(); expect((await cast(both, c20)).status).toBe(200); expect(await energy()).toBe(1000 - 60);   // zone habituelle : le monde seul
+    await back(); await refill(); expect((await cast(both, c26)).status).toBe(200); expect(await energy()).toBe(1000 - 60 - 15);   // 6 cases de plus : 25 × 6 / 10
     expect((await call(`/spells/${T.a}/teleport/${both}`, undefined, T.atk)).j.worlds).toEqual([]);   // déjà dans ce monde
     await back(); const w = (await call(`/spells/${T.a}/teleport/${both}`, undefined, T.atk)).j.worlds; expect(w).toHaveLength(1); expect(w[0].doors).toHaveLength(ds.length);
   });
