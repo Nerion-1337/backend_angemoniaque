@@ -2,7 +2,7 @@
 title: Email vérifié à l'inscription, mot de passe oublié, fermeture des sessions
 slug: email-verification
 status: done
-updated: 2026-12-16
+updated: 2026-12-24
 files:
   - src/routes/auth.ts
   - src/lib/mail.ts
@@ -27,6 +27,7 @@ Un compte à mot de passe prouve la possession de son email avant de se connecte
 - /auth/reset : mot de passe fort exigé AVANT de consommer le lien ; email marqué vérifié ; revokeSessions : clé Redis revoked:<compte> (72 h), le middleware refuse tout jeton émis avant (exp − 72 h < instant de révocation).
 - Comptes Google (création, liaison par email) : email_verified_at posé (Google l'a vérifié).
 - lib/mail : SMTP_HOST/PORT/USER/PASS, MAIL_FROM ; port 465 = TLS direct, sinon STARTTLS exigé ; sans SMTP_HOST, message écrit dans les journaux et gardé dans outbox (tests).
+- (2026-12-24) Envoi : même code SMTP en dev et en prod (lib/mail.smtpOptions) ; dev et copie de test du serveur → Mailpit (SMTP_TLS=off, refusé quand NODE_ENV=production, où TLS est obligatoire) ; sous Vitest rien n'est jamais envoyé (outbox).
 
 ## Pitfalls
 - Redis absent : la révocation est sans effet (jetons valides jusqu'à leur expiration).
