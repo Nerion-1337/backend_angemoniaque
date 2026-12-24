@@ -1,6 +1,6 @@
 import { scryptSync, randomBytes, timingSafeEqual, createHash } from 'node:crypto'; import { sign, verify } from 'hono/jwt'; import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { def, router, z } from '../lib/route.js'; import { pool, fail } from '../lib/db.js'; import { signToken } from '../middleware/auth.js'; import { env } from '../config/env.js';
-import { passwordProblems, issueChallenge, verifyPow, botCheck, rateOn, hit, peek } from '../lib/security.js'; import { sendMail } from '../lib/mail.js'; import { pub } from '../realtime/ws.js';
+import { passwordProblems, issueChallenge, verifyPow, botCheck, rateOn, hit, peek } from '../lib/security.js'; import { sendMail } from '../lib/mail.js'; import { recordLogin } from '../lib/logins.js'; import { pub } from '../realtime/ws.js';
 /**
  * Comptes : inscription, connexion, session.
  *  - Inscription : mot de passe fort (lib/security.passwordProblems), champ piège `website` vide, preuve de travail anti-robot
@@ -63,7 +63,8 @@ def(authRoutes, 'post', '/auth/register', Reg, async (c, b) => {
   if (!rows[0]) fail(409, 'Cet email est déjà utilisé');
   if (verifyOn()) { await mailLink({ id: rows[0].id, email }, 'verify'); return { verify: true, email }; }   // connexion après le lien
   await adminCookie(c, rows[0]);
-  return { token: await signToken(rows[0].id, rows[0].role), admin: rows[0].role === 'admin', role: rows[0].role };   // connexion automatique après inscription
+  const token = await signToken(rows[0].id, rows[0].role); await recordLogin(c, rows[0].id);
+  return { token, admin: rows[0].role === 'admin', role: rows[0].role };   // connexion automatique après inscription
 });
 def(authRoutes, 'post', '/auth/login', Log, async (c, b) => {
   const email = b.email.trim().toLowerCase(), key = `loginfail:${email}`;
@@ -73,15 +74,17 @@ def(authRoutes, 'post', '/auth/login', Log, async (c, b) => {
   if (!check(b.password, a?.password_hash ?? DUMMY) || !a) { await hit(key, 900); fail(401, 'Email ou mot de passe incorrect'); }
   if (verifyOn() && !a.email_verified_at) fail(403, 'Email non vérifié : ouvrez le lien reçu par email à l’inscription (ou demandez-en un nouveau)');
   const role = a.role ?? (a.is_admin ? 'admin' : 'player');
+  const token = await signToken(a.id, role); await recordLogin(c, a.id);
   await adminCookie(c, { id: a.id, role });
-  return { token: await signToken(a.id, role), admin: role === 'admin', role };
+  return { token, admin: role === 'admin', role };
 });
 const Email = z.object({ email: z.string().email('adresse email invalide').max(120) }), Tok = z.string().min(20).max(100);
 /** Lien de vérification ouvert : email vérifié, connexion directe. */
 def(authRoutes, 'post', '/auth/verify', z.object({ token: Tok }), async (c, b) => {
   const k = await linkAccount(b.token, 'verify'); await useLink(b.token);
   const { rows: [a] } = await pool.query('UPDATE accounts SET email_verified_at=COALESCE(email_verified_at, now()) WHERE id=$1 RETURNING id, role', [k.account_id]);
-  await adminCookie(c, a); return { token: await signToken(a.id, a.role), admin: a.role === 'admin', role: a.role, email: k.email };
+  const token = await signToken(a.id, a.role); await recordLogin(c, a.id);
+  await adminCookie(c, a); return { token, admin: a.role === 'admin', role: a.role, email: k.email };
 });
 /** Renvoi du lien de vérification. Réponse identique que le compte existe ou non (on ne révèle pas les inscrits). */
 def(authRoutes, 'post', '/auth/verify/resend', Email, async (_c, b) => {
@@ -107,6 +110,7 @@ def(authRoutes, 'post', '/auth/reset', z.object({ token: Tok, password: z.string
 });
 def(authRoutes, 'get', '/auth/me', null, async c => {
   const { rows: [a] } = await pool.query('SELECT id,email,role,password_hash IS NOT NULL has_password, google_sub IS NOT NULL google, tutorial_done_at IS NULL tutorial FROM accounts WHERE id=$1', [c.get('acc').sub]); if (!a) fail(401, 'Compte inconnu');
+  await recordLogin(c, a.id);   // reprise de session : IP et navigateur du jour (admin › Comptes)
   await adminCookie(c, a);   // session restaurée : cookie des fichiers admin renouvelé (ou retiré si le compte n'est plus admin)
   return { id: a.id, email: a.email, role: a.role, admin: a.role === 'admin', hasPassword: a.has_password, google: a.google, tutorial: a.tutorial };
 });
