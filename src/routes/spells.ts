@@ -17,6 +17,7 @@ const CASTABLE = `SELECT s.*, src.source FROM spells s JOIN (
     UNION SELECT ss.spell_id, 'capacité : ' || sm.name FROM summon_spells ss JOIN summons sm ON sm.id=ss.summon_id
       JOIN characters ch ON sm.id = COALESCE(ch.controlled_summon_id, ch.riding_summon_id) WHERE ss.mode='active' AND ch.id=$1
   ) src ON src.spell_id=s.id`;
+import { teleportInfo, planTeleport, doTeleport } from '../game/teleport.js'; import { raceBlock } from '../game/racePvp.js';
 import { cellTaken, isAirLoco, setAirborne } from '../game/layers.js';
 export const spells = router();
 def(spells, 'get', '/spells/{characterId}', null, c => tx(async db => { const me = await ownChar(db, c, P(c, 'characterId'));
@@ -36,7 +37,8 @@ async function useCooldown(db: any, me: any, sp: any) {
  * Lancer un sort (moteur v2, migration 63) : délai de relance, conditions (prix du lanceur), énergie (et énergie divine), puis effets
  * sur la case visée (portée ; portée 0 = soi-même), camp selon les alliés de la race du lanceur ; invocation sur la case choisie.
  */
-def(spells, 'post', '/spells/cast', z.object({ characterId: z.number(), spellId: z.number(), x: z.number().int().optional(), y: z.number().int().optional(), ride: z.boolean().optional() }), (c, b) => tx(async db => {
+def(spells, 'post', '/spells/cast', z.object({ characterId: z.number(), spellId: z.number(), x: z.number().int().optional(), y: z.number().int().optional(), ride: z.boolean().optional(),
+  teleport: z.object({ mapId: z.number().int(), x: z.number().int(), y: z.number().int() }).optional() }), (c, b) => tx(async db => {
   const me = await ownChar(db, c, b.characterId), a = await actor(db, me);
   const { rows: [sp] } = await db.query(`${CASTABLE} WHERE s.id=$2 ORDER BY (src.source LIKE 'capacité%') DESC LIMIT 1`, [me.id, b.spellId]); if (!sp) fail(404, 'Sort inconnu');
   await useCooldown(db, me, sp);   // annulé avec la transaction si le sort échoue
@@ -62,7 +64,7 @@ def(spells, 'post', '/spells/cast', z.object({ characterId: z.number(), spellId:
     targets = pickTargets(e, me, center, all, a.sm?.id, (await allyCfgs(db))[me.race]);
     if (isHarmful(e)) {   // personnages protégés par le bâtiment qu'ils occupent ; zones de paix des structures
       const { modeBlock, actorEnt } = await import('../game/attackModes.js'), mine = await modeBlock(db, actorEnt(me, a), null, 'spell'); if (mine && targets.some(t => !(t.kind === 'character' && t.id === me.id))) fail(403, mine);   // lanceur : sorts offensifs permis ?
-      const ok = [], why: string[] = []; for (const t of targets) { const no = t.kind === 'character' && t.id === me.id ? null : await modeBlock(db, null, t, 'spell'); if (no) why.push(no); else ok.push(t); }
+      const ok = [], why: string[] = []; for (const t of targets) { const no = t.kind === 'character' && t.id === me.id ? null : await modeBlock(db, null, t, 'spell') ?? await raceBlock(db, a.mp.map_id, me, t); if (no) why.push(no); else ok.push(t); }
       if (targets.length && !ok.length) fail(403, why[0] ?? 'Cible protégée contre les sorts');
       const pz = await zoneAt(db, 'peace_radius', a.mp.map_id, a.mp.coord_x, a.mp.coord_y); if (pz) fail(403, peaceMsg('vous êtes', pz));
       targets = []; for (const t of ok) if ((t.kind === 'character' && t.id === me.id) || !(await zoneAt(db, 'peace_radius', a.mp.map_id, t.pos.coord_x, t.pos.coord_y, t.kind === 'building' ? t.id : 0))) targets.push(t);
@@ -70,9 +72,11 @@ def(spells, 'post', '/spells/cast', z.object({ characterId: z.number(), spellId:
     }
     if (!targets.length && !e.summon && !shieldBs.length) fail(409, 'Aucune cible valable');   // bouclier : une structure alliée suffit
   }
+  // Téléportation (migration 98) : destination vérifiée avant tout paiement ; son coût s'ajoute à celui du sort.
+  const tp = e.teleport || e.worldTeleport ? b.teleport ?? fail(400, 'Choisissez sur la carte où vous téléporter') : null, tpCost = tp ? await planTeleport(db, a, e, tp) : 0;
   const paid = await payCond(db, me, sp.conditions, `spell:${sp.id}`, sp.name);   // conditions : prix du lanceur (ressources, objets, PV, caractéristiques)
   await spendDivine(db, me, sp.divine_energy_cost ?? 0, a, payer);   // énergie divine : payée comme l'énergie (créature contrôlée : elle)
-  await spend(db, me, a, sp.energy_cost, payer);
+  await spend(db, me, a, (sp.energy_cost ?? 0) + tpCost, payer);
   const results: any[] = [];
   // Esquive (2026-12-04) : un sort offensif suit l'équation d'agilité contre un personnage, un monstre ou une invocation ; une structure n'esquive pas.
   const casterAgi = isHarmful(e) ? (await (await import('./combat.js')).attacker(db, me, a)).agility : 0;
@@ -85,16 +89,23 @@ def(spells, 'post', '/spells/cast', z.object({ characterId: z.number(), spellId:
   for (const bd of shieldBs) { await (await import('../game/shields.js')).putShield(db, 'building', bd.id, sp.id, e.shield!.max, e.shield!.regen, e.durationH); results.push({ target: bd.name, effect: `bouclier ${e.shield!.max}${e.shield!.regen ? ` (+${e.shield!.regen}/h)` : ''}` }); }
   const made: { summonId?: number } = {};
   if (e.summon) results.push({ target: me.pseudo, effect: await castSummon(db, me, a.mp, { ...e.summon, durationH: e.durationH }, sp.id, !!b.ride && !a.sm, affectsTargets(e) ? undefined : { x: b.x, y: b.y }, e.range, made) });
+  if (tp) { await doTeleport(db, me, a, tp); results.push({ target: a.sm?.name ?? me.pseudo, effect: `se téléporte en (${tp.x}, ${tp.y})${tpCost ? ` (−${tpCost} énergie)` : ''}` }); }
   await (await import('../game/upkeep.js')).startUpkeep(db, me.id, sp, e.durationH ?? 0, made.summonId ?? null);   // entretien par heure (migration 79)
-  if (!affectsTargets(e) && !e.summon) results.push({ target: me.pseudo, effect: 'aucun effet' });
+  if (!affectsTargets(e) && !e.summon && !tp) results.push({ target: me.pseudo, effect: 'aucun effet' });
   // XP du sort (spells.xp_use) : une fois par lancer, pondérée par l'écart de rang avec la première cible autre que soi.
   const xpT = targets.find(t => !(t.kind === 'character' && t.id === me.id));   // lancé par une invocation qui gagne de l'XP : l'XP est la sienne (migration 80)
   const xp = a.sm && await summonEarns(db, a.sm) ? await gainSummonXp(db, a.sm, sp.xp_use ?? 0, xpT) : await gainXp(db, me.id, sp.xp_use ?? 0, xpT);
   await log(db, me.id, `${sp.name} : ${results.map(x => `${x.target} ${x.effect}`).join(' ; ')}${paid ? ` (prix : ${paid})` : ''}`.slice(0, 300));
   for (const t of targets) broadcast(a.mp.map_id, combatEvent(t.id, false));
   if (e.summon || !targets.length) broadcast(a.mp.map_id, { type: 'spell' });
+  if (tp) { broadcast(a.mp.map_id, tp.mapId === a.mp.map_id ? { type: 'moved' } : { type: 'left', characterId: me.id }); if (tp.mapId !== a.mp.map_id) broadcast(tp.mapId, { type: 'moved' }); }
   return { ok: true, results, xp, paid: paid || undefined };
 }));
+/** Carte de téléportation d'un sort : départ, distance et énergie, mondes accessibles et leurs portes. */
+def(spells, 'get', '/spells/{characterId}/teleport/{spellId}', null, c => tx(async db => { const me = await ownChar(db, c, P(c, 'characterId'));
+  const { rows: [sp] } = await db.query(`${CASTABLE} WHERE s.id=$2 LIMIT 1`, [me.id, P(c, 'spellId')]); if (!sp) fail(404, 'Sort inconnu');
+  const e = Effects.parse(sp.effects ?? {}); if (!e.teleport && !e.worldTeleport) fail(409, 'Ce sort ne téléporte pas');
+  return { name: sp.name, baseEnergy: sp.energy_cost ?? 0, ...(await teleportInfo(db, await actor(db, me), e)) }; }));
 def(spells, 'get', '/summons/{characterId}', null, c => tx(async db => { const me = await ownChar(db, c, P(c, 'characterId'));
   return (await db.query(`SELECT s.*, p.coord_x x, p.coord_y y, (s.id=$2) controlled, (s.id=$3) ridden, (s.recalled_at IS NOT NULL) reserve, COALESCE(t.mountable, false) mountable
     FROM summons s LEFT JOIN positions p ON p.summon_id=s.id LEFT JOIN monsters t ON t.id=s.monster_id WHERE s.owner_id=$1 ORDER BY s.id`, [me.id, me.controlled_summon_id ?? -1, me.riding_summon_id ?? -1])).rows; }));

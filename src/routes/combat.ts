@@ -4,7 +4,7 @@ import { tx, ownChar, fail, log, dist, trimLog } from '../lib/db.js';
 import { actor, travel, spend } from '../game/movement.js';
 import { gearStats } from '../game/stats.js';
 import { loadTarget, targetAt, applyDamage, raceDmg, structAttackedXp } from '../game/combatlib.js';
-import { hitChanceOn, rng } from '../game/rules.js'; import { checkPeace } from '../game/gates.js';
+import { raceBlock } from '../game/racePvp.js'; import { hitChanceOn, rng } from '../game/rules.js'; import { checkPeace } from '../game/gates.js';
 import { applyArmor } from '../game/rules.js'; import { noteThreat } from '../game/monsterAi.js';
 import { broadcast } from '../realtime/ws.js';
 import { combatEvent } from '../lib/events.js'; import { triggerItemSpells } from '../game/spellSummon.js'; import { gainXp, weaponXp, hitXp, rankCombat, summonHitXp } from '../game/xp.js'; import { attackRange, dist3, groundReach, powerAt, powered, actorElevation, targetElevation, weaponReach } from '../game/reach.js';
@@ -32,7 +32,7 @@ def(combat, 'get', '/combat/preview/{characterId}/{x}/{y}', null, c => tx(async 
   const ch = await ownChar(db, c, P(c, 'characterId')), a = await actor(db, ch), t = await targetAt(db, a.mp.map_id, P(c, 'x'), P(c, 'y'), c.req.query('air') == null ? undefined : c.req.query('air') === '1'); if (!t) return { hitChance: null };
   const at = await attacker(db, ch, a), r = await reachOf(db, ch, a, t, t.pos);
   // Portée : distance réelle (Pythagore), portée d'attaque, cible atteignable (sinon trop haute), puissance à cette distance.
-  const blocked = await modeBlock(db, actorEnt(ch, a), t, r.w.ranged ? 'ranged' : 'melee');   // modes d'attaque des structures / monstres (les deux sens)
+  const blocked = await modeBlock(db, actorEnt(ch, a), t, r.w.ranged ? 'ranged' : 'melee') ?? await raceBlock(db, a.mp.map_id, ch, t);   // races qui ne s'attaquent pas ici ; modes d'attaque des structures / monstres (les deux sens)
   return { blocked, hitChance: hitChanceOn(at.agility, t), dodge: 100 - hitChanceOn(at.agility, t),
     range: r.range, distance: Math.round(r.d * 100) / 100, height: r.dh, reachable: r.maxGround >= 1, inRange: r.d <= r.range, power: Math.round(powerAt(Math.min(r.d, r.range), r.range, r.w.fullAt, r.w.start, r.w.end)) };
 }));
@@ -45,6 +45,7 @@ def(combat, 'post', '/combat/attack', z.object({ characterId: z.number(), target
     if (t.row.invulnerable) fail(403, `${t.name} est invulnérable`);
     if (t.row.owner_id === me.id) fail(400, 'Vous ne pouvez pas attaquer votre propre structure');
   }
+  const noRace = await raceBlock(db, a.mp.map_id, me, t); if (noRace) fail(403, noRace);
   await checkPeace(db, a.mp.map_id, { x: a.mp.coord_x, y: a.mp.coord_y }, { x: tp.coord_x, y: tp.coord_y }, t.kind === 'building' ? t.id : 0);   // zones de paix des structures : toute attaque, monstres compris
   const cost = await attackCost(db, me, a), at = await attacker(db, me, a);
   let rg = await reachOf(db, me, a, t, tp);

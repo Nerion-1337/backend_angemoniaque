@@ -18,6 +18,13 @@ export async function evolutions(db: any, ch: any) {
   }
   return out;
 }
+/** Mort d'un personnage (migration 98) : lieu et race gardés pour les conditions « mort » ; prévient le joueur si ce lieu compte pour une race. */
+export async function noteDeath(db: any, ch: any, pos: { map_id: number; coord_x: number; coord_y: number }) {
+  await db.query('INSERT INTO character_deaths(character_id, race, map_id, coord_x, coord_y) VALUES ($1,$2,$3,$4,$5)', [ch.id, ch.race, pos.map_id, pos.coord_x, pos.coord_y]);
+  const here = (d: any) => d && d.mapId === pos.map_id && (d.x == null || Math.max(Math.abs(d.x - pos.coord_x), Math.abs(d.y - pos.coord_y)) <= d.radius);
+  for (const r of (await db.query('SELECT * FROM races WHERE active AND key<>$1 ORDER BY id', [ch.race])).rows)
+    if (forRace(accessGroups(r), ch.race).some(g => here(g.death))) await log(db, ch.id, `Quelque chose de vous est resté là où vous êtes mort : transformation en ${r.name} (écran des personnages)`);
+}
 /** Transformation : 1re combinaison remplie (consommée si prévu) ; nouvelle race, 1er rang de la race (caractéristiques ajustées), apparition dans sa zone. */
 export async function evolve(db: any, ch: any, race: string) {
   const { rows: [r] } = await db.query('SELECT * FROM races WHERE key=$1 AND active', [race]);
@@ -29,6 +36,7 @@ export async function evolve(db: any, ch: any, race: string) {
   // avatar et apparence choisis (articles de l'ancienne race) remis à zéro : ceux par défaut de la nouvelle race s'appliquent (2026-12-10)
   await db.query('UPDATE characters SET race=$2, avatar_id=NULL, portrait=NULL, look=NULL WHERE id=$1', [ch.id, race]);
   await applySpec(db, ch.id, s.id);
+  await db.query('DELETE FROM character_deaths WHERE character_id=$1', [ch.id]);   // une mort ne sert qu'à une transformation
   const z = await spawnZone(db, race), c = await freeCell(db, z.m, z.x, z.y, z.r);
   await db.query('UPDATE positions SET map_id=$2, coord_x=$3, coord_y=$4 WHERE character_id=$1', [ch.id, z.m, c.x, c.y]);
   await log(db, ch.id, `Devient ${r.name}`);

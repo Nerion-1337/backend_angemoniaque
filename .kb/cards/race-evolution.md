@@ -2,7 +2,7 @@
 title: Races : création (sélectionnable), transformation sous conditions, couleur ; suppression de personnage ; admin promu à la connexion
 slug: race-evolution
 status: done
-updated: 2026-12-12
+updated: 2026-12-24
 files:
   - src/game/raceEvolution.ts
   - src/game/activation.ts
@@ -23,6 +23,7 @@ Une race peut être réservée à l'évolution ; un personnage y accède en remp
 ## Business rules
 - Création : race `selectable = false` refusée (403) sauf admin ; listée « Accessible par évolution seulement ».
 - Conditions (moteur `activation.ts`, groupes au choix) : objets, objets divins, sort, ressources, or, rang min / rangs, + `races` (race actuelle parmi) et `minXp` (XP TOTALE). `consume` retire objets/ressources/or.
+- (98) Condition `death` (être mort en un lieu dans sa race actuelle) : voir `death-teleport`. Une transformation efface les morts gardées.
 - Sans groupe : pas de transformation vers la race (défaut).
 - Une option dont `races` est renseigné SANS la race actuelle n'est ni proposée ni utilisable ; race sans option restante → absente de /evolutions (le bouton « Transformation » disparaît) et 403 à /evolve.
 - Couleur : `#rrggbb` (400 sinon), publique via GET /ranking/races (key, name, color des races actives).

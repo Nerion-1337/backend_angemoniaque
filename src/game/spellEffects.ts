@@ -62,7 +62,11 @@ const Base = z.object({
   /** Invocation : monstre (instance de combat ; montable : on peut monter dessus), objet (`qty` exemplaires), bâtiment (réglages de son type). */
   summon: z.object({ kind: z.enum(['monster', 'item', 'building']), refId: z.number().int(), qty: z.number().int().min(1).max(99).default(1) }).nullable().optional(),
   /** Bouclier (migration 66) : énergie max encaissée à la place de la cible, régénération par heure ; disparaît à la fin de la durée. */
-  shield: z.object({ max: z.number().int().min(1).max(1e6), regen: z.number().int().min(0).max(1e6).default(0) }).nullable().optional()
+  shield: z.object({ max: z.number().int().min(1).max(1e6), regen: z.number().int().min(0).max(1e6).default(0) }).nullable().optional(),
+  /** Téléportation sur la carte (migration 98, game/teleport.ts) : distance maximale, énergie à cette distance (prorata arrondi au supérieur). */
+  teleport: z.object({ maxCells: z.number().int().min(1).max(300), maxEnergy: z.number().int().min(0).max(1e6) }).nullable().optional(),
+  /** Téléportation vers un autre monde, près d'une porte : mondes permis, énergie. */
+  worldTeleport: z.object({ maps: z.array(z.number().int()).min(1).max(20), energy: z.number().int().min(0).max(1e6) }).nullable().optional()
 });
 export const Effects = z.preprocess(normalizeFx, Base);
 export type EffectsT = z.infer<typeof Base>;
