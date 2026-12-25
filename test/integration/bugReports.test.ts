@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll } from 'vitest';
 // Migration 55 : signalements de bug (images vérifiées sur les octets, 3 max, 2 Mo max), historique, « vu », fil joueur ↔ équipe.
 describe.skipIf(!process.env.DATABASE_URL)('Signalements de bug', () => {

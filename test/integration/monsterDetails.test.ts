@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll } from 'vitest';
 // Étape 2 phase 3b (parcours complet admin) : catalogue de sorts, capacités actives/passives,
 // parties équipables, équipement, placement spontané avec drops + déplacement + retrait.

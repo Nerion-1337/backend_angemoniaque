@@ -27,12 +27,34 @@ export async function targetRank(db: any, t: { kind: string; id: number; row: an
 }
 export type XpTarget = { kind: string; id: number; row: any } | null | undefined;
 /** Crédite `base` XP (pondérée par l'écart de rang face à `target`) ; renvoie l'XP réellement gagnée. */
-export async function gainXp(db: any, charId: number, base: number, target?: XpTarget) {
+/** XP après pondération par l'écart de rang (rang de la cible − rang du personnage `charId`). */
+export async function rankedXp(db: any, charId: number, base: number, target?: XpTarget) {
   if (!(base > 0)) return 0;
   const pct = target ? rankPercent(await rankTable(), (await targetRank(db, target)) - (await charRank(db, charId))) : 100;
-  const xp = Math.round(base * pct / 100);
+  return Math.round(base * pct / 100);
+}
+export async function gainXp(db: any, charId: number, base: number, target?: XpTarget) {
+  const xp = await rankedXp(db, charId, base, target);
   if (xp > 0) await db.query('UPDATE characters SET xp=xp+$2 WHERE id=$1', [charId, xp]);
   return xp;
+}
+/** Le type de cette invocation gagne-t-il de l'XP (migration 80) ? */
+export const summonEarns = async (db: any, sm: { monster_id?: number | null }) =>
+  !!sm.monster_id && !!(await db.query('SELECT xp_enabled FROM monsters WHERE id=$1', [sm.monster_id])).rows[0]?.xp_enabled;
+/** XP d'une invocation (migration 80) : seulement si son type en gagne ; pondérée par l'écart de rang de son maître avec la cible. */
+export async function gainSummonXp(db: any, sm: { id: number; owner_id: number; monster_id?: number | null }, base: number, target?: XpTarget) {
+  if (!(base > 0) || !(await summonEarns(db, sm))) return 0;
+  const xp = await rankedXp(db, sm.owner_id, base, target);
+  if (xp > 0) await db.query('UPDATE summons SET xp=xp+$2 WHERE id=$1', [sm.id, xp]);
+  return xp;
+}
+/** Coup porté par une invocation qui gagne de l'XP : armes portées (xp_use), sinon mains nues (xp_unarmed du type) ; plus l'XP du coup
+ *  (monstre, structure, joueur : comme pour un personnage, rang de son maître). */
+export async function summonHitXp(db: any, sm: any, t: { kind: string; id: number; row: any }) {
+  if (!(await summonEarns(db, sm))) return 0;
+  const { rows: [w] } = await db.query("SELECT count(*)::int n, COALESCE(sum(i.xp_use),0)::int xp FROM summon_items si JOIN items i ON i.id=si.item_id WHERE si.summon_id=$1 AND si.slot IN ('weapon_main','weapon_off')", [sm.id]);
+  const gear = w.n ? w.xp : Number((await db.query('SELECT xp_unarmed FROM monsters WHERE id=$1', [sm.monster_id])).rows[0]?.xp_unarmed ?? 0);
+  return await gainSummonXp(db, sm, gear, t) + await gainSummonXp(db, sm, await hitXp(db, sm.owner_id, t), t);
 }
 /** XP des objets « utilisés » à l'attaque : armes équipées (main principale et seconde main). */
 export async function weaponXp(db: any, charId: number): Promise<number> {

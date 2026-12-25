@@ -53,7 +53,7 @@ def(itemRoutes, 'get', '/admin/content/items', null, async c => {
      WHEN 'legendaire' THEN 'legendaire' WHEN 'légendaire' THEN 'legendaire' WHEN 'legendary' THEN 'legendaire'
      WHEN 'divin' THEN 'divin'
      ELSE COALESCE(lower(i.rarity), 'commun') END`;
-  const where: string[] = [], args: any[] = [];
+  const where: string[] = ['i.level_of IS NULL'], args: any[] = [];   // niveaux (migration 81) : dans les onglets de l'objet
   if (q) { where.push(`i.name ILIKE $${args.push(`%${q}%`)}`); }
   if (rarity) { where.push(`(${rarNorm})=$${args.push(rarity)}`); }
   if (slot === 'none') { where.push("(i.slot IS NULL OR i.slot='')"); }

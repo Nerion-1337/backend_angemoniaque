@@ -16,9 +16,13 @@ export const Group = z.object({
   /** Migration 54 (accès aux races) : être de l'une de ces races ; XP totale accumulée minimale. */
   races: z.array(z.string().max(40)).max(20).default([]),
   minXp: z.number().int().min(0).max(1e12).default(0),
+  /** Migration 98 (accès aux races) : être mort, dans sa race actuelle, sur cette carte ; x / y : à `radius` cases au plus de ce point (null = n'importe où). */
+  death: z.object({ mapId: z.number().int(), x: z.number().int().min(0).nullable().default(null), y: z.number().int().min(0).nullable().default(null), radius: z.number().int().min(0).max(50).default(0) }).nullable().default(null),
   consume: z.boolean().default(false)
 });
 export const Activation = z.object({ groups: z.array(Group).max(10).default([]) }).strict();
+/** Noms des mondes (miroir de front/src/lib/worlds.js). */
+export const WORLD: Record<number, string> = { 1: 'Monde des Hommes', 2: 'Monde des Anges et des Démons', 3: 'Monde des Morts' };
 export type GroupT = z.infer<typeof Group>;
 export const hasActivation = (b: any) => (b?.activation?.groups ?? []).length > 0;
 /** Références d'une configuration (admin) : objets, sorts, rangs, familles, ressources existants (404 sinon). */
@@ -30,6 +34,11 @@ export async function checkActivation(db: any, a: z.infer<typeof Activation>) {
     if (g.divine?.family && !(await db.query('SELECT 1 FROM divine_families WHERE key=$1', [g.divine.family])).rowCount) fail(404, `Famille divine inconnue : ${g.divine.family}`);
     for (const k of Object.keys(g.resources)) if (!resourceExists(k)) fail(404, `Ressource inconnue : ${k}`);
     for (const r of g.races) if (!(await db.query('SELECT 1 FROM races WHERE key=$1', [r])).rowCount) fail(404, `Race inconnue : ${r}`);
+    if (g.death) {
+      const { rows: [m] } = await db.query('SELECT width w, height h FROM maps WHERE id=$1', [g.death.mapId]); if (!m) fail(404, `Carte inconnue : ${g.death.mapId}`);
+      const { x, y } = g.death; if ((x == null) !== (y == null)) fail(400, 'Lieu de la mort : renseignez X et Y, ou aucun des deux');
+      if (x != null && (x >= m.w || y! >= m.h)) fail(400, `Lieu de la mort hors de la carte (${m.w} × ${m.h})`);
+    }
   }
 }
 /** Ce qui manque au personnage pour un groupe (vide = rempli). */
@@ -51,6 +60,8 @@ export async function groupMissing(db: any, ch: any, g: GroupT, equipped = false
   if (g.races.length && !g.races.includes(ch.race)) {
     const { rows } = await db.query('SELECT name FROM races WHERE key=ANY($1)', [g.races]); out.push(`être ${rows.map((r: any) => r.name).join(' ou ')}`);
   }
+  if (g.death && !(await db.query(`SELECT 1 FROM character_deaths WHERE character_id=$1 AND race=$2 AND map_id=$3 AND ($4::int IS NULL OR GREATEST(abs(coord_x-$4), abs(coord_y-$5)) <= $6) LIMIT 1`,
+    [ch.id, ch.race, g.death.mapId, g.death.x, g.death.y, g.death.radius])).rowCount) out.push(`mourir dans le ${WORLD[g.death.mapId] ?? `monde ${g.death.mapId}`}${g.death.x != null ? ', en un lieu précis' : ''}`);   // le lieu n'est jamais donné au joueur
   if (g.minXp && Number(ch.xp_total ?? 0) < g.minXp) out.push(`${g.minXp} XP au total`);
   if (g.minRank || g.ranks.length) {
     const { rows: [s] } = await db.query('SELECT current_rank FROM specializations WHERE id=$1', [ch.specialization_id]);

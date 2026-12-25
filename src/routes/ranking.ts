@@ -31,7 +31,7 @@ def(ranking, 'get', '/ranking', null, c => tx(async db => {
   page = Math.min(page, pages);
   const { rows } = await db.query(`SELECT * FROM (${ALL}) x ${f.where} ORDER BY pos LIMIT $${n + 1} OFFSET $${n + 2}`, [...f.v, size, (page - 1) * size]);
   const filters = {
-    races: (await db.query(`SELECT DISTINCT c.race key, rc.name ${BASE} ORDER BY 2`)).rows,
+    races: (await db.query('SELECT key, name, color FROM races WHERE active ORDER BY id')).rows,   // toutes les races actives (une race ajoutée en admin y apparaît)
     ranks: (await db.query(`SELECT s.current_rank rank, string_agg(DISTINCT s.name, ' / ' ORDER BY s.name) names ${BASE} GROUP BY 1 ORDER BY 1`)).rows,
     guilds: (await db.query(`SELECT DISTINCT g.name ${BASE} AND g.name IS NOT NULL ORDER BY 1`)).rows.map((r: any) => r.name),
   };

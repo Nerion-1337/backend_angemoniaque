@@ -1,11 +1,11 @@
 import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, fail, log } from '../lib/db.js';
 export const guilds = router();
 // forum (migration 69) : créer des catégories, créer des sujets, régler les droits voir / écrire à la création — trois droits distincts
-const PERMS = ['accept_applicants', 'send_invites', 'create_categories', 'create_topics', 'set_rights', 'assign_ranks'] as const;
+const PERMS = ['accept_applicants', 'send_invites', 'create_categories', 'create_topics', 'set_rights', 'assign_ranks', 'manage_crest'] as const;   // manage_crest (migration 71) : choisir / acheter le blason
 const ALL = Object.fromEntries(PERMS.map(p => [p, true])), DEFAULT_RANKS = [['Chef', true, ALL], ['Officier', false, ALL], ['Membre', false, { create_topics: true }]] as const;   // Membre : crée des sujets, pas de catégories ni de droits
 const words = (t: string) => (t.trim() === '' ? 0 : t.trim().split(/\s+/).length);
 /** Membre de guilde avec son rang : le Chef a tous les droits. */
-async function member(db: any, c: any, cid: number) {
+export async function member(db: any, c: any, cid: number) {
   const me = await ownChar(db, c, cid); if (!me.guild_id) fail(403, 'Vous n’êtes dans aucune guilde');
   const { rows: [rk] } = await db.query('SELECT * FROM guild_ranks WHERE id=$1', [me.guild_rank_id]);
   return { me, rank: rk, leader: !!rk?.is_leader, can: (p: string) => !!rk?.is_leader || !!rk?.permissions?.[p] };
@@ -30,7 +30,7 @@ def(guilds, 'post', '/guilds', z.object({ characterId: z.number(), name: z.strin
   let chef = 0; for (const [n, lead, perms] of DEFAULT_RANKS) { const { rows: [r] } = await db.query('INSERT INTO guild_ranks(guild_id,name,is_leader,permissions) VALUES ($1,$2,$3,$4) RETURNING id', [g.id, n, lead, JSON.stringify(perms)]); if (lead) chef = r.id; }
   await db.query('UPDATE characters SET guild_id=$2, guild_rank_id=$3 WHERE id=$1', [me.id, g.id, chef]); await log(db, me.id, `Fonde la guilde ${b.name}`); return g;
 }));
-def(guilds, 'post', '/guilds/apply', z.object({ characterId: z.number(), name: z.string() }), (c, b) => tx(async db => {
+def(guilds, 'post', '/guilds/apply', z.object({ characterId: z.number(), name: z.string().max(60) }), (c, b) => tx(async db => {
   const me = await ownChar(db, c, b.characterId); if (me.guild_id) fail(409, 'Vous êtes déjà dans une guilde');
   const { rows: [g] } = await db.query('SELECT id FROM guilds WHERE name=$1', [b.name]); if (!g) fail(404, 'Guilde introuvable');
   await db.query('INSERT INTO guild_applications(guild_id,character_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [g.id, me.id]); return { ok: true };
@@ -72,14 +72,16 @@ def(guilds, 'get', '/guilds/{characterId}', null, c => tx(async db => {
   return { guild: g, me: { rank: m.rank.name, leader: m.leader, permissions: m.leader ? ALL : m.rank.permissions }, unread,
     ranks: (await db.query('SELECT id,name,is_leader,permissions FROM guild_ranks WHERE guild_id=$1 ORDER BY sort_order,id', [gid])).rows,
     members: (await db.query('SELECT c.id,c.pseudo,c.race,r.name rank,r.id rank_id,s.name game_rank FROM characters c LEFT JOIN guild_ranks r ON r.id=c.guild_rank_id LEFT JOIN specializations s ON s.id=c.specialization_id WHERE c.guild_id=$1 ORDER BY r.id,c.pseudo', [gid])).rows,
+    // invitations envoyées encore sans réponse (2026-12-24) : un refus supprime la ligne, le joueur disparaît de la liste ; un joueur entré entre-temps dans une guilde aussi
+    invites: m.can('send_invites') ? (await db.query('SELECT i.id,c.pseudo,c.race,f.pseudo from_pseudo FROM guild_invitations i JOIN characters c ON c.id=i.character_id LEFT JOIN characters f ON f.id=i.from_id WHERE i.guild_id=$1 AND c.guild_id IS NULL ORDER BY i.id DESC', [gid])).rows : [],
     applicants: m.can('accept_applicants') ? (await db.query('SELECT a.id,c.pseudo,c.race FROM guild_applications a JOIN characters c ON c.id=a.character_id WHERE a.guild_id=$1', [gid])).rows : [], folders };
 }));
-def(guilds, 'post', '/guilds/presentation', z.object({ characterId: z.number(), logo: z.string().max(2_800_000).optional(), mantra: z.string().max(120, '120 caractères maximum').optional(), description: z.string().optional() }), (c, b) => tx(async db => {
+def(guilds, 'post', '/guilds/presentation', z.object({ characterId: z.number(), mantra: z.string().max(120, '120 caractères maximum').optional(), description: z.string().optional() }), (c, b) => tx(async db => {
   const m = await member(db, c, b.characterId); if (!m.leader) fail(403, 'Réservé au Chef');
   if (b.description !== undefined && words(b.description) > 1000) fail(400, 'Description : 1000 mots maximum');
-  await db.query('UPDATE guilds SET logo=COALESCE($2,logo), mantra=COALESCE($3,mantra), description=COALESCE($4,description) WHERE id=$1', [m.me.guild_id, b.logo ?? null, b.mantra ?? null, b.description ?? null]); return { ok: true };
+  await db.query('UPDATE guilds SET mantra=COALESCE($2,mantra), description=COALESCE($3,description) WHERE id=$1', [m.me.guild_id, b.mantra ?? null, b.description ?? null]);   // blason : boutique (/shop), plus de téléversement return { ok: true };
 }));
-def(guilds, 'post', '/guilds/invite', z.object({ characterId: z.number(), pseudo: z.string() }), (c, b) => tx(async db => {
+def(guilds, 'post', '/guilds/invite', z.object({ characterId: z.number(), pseudo: z.string().max(40) }), (c, b) => tx(async db => {
   const m = await member(db, c, b.characterId); need(m, 'send_invites'); const { rows: [t] } = await db.query('SELECT id,guild_id FROM characters WHERE pseudo=$1', [b.pseudo]); if (!t) fail(404, 'Joueur introuvable'); if (t.guild_id) fail(409, 'Ce joueur est déjà dans une guilde');
   await db.query('INSERT INTO guild_invitations(guild_id,character_id,from_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [m.me.guild_id, t.id, m.me.id]); return { ok: true };
 }));
@@ -212,7 +214,7 @@ def(guilds, 'post', '/guilds/folders', z.object({ characterId: z.number(), name:
   const so = (await db.query('SELECT COALESCE(MAX(sort_order),0)+1 n FROM guild_folders WHERE guild_id=$1', [m.me.guild_id])).rows[0].n;
   return (await db.query('INSERT INTO guild_folders(guild_id,name,description,visible_ranks,write_ranks,sort_order) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id', [m.me.guild_id, b.name, b.description ?? null, vr, wr, so])).rows[0];
 }));
-def(guilds, 'post', '/guilds/topics', z.object({ characterId: z.number(), folderId: z.number(), title: z.string().min(1).max(100), body: z.string().min(1), description: z.string().max(500).optional(), visibleRanks: Ranks, writeRanks: z.array(z.string()).optional() }), (c, b) => tx(async db => {
+def(guilds, 'post', '/guilds/topics', z.object({ characterId: z.number(), folderId: z.number(), title: z.string().min(1).max(100), body: z.string().min(1).max(10000), description: z.string().max(500).optional(), visibleRanks: Ranks, writeRanks: z.array(z.string()).optional() }), (c, b) => tx(async db => {
   const m = await member(db, c, b.characterId);
   const { rows: [cat] } = await db.query('SELECT * FROM guild_folders WHERE id=$1 AND guild_id=$2', [b.folderId, m.me.guild_id]); if (!cat) fail(404, 'Catégorie introuvable');
   // Porte d'écriture : le droit d'écrire de la catégorie (write_ranks) ; le Chef passe toujours.
@@ -232,7 +234,7 @@ const topicOf = async (db: any, m: any, tid: number) => { const { rows: [t] } = 
   const eff = (t.visible_ranks ?? []).length ? t.visible_ranks : (t.fvis ?? []); if (!(m.leader || eff.includes(m.rank.name))) fail(404, 'Sujet introuvable'); // vide = hérite de la catégorie
   const effWrite = t.write_ranks === null ? (t.fwr ?? []) : (t.write_ranks ?? []);
   return { t, effWrite }; };
-def(guilds, 'post', '/guilds/posts', z.object({ characterId: z.number(), topicId: z.number(), body: z.string().min(1) }), (c, b) => tx(async db => {
+def(guilds, 'post', '/guilds/posts', z.object({ characterId: z.number(), topicId: z.number(), body: z.string().min(1).max(10000) }), (c, b) => tx(async db => {
   const m = await member(db, c, b.characterId); const { t, effWrite } = await topicOf(db, m, b.topicId);
   // Porte d'écriture : write_ranks du sujet, ou celles de la catégorie par héritage ; le Chef passe toujours.
   if (!m.leader && !effWrite.includes(m.rank.name)) fail(403, 'Votre rang ne peut pas écrire dans ce sujet');

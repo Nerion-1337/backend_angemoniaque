@@ -1,3 +1,4 @@
+import { NEXT_SQL } from '../game/entityLevels.js';
 import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, fail, log, dist } from '../lib/db.js'; import { buildFrom } from '../game/structTypes.js'; import { zoneCast, zoneEntry, canInteract, ownerOnly, SCOPES, SCOPE_LABEL, AFFECTS_LABEL } from '../game/structZone.js'; import { freeCell } from '../game/spawn.js';
 import { actor, travel } from '../game/movement.js'; import { activate, hasActivation, describeActivation } from '../game/activation.js'; import { Activations, activateWith, describe, missing, consumed, maxTimes } from '../game/structActivation.js'; import { doors, facing, syncGates } from '../game/gates.js'; import { pubDoor } from './divine.js'; import { SPELLS_OF } from '../game/structTypes.js'; import { Effects, pickTargets, applyEffects } from '../game/spellEffects.js'; import { loadTarget } from '../game/combatlib.js'; import { castSummon } from '../game/spellSummon.js'; import { terrain } from '../game/terrain.js'; import { broadcast } from '../realtime/ws.js'; import { checkBuildable } from '../game/gates.js'; import { repairCost, partialRepair } from '../game/structRepair.js'; import { resName } from '../game/deposits.js';
 export const buildings = router();
@@ -46,6 +47,7 @@ def(buildings, 'get', '/buildings/{id}/state/{characterId}', null, c => tx(async
   Object.assign(out, { armor: bd.armor ?? 0, magic_armor: bd.magic_armor ?? 0, rarity: bd.rarity, zone: Number(bd.bonus_radius) || 0, peace_radius: bd.peace_radius ?? 0, occupiable: !!bd.occupiable,
     owner: own?.pseudo ?? null, is_owner: bd.owner_id === me.id, scope: bd.scope, scope_label: SCOPE_LABEL[bd.scope], scope_choices: bd.owner_id === me.id ? bd.scope_choices ?? [] : [],
     can_interact: await canInteract(db, bd, me),
+    level: bd.level ?? 1, next_level: bd.owner_id === me.id && bd.type_id ? (await db.query(`SELECT ${NEXT_SQL('buildings', 't')} n FROM buildings t WHERE t.id=$1`, [bd.type_id])).rows[0]?.n ?? null : null,   // niveaux (migration 81)
     spells: sl.map((s: any) => ({ id: s.id, name: s.name, effects: s.effects, mode: s.mode, affects: s.affects, affects_label: AFFECTS_LABEL[s.affects] })) });
   // usine (migration 65) : récolte par case et par heure sur la zone, stock et capacité, ressources présentes dans la zone
   const prod = bd.data?.production ?? {};
@@ -140,7 +142,7 @@ def(buildings, 'post', '/buildings/place', z.object({ characterId: z.number(), k
   if (!sc) fail(403, 'Parchemin de construction requis');
   if (b.x === undefined || b.y === undefined) fail(400, 'Case cible requise');
   // sa propre case : seulement si le type de ce genre est occupable (on peut s'y tenir)
-  const { rows: [ty0] } = await db.query('SELECT id, occupiable FROM buildings WHERE is_type AND kind=$1 ORDER BY id LIMIT 1', [b.kind]);
+  const { rows: [ty0] } = await db.query('SELECT id, occupiable FROM buildings WHERE is_type AND level_of IS NULL AND kind=$1 ORDER BY id LIMIT 1', [b.kind]);
   const own = b.x === a.mp.coord_x && b.y === a.mp.coord_y;
   if (own && !ty0?.occupiable) fail(409, 'Cette structure n\'est pas occupable : bâtissez-la sur une case voisine');
   if (['shallow', 'deep', 'volcano'].includes(terrain(b.x, b.y, a.mp.map_id).kind) || (await db.query('SELECT 1 FROM positions WHERE map_id=$1 AND coord_x=$2 AND coord_y=$3 AND item_id IS NULL AND character_id IS DISTINCT FROM $4', [a.mp.map_id, b.x, b.y, me.id])).rowCount) fail(409, 'Case indisponible');
@@ -148,7 +150,7 @@ def(buildings, 'post', '/buildings/place', z.object({ characterId: z.number(), k
   const t = await travel(db, me, a, b, 1, BUILD_COST);
   if ((sc.qty ?? 1) > 1) await db.query('UPDATE character_items SET qty=qty-1 WHERE ctid=$1::tid', [sc.ctid]); else await db.query('DELETE FROM character_items WHERE ctid=$1::tid', [sc.ctid]);   // un exemplaire
   // Réglages par défaut : le type de structure de ce genre (admin Structures), sinon la structure historique minimale.
-  const { rows: [ty] } = await db.query('SELECT id FROM buildings WHERE is_type AND kind=$1 ORDER BY id LIMIT 1', [b.kind]);
+  const { rows: [ty] } = await db.query('SELECT id FROM buildings WHERE is_type AND level_of IS NULL AND kind=$1 ORDER BY id LIMIT 1', [b.kind]);
   if (ty) await buildFrom(db, ty.id, me.id, a.mp.map_id, b.x, b.y);
   else {
     const { rows: [bd] } = await db.query('INSERT INTO buildings(name,kind,owner_id,data) VALUES ($1,$2,$3,$4) RETURNING id', [b.kind, b.kind, me.id, JSON.stringify({ hp: 200, ...(b.totem ? { totem: b.totem } : {}) })]);

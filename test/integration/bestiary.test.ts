@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 // Étape 2 phase 2 (bestiaire) : tables de butin, spawn à l'horloge (caps + case libre),
 // tirage au combat (× drop_rate global, transfert divin propre), invocation sous coûts/caps.

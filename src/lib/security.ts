@@ -32,6 +32,8 @@ export const RULES: Rule[] = [
   { m: '*', re: /^\//, max: 900, win: 60, by: 'ip', name: 'global' },
   { m: 'POST', re: /^\/auth\/register$/, max: 5, win: 3600, by: 'ip', name: 'register', msg: 'Trop de créations de compte depuis votre connexion' },
   { m: 'POST', re: /^\/auth\/login$/, max: 15, win: 300, by: 'ip', name: 'login', msg: 'Trop de tentatives de connexion' },
+  { m: 'POST', re: /^\/auth\/(forgot|verify\/resend)$/, max: 5, win: 3600, by: 'ip', name: 'mailreq', msg: 'Trop de demandes d’email depuis votre connexion' },
+  { m: 'POST', re: /^\/auth\/(reset|verify)$/, max: 20, win: 3600, by: 'ip', name: 'linkuse' },
   { m: 'POST', re: /^\/auth\/google\/mock$/, max: 10, win: 300, by: 'ip', name: 'gmock' },
   { m: 'GET', re: /^\/auth\/(google\/start|challenge)$/, max: 30, win: 300, by: 'ip', name: 'authget' },
   { m: 'POST', re: /^\/messages$/, max: 15, win: 60, by: 'acc', name: 'chat', msg: 'Vous écrivez trop vite' },
@@ -39,6 +41,7 @@ export const RULES: Rule[] = [
   { m: 'POST', re: /^\/forum\/topics\/\d+\/posts$/, max: 6, win: 60, by: 'acc', name: 'fpost', msg: 'Vous écrivez trop vite' },
   { m: 'POST', re: /^\/forum\/posts\/\d+\/report$/, max: 10, win: 3600, by: 'acc', name: 'freport' },
   { m: 'POST', re: /^\/guilds\/(posts|topics)$/, max: 8, win: 60, by: 'acc', name: 'gpost', msg: 'Vous écrivez trop vite' },
+  { m: 'POST', re: /^\/shop\/checkout$/, max: 20, win: 600, by: 'acc', name: 'checkout', msg: 'Trop de paiements ouverts' },
   { m: 'POST', re: /^\/reports$/, max: 5, win: 3600, by: 'acc', name: 'bugrep', msg: 'Trop de signalements' },
   { m: 'POST', re: /^\/reports\/\d+\/messages$/, max: 20, win: 600, by: 'acc', name: 'bugmsg', msg: 'Vous écrivez trop vite' },
   { m: 'WRITE', re: /^\/(?!admin\/)/, max: 240, win: 60, by: 'acc', name: 'writes' },
@@ -78,7 +81,7 @@ export async function verifyPow(token: unknown, nonce: unknown): Promise<string 
   const now = Date.now(); for (const [k, e] of used) if (e < now) used.delete(k); if (used.has(ch.s)) return 'Vérification anti-robot déjà utilisée'; used.set(ch.s, ch.e); return null;
 }
 // ---------------------------------------------------------------- mot de passe (miroir de front/src/lib/password.js)
-const COMMON = ['password', 'motdepasse', 'azerty', 'qwerty', 'qwertz', 'abc', 'admin', 'welcome', 'bienvenue', 'soleil', 'bonjour', 'iloveyou', 'jetaime', 'dragon', 'monkey', 'football', 'letmein', 'angemoniaque', 'master', 'secret', 'princesse', 'loulou', 'chouchou'];
+const COMMON = ['password', 'motdepasse', 'azerty', 'qwerty', 'qwertz', 'abc', 'admin', 'welcome', 'bienvenue', 'soleil', 'bonjour', 'iloveyou', 'jetaime', 'dragon', 'monkey', 'football', 'letmein', 'angemoniaque', 'augurion', 'master', 'secret', 'princesse', 'loulou', 'chouchou'];
 const SEQ = '0123456789 abcdefghijklmnopqrstuvwxyz azertyuiop qsdfghjklm wxcvbn qwertyuiop asdfghjkl zxcvbnm';
 export function passwordClasses(pw: string) { return [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter(r => r.test(pw)).length; }
 /** Entropie estimée (bits) : longueur × log2(taille de l'alphabet utilisé), pénalisée par les répétitions. */

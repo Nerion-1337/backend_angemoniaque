@@ -1,7 +1,9 @@
+import { purgeLogins } from '../lib/logins.js';
 import { pool } from '../db/pool.js'; import { BURN_DAMAGE } from '../game/terrain.js'; import { cfgNum } from '../game/content.js'; import { hourlySpawns, reincarnateDue } from '../game/spawn.js'; import { applyTileSpells } from '../game/tileTypes.js'; import { forgetRested } from '../game/spellSummon.js';
 import { expireSummons } from '../game/spellSummon.js'; import { hourlySpellEffects } from '../game/spellTick.js'; import { revertTempRanks } from '../game/rankUp.js'; import { regenDeposits } from '../game/deposits.js'; import { faithCfg, expireBuffs } from '../game/faithPact.js'; import { syncGates, realmsOff, realmSql, realmStatus, doors } from '../game/gates.js'; import { respawnStructures } from '../game/spawn.js'; import { regenStructures } from '../game/structRepair.js';
 /** Tick horaire : XP/or (× multiplicateur global), régénération PV/énergie, production des bâtiments, expiration des buffs. */
 export async function hourlyTick() {
+  await purgeLogins();   // connexions des comptes : 12 mois après leur dernier usage (migration 95)
   const xpRate = await cfgNum('xp_rate', 1);
   // Une seule statistique de régénération (recovery) restaure Vie, Énergie ET Énergie divine : héros, montures, invocations, monstres.
   // Le bonus pactes/fidèles est une sous-requête corrélée dans le SET (un LATERAL ne peut pas référencer la table cible :
@@ -18,7 +20,8 @@ export async function hourlyTick() {
     energy_current=LEAST(c.energy_max,c.energy_current+c.recovery),
     divine_energy_current=LEAST(c.divine_energy_max,c.divine_energy_current+c.recovery)
     FROM specializations s WHERE s.id=c.specialization_id AND NOT c.blocked`, [xpRate, fc.followersStep, fc.xpHour, fc.goldHour, off]);
-  await pool.query('UPDATE summons SET hp_current=LEAST(hp_max,hp_current+recovery), energy_current=LEAST(energy_max,energy_current+recovery)');
+  await pool.query('UPDATE summons s SET xp=s.xp+t.xp_per_h FROM monsters t WHERE t.id=s.monster_id AND t.xp_enabled AND t.xp_per_h > 0');   // XP par heure des invocations (migration 80)
+  await pool.query('UPDATE summons SET hp_current=LEAST(hp_max,hp_current+recovery), energy_current=LEAST(energy_max,energy_current+recovery), divine_energy_current=LEAST(divine_energy_max,divine_energy_current+recovery)');
   await forgetRested(pool);   // réserve : invocation sans équipement revenue au maximum → oubliée
   // Les monstres en attente de réincarnation (mort + délai) ne régénèrent pas avant l'échéance.
   await pool.query('UPDATE monsters m SET hp_current=LEAST(m.hp_max,m.hp_current+m.recovery), energy_current=LEAST(m.energy_max,m.energy_current+m.recovery), divine_energy_current=LEAST(m.divine_energy_max,m.divine_energy_current+m.recovery) WHERE m.id NOT IN (SELECT monster_id FROM monster_respawns)');
@@ -29,12 +32,15 @@ export async function hourlyTick() {
   await reincarnateDue(pool); // bestiaire (Étape 2 phase 3) : réincarnation différée des monstres tués avec délai
   // Brûlure du volcan : BURN_DAMAGE par heure tant que burn_until est dans le futur (jamais mortelle : PV min. 1)
   await pool.query('UPDATE characters SET hp_current=GREATEST(1,hp_current-$1) WHERE burn_until>now() AND NOT blocked', [BURN_DAMAGE]);
+  await pool.query('UPDATE monsters SET hp_current=GREATEST(1,hp_current-$1) WHERE burn_until>now() AND hp_current > 0', [BURN_DAMAGE]);   // monstres au sol (migration 76)
   await applyTileSpells();   // sorts passifs des types de case (admin « Cases ») : bonus/malus de PV par heure passée sur la case
   await expireBuffs(pool, 'expires_at<=now()');   // toute capacité modifiée temporairement (buff de sort, pacte, portes) est rétablie
+  await (await import('../game/spellEffects.js')).expireMonsterBuffs(pool);   // bonus de sort des monstres (migration 86)
   await expireSummons(pool);      // invocations temporaires échues (lot D)
   await regenDeposits();          // gisements : stock régénéré jusqu'au maximum (lot 5)
   await revertTempRanks(pool);   // fin des rangs temporaires (lot 3)
   await hourlySpellEffects();   // dégâts sur la durée + sorts passifs des objets équipés / montures actives
+  await (await import('../game/upkeep.js')).chargeUpkeeps(pool);   // entretien des sorts (migration 79)
 }
 /**
  * Gains horaires d'un personnage (affichage, mêmes formules que le tick) : XP (× xp_rate) et or, avec leur détail :

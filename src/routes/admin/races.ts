@@ -2,6 +2,7 @@ import { combatDefaults } from '../../game/xp.js'; import { Activation, checkAct
 import { def, router, z, P } from '../../lib/route.js'; import { pool, fail } from '../../lib/db.js';
 import { audit } from '../../lib/audit.js'; import { Kit, checkKit } from '../../game/startKit.js'; import { Requirements, checkReq } from '../../game/rankUp.js'; import { bumpContent } from '../../game/content.js'; import { rankTable } from '../../game/xp.js';
 export const raceRoutes = router();
+const Look = z.string().regex(/^[a-z0-9_]{1,40}$/, 'apparence inconnue');
 const nInt = (max: number) => z.number().int().min(0).max(max).nullable().optional();
 const Race = z.object({ key: z.string().max(40), name: z.string().max(80),
   /** Avatar par défaut de la race (image data URL, 200 Ko max ; null = avatar dessiné du jeu). */
@@ -11,8 +12,12 @@ const Race = z.object({ key: z.string().max(40), name: z.string().max(80),
   /** Limites : par compte (null = illimité) et population totale (null = illimité). Le compte admin est exempté. */
   max_per_account: nInt(1000), max_total: nInt(1_000_000),
   /** Migration 54 : proposée à la création ; conditions (combinaisons au choix) pour qu'un personnage évolue vers elle. */
-  selectable: z.boolean().optional(), access: Activation.optional() });
-const SPAWN_COLS = ['spawn_map_id', 'spawn_x', 'spawn_y', 'spawn_radius', 'max_per_account', 'max_total', 'selectable', 'access'] as const;
+  selectable: z.boolean().optional(), access: Activation.optional(),
+  /** Migration 71 : apparence 3D par défaut (clé du catalogue des apparences du front ; null = apparence de la race). */
+  look: Look.nullable().optional(),
+  /** Migration 79 : sensibilité aux dégâts reçus, en % (100 = normale), arrondis au supérieur : physiques (corps à corps, distance) et magiques (sorts). */
+  phys_pct: z.number().int().min(0).max(1000).optional(), magic_pct: z.number().int().min(0).max(1000).optional() });
+const SPAWN_COLS = ['spawn_map_id', 'spawn_x', 'spawn_y', 'spawn_radius', 'max_per_account', 'max_total', 'selectable', 'access', 'look'] as const;
 /** Zone d'apparition cohérente : carte existante et centre dans ses bornes. */
 const checkSpawn = async (b: any) => {
   if (b.spawn_map_id == null) return;
@@ -43,8 +48,8 @@ def(raceRoutes, 'post', '/admin/content/races', Race, async (c, b) => {
 });
 def(raceRoutes, 'put', '/admin/content/races/{id}', Race.partial(), async (c, b) => {
   await checkSpawn(b);
-  const { rows: [row] } = await pool.query('UPDATE races SET name=$1,base_stats=COALESCE($2,base_stats),color=COALESCE($3,color),active=COALESCE($4,active) WHERE id=$5 RETURNING *',
-    [b.name, b.base_stats ? JSON.stringify(b.base_stats) : null, b.color, b.active, P(c, 'id')]);
+  const { rows: [row] } = await pool.query('UPDATE races SET name=$1,base_stats=COALESCE($2,base_stats),color=COALESCE($3,color),active=COALESCE($4,active),phys_pct=COALESCE($6,phys_pct),magic_pct=COALESCE($7,magic_pct) WHERE id=$5 RETURNING *',
+    [b.name, b.base_stats ? JSON.stringify(b.base_stats) : null, b.color, b.active, P(c, 'id'), b.phys_pct ?? null, b.magic_pct ?? null]);
   if (!row) fail(404, 'Race inconnue');
   await setSpawn(P(c, 'id'), b);
   if (b.default_portrait !== undefined) await pool.query('UPDATE races SET default_portrait=$2 WHERE id=$1', [P(c, 'id'), b.default_portrait]);
@@ -96,9 +101,10 @@ def(raceRoutes, 'post', '/admin/content/ranks', z.object({
   return row;
 });
 def(raceRoutes, 'put', '/admin/content/ranks/{id}', z.record(z.any()), async (c, b) => {
-  const ALLOWED = ['race', 'name', 'current_rank', 'max_population_percent', 'gain_xp_hour', 'hp_max', 'recovery', 'see', 'strength', 'agility', 'energy_max', 'divine_energy_max', 'prereq_xp', 'multipliers', 'evolution', ...Object.keys(COMBAT_XP)];
+  const ALLOWED = ['race', 'name', 'current_rank', 'max_population_percent', 'gain_xp_hour', 'hp_max', 'recovery', 'see', 'strength', 'agility', 'energy_max', 'divine_energy_max', 'prereq_xp', 'multipliers', 'evolution', 'look', ...Object.keys(COMBAT_XP)];
+  if (b.look != null && !Look.safeParse(b.look).success) fail(400, 'Apparence inconnue');
   const bad = z.object(COMBAT_XP).safeParse(b); if (!bad.success) fail(400, `${bad.error.issues[0].path.join('.')} : ${bad.error.issues[0].message}`);
-  const keys = Object.keys(b).filter(k => ALLOWED.includes(k) && b[k] !== undefined && (b[k] !== null || k in COMBAT_XP));
+  const keys = Object.keys(b).filter(k => ALLOWED.includes(k) && b[k] !== undefined && (b[k] !== null || k in COMBAT_XP || k === 'look'));
   if (!keys.length) fail(400, 'Aucun champ à modifier');
   if (b.race !== undefined && (await pool.query('SELECT 1 FROM races WHERE key=$1', [b.race])).rowCount !== 1) fail(400, 'Race inconnue');
   const { rows: [row] } = await pool.query(

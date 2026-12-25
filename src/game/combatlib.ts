@@ -20,6 +20,18 @@ export async function targetAt(db: any, mapId: number, x: number, y: number, air
   const { rows: [p] } = await db.query('SELECT * FROM positions WHERE map_id=$1 AND coord_x=$2 AND coord_y=$3 AND item_id IS NULL AND (character_id IS NOT NULL OR monsters_id IS NOT NULL OR summon_id IS NOT NULL) AND ($4::boolean IS NULL OR air=$4) ORDER BY air LIMIT 1', [mapId, x, y, air ?? null]);
   return p ? loadTarget(db, p) : null;
 }
+/** Sensibilité de race (migration 79) : dégâts reçus par un personnage × % de sa race, arrondis au supérieur.
+ *  `phys` = corps à corps et distance, `magic` = sorts. Les autres cibles ne changent pas. */
+export async function raceDmg(db: any, t: { kind: string; row: any }, dmg: number, nature: 'phys' | 'magic') {
+  if (t.kind !== 'character' || !(dmg > 0)) return dmg;
+  const { rows: [r] } = await db.query(`SELECT ${nature === 'phys' ? 'phys_pct' : 'magic_pct'} p FROM races WHERE key=$1`, [t.row.race]);
+  return r && r.p !== 100 ? Math.ceil(dmg * r.p / 100) : dmg;
+}
+/** Structure touchée (migration 79) : son propriétaire gagne `xp_attacked`. */
+export async function structAttackedXp(db: any, t: { kind: string; row: any; name: string }) {
+  if (t.kind !== 'building' || !t.row.owner_id || !(t.row.xp_attacked > 0)) return;
+  const xp = await gainXp(db, t.row.owner_id, t.row.xp_attacked); if (xp) await log(db, t.row.owner_id, `${t.name} attaquée : +${xp} XP`);
+}
 /** Applique des dégâts ; gère la mort (joueur → Monde des Morts + objets divins, boss → butin au vainqueur, invocation → disparaît). */
 export async function applyDamage(db: any, t: Target, dmg0: number, killerCharId: number) {
   const { left: dmg } = await (await import('./shields.js')).absorb(db, t.kind, t.id, dmg0);   // boucliers d'abord (migration 66)
@@ -30,6 +42,7 @@ export async function applyDamage(db: any, t: Target, dmg0: number, killerCharId
     await db.query(`UPDATE buildings SET structure_current=NULL, destroyed_at=now(), home=jsonb_build_object('map', $2::int, 'x', $3::int, 'y', $4::int) WHERE id=$1`, [t.id, t.pos.map_id, t.pos.coord_x, t.pos.coord_y]);
     await db.query('DELETE FROM positions WHERE building_id=$1', [t.id]);
     if (t.row.kind === 'door') await (await import('./gates.js')).syncGates(db);   // pactes / alliances qui dépendent de cette porte
+    if (t.row.kind === 'capital') await (await import('./guildCapital.js')).onCapitalDestroyed(db, t.row);   // dernière capitale de guilde : coffres de guilde perdus
     await log(db, killerCharId, `Structure détruite : ${t.name}`); return { hp: 0, killed: true };
   }
   const tbl = { character: 'characters', monster: 'monsters', summon: 'summons' }[t.kind];
@@ -37,7 +50,7 @@ export async function applyDamage(db: any, t: Target, dmg0: number, killerCharId
   if (killed) {
     if (t.kind === 'character') await die(db, t.row, killerCharId);
     else if (t.kind === 'monster') await monsterDeath(db, t, killerCharId);
-    else { await (await import('./summonGear.js')).dropSummonGear(db, t.id); await db.query('DELETE FROM summons WHERE id=$1', [t.id]); }   // son équipement tombe au sol
+    else { await (await import('./summonGear.js')).dropSummonGear(db, t.id); await (await import('./summonXp.js')).saveProgress(db, t.id); await db.query('DELETE FROM summons WHERE id=$1', [t.id]); }   // son équipement tombe au sol
   } return { hp, killed };
 }
 /** Programme la réincarnation différée d'un monstre (échéance due_at, rafraîchie si déjà morte). */
@@ -77,6 +90,7 @@ async function monsterDeath(db: any, t: Target, killerCharId: number) {
     await scheduleRespawn(db, t.id, delayH);
   } else {
     await db.query('UPDATE monsters SET hp_current=hp_max WHERE id=$1', [t.id]);
+    await (await import('./monsterAi.js')).returnHome(db, t.id);   // réapparaît sur son point d'ancrage (migration 77)
   }
   if (drops.length) await log(db, killerCharId, `Butin de ${t.name} : ${drops.join(' ; ')}`);
   await refreshSurcharge(db, killerCharId);

@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 // Ressources dans le sac / le coffre (piles par emplacement), sac plein, « pas équipé pour récolter », parchemin d'agrandissement du sac.
 describe.skipIf(!process.env.DATABASE_URL)('Sac, piles de ressources et parchemin de sac', () => {

@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 // Lot pactes (migration 45) : attributions limitées par composition, changement de composition toutes les 48 h, durée et recharge
 // visibles des deux côtés, recharge comptée depuis la FIN du bonus, origine des bonus au survol (pacte / foi / objet).

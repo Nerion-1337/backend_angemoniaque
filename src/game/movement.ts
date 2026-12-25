@@ -1,8 +1,8 @@
-import { actorAir } from './layers.js';
+import { actorAir, effAir } from './layers.js';
 import { heightParts } from './levels.js'; import { walk } from './rules.js'; import { ignite } from './burn.js'; import { terrain } from './terrain.js'; import { tileCost, tileOf, loadTiles } from './tileTypes.js'; import { BLOCKING, occupiableAt, structureBonus } from './buildingCell.js'; import { fail, posOf } from '../lib/db.js';
 /** Invocation MONTÉE (characters.riding_summon_id, migration 43) : profil de déplacement d'après son type de monstre. */
 const MOUNT_SQL = `SELECT s.*, s.id summon_id, COALESCE(t.size, 1) size, t.model, t.icon, t.locomotion,
-    'air' = ANY(COALESCE(t.locomotion, '{land}')) flying, 'water' = ANY(COALESCE(t.locomotion, '{land}')) aquatic, 'land' = ANY(COALESCE(t.locomotion, '{land}')) terrestrial
+    loco_air(t.locomotion, s.airborne) flying, 'water' = ANY(COALESCE(t.locomotion, '{land}')) aquatic, 'land' = ANY(COALESCE(t.locomotion, '{land}')) terrestrial
   FROM characters c JOIN summons s ON s.id=c.riding_summon_id LEFT JOIN monsters t ON t.id=s.monster_id WHERE c.id=$1`;
 export const activeMount = async (db: any, id: number) => (await db.query(MOUNT_SQL, [id])).rows[0];
 export const isWater = (kind: string) => kind === 'shallow' || kind === 'deep';
@@ -30,7 +30,7 @@ export async function summonLoco(db: any, sm: any) {
   if (!sm.monster_id) return null;
   const { rows: [t] } = await db.query('SELECT locomotion FROM monsters WHERE id=$1', [sm.monster_id]);
   const l: string[] = t?.locomotion?.length ? t.locomotion : ['land'];
-  return { flying: l.includes('air'), aquatic: l.includes('water'), terrestrial: l.includes('land') };
+  return { flying: effAir(l, sm.airborne), aquatic: l.includes('water'), terrestrial: l.includes('land') };
 }
 /** Effets de caractéristique des sorts PASSIFS du type de la monture (spells.effects.stats, vision / portée). */
 export async function mountPassives(db: any, monsterId: number | null, summonId: number | null = null) {   // + sorts individuels (summon_spells, migration 56)
@@ -58,11 +58,14 @@ export async function spend(db: any, ch: any, a: any, amount: number, kind: 'mov
   else if (a.mount && kind !== 'action') { if (a.mount.energy_current < amount) fail(409, `Énergie de la monture insuffisante (${amount})`); await db.query('UPDATE summons SET energy_current=energy_current-$2 WHERE id=$1', [a.mount.summon_id, amount]); a.mount.energy_current -= amount; }
   else { if (ch.energy_current < amount) fail(409, `Énergie insuffisante (${amount} requis)`); await db.query('UPDATE characters SET energy_current=energy_current-$2 WHERE id=$1', [ch.id, amount]); ch.energy_current -= amount; }
 }
-/** Énergie divine (coût réglé en admin à côté de l'énergie, 0 par défaut) : toujours payée par le personnage lui-même. */
-export async function spendDivine(db: any, ch: any, amount: number) {
+/** Énergie divine (coût réglé en admin à côté de l'énergie, 0 par défaut) : payée comme l'énergie (migration 79) — créature contrôlée : elle ;
+ *  monture : les trajets ; sinon le personnage. */
+export async function spendDivine(db: any, ch: any, amount: number, a?: any, kind: 'move' | 'action' | 'mount' = 'action') {
   if (!amount) return;
-  if ((ch.divine_energy_current ?? 0) < amount) fail(409, `Énergie divine insuffisante (${amount} requise)`);
-  await db.query('UPDATE characters SET divine_energy_current=divine_energy_current-$2 WHERE id=$1', [ch.id, amount]); ch.divine_energy_current -= amount;
+  const who = a?.sm ? ['summons', a.sm, 'de l\'invocation '] : a?.mount && kind !== 'action' ? ['summons', { ...a.mount, id: a.mount.summon_id }, 'de la monture '] : ['characters', ch, ''];
+  const [tbl, row, of] = who as [string, any, string];
+  if ((row.divine_energy_current ?? 0) < amount) fail(409, `Énergie divine ${of}insuffisante (${amount} requise)`);
+  await db.query(`UPDATE ${tbl} SET divine_energy_current=divine_energy_current-$2 WHERE id=$1`, [row.id, amount]); if (row === ch) ch.divine_energy_current -= amount; else if (a?.sm && row === a.sm) a.sm.divine_energy_current -= amount;
 }
 export const pathCost = (a: any, from: any, to: any, stopAt = 0) => {
   let cost = 0;
@@ -78,7 +81,7 @@ export async function travel(db: any, ch: any, a: any, target: { x: number; y: n
     if (Math.max(Math.abs(c.x - target.x), Math.abs(c.y - target.y)) <= stopAt) break; }
   // couches (migration 46) : un volant passe au-dessus de ce qui est au sol et inversement ; les bâtiments bloquent les deux
   if (cells.length && (await db.query(`SELECT 1 FROM positions WHERE map_id=$1 AND ${BLOCKING} AND (building_id IS NOT NULL OR air=$3) AND (coord_x||','||coord_y)=ANY($2)`, [mp.map_id, cells.map(c => `${c.x},${c.y}`), actorAir(a)])).rowCount) fail(409, 'Chemin bloqué');
-  await spendDivine(db, ch, divine);   // cases à coût divin (admin « Cases ») : vérifié avant tout débit
+  await spendDivine(db, ch, divine, a, 'move');   // cases à coût divin (admin « Cases ») : vérifié avant tout débit
   await spend(db, ch, a, cost, 'move'); await spend(db, ch, a, actionCost, 'action');
   const last = cells[cells.length - 1];
   if (last) { await db.query(`UPDATE positions SET coord_x=$2, coord_y=$3 WHERE ${a.sm ? 'summon_id' : 'character_id'}=$1`, [a.sm ? a.sm.id : ch.id, last.x, last.y]); a.mp = { ...mp, coord_x: last.x, coord_y: last.y }; }

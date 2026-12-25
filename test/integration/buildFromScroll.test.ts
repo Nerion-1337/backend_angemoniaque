@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll } from 'vitest';
 beforeAll(async () => { (await import('../../src/game/rules')).rng.roll = () => 0; });   // sorts offensifs : jamais esquivés ici
 // Construction par parchemin ou par sort : la structure prend les réglages de son TYPE (rattachée à lui) ; coût de la recette exigé ;

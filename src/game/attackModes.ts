@@ -2,7 +2,8 @@ import { fail } from '../lib/db.js'; import { occupiableAt, ATTACK_LABEL, type A
 /**
  * Modes d'attaque par élément (2026-12-04, migration 67) : chaque structure occupable (`occupant_attack`) et chaque type de monstre
  * (`attack_modes`) dit, pour le corps à corps, la distance et les sorts, si on peut attaquer ET être attaqué ainsi (les deux sens).
- * S'appliquent : à l'occupant de la case de la structure ; au monstre / à l'invocation de ce type ; au cavalier de cette monture.
+ * S'appliquent : à l'occupant de la case de la structure ; au CAVALIER monté sur une créature de ce type (pas à la créature elle-même).
+ * Toute entité en vol (positions.air, migration 78) : pas de corps à corps, ni donné ni reçu.
  * Absent ou vrai = permis. Remplace la règle générale « pas de corps à corps en hauteur ».
  */
 type Ent = { kind: string; id: number; row?: any; pos?: any };
@@ -15,9 +16,10 @@ export async function restrictions(db: any, e: Ent) {
   if (e.kind === 'building') return out;
   const b = e.pos ? await occupiableAt(db, e.pos.map_id, e.pos.coord_x, e.pos.coord_y) : null;
   if (b) out.push({ by: b.name, modes: b.occupant_attack ?? {} });
+  // Modes du type de monstre (admin) : pour le CAVALIER monté sur une créature de ce type, plus pour la créature elle-même (2026-12-08).
   if (e.kind === 'character') { const m = await activeMount(db, e.id); if (m?.monster_id) out.push({ by: m.name, modes: await monsterModes(db, m.monster_id) }); }
-  if (e.kind === 'monster') out.push({ by: e.row?.name ?? 'monstre', modes: await monsterModes(db, e.id) });
-  if (e.kind === 'summon' && e.row?.monster_id) out.push({ by: e.row.name, modes: await monsterModes(db, e.row.monster_id) });
+  // En vol (couche des airs, migration 78) : ni corps à corps donné ni reçu ; distance et sorts seulement. Au sol : tout.
+  if (e.pos?.air) out.push({ by: 'En vol', modes: { melee: false } });
   return out;
 }
 /** Raison du refus (ou null) : l'attaquant ne peut pas attaquer ainsi, ou la cible ne peut pas être attaquée ainsi. */

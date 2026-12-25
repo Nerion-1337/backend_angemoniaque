@@ -2,7 +2,7 @@
 title: Caractéristiques offertes par les objets ; armure magique partout
 slug: item-stats
 status: done
-updated: 2026-12-04
+updated: 2026-12-24
 files:
   - src/game/stats.ts
   - src/game/combatlib.ts
@@ -39,8 +39,8 @@ pour toutes les cibles (personnages, monstres, invocations), y compris les dég�
 - Types d'objets = types de l'inventaire (`GROUP` : weapon, shield, head, chest, foot, amulet, ring, bracelet, special) ; la migration 32 a ramené les types « mains / tete / torse / pieds / collier / bague » (noms de parties du corps des monstres, saisis par l'ancien admin) aux types du jeu — ils n'étaient équipables nulle part.
 - `statBreakdown` (`/characters/{id}.breakdown`) : par caractéristique, valeur finale, base et apports (objets équipés, effets temporaires de sorts / pactes `temp_buffs`, invocation montée et bâtiment occupé pour vision / portée) ; base = finale − apports.
 - Origine des effets temporaires au survol : `kind` = `pact` (« Pacte avec <autre partie> (<composition>) », positif pour l'Humain, négatif pour l'Ange / Démon), `faith` (« Bénédiction de <dieu> »), `spell` (nom du sort), sinon `buff` ; objets = `item`.
-- `GET /inventory` : `bagMax` (= `bag_size`), `bagUsed`, `resStacks` (piles de ressources du sac, une par emplacement).
-- `POST /inventory/use` : parchemin d'agrandissement du sac (`data = { kind: 'bag', add, max }`) → `bag_size = min(max, bag_size + add)`, consommé ; 409 si le sac a déjà `max` emplacements ; autre objet → 400.
+- `GET /inventory` : `bagMax` (= `bag_size` + places payées, migration 97), `bagBase` (= `bag_size`), `bagUsed`, `resStacks` (piles de ressources du sac, une par emplacement).
+- `POST /inventory/use` : parchemin d'agrandissement du sac (`data = { kind: 'bag', add, max }`) → `bag_size = min(max, bag_size + add)`, consommé ; 409 si le sac a déjà `max` emplacements (places payées non comptées) ; autre objet → 400.
 - Amélioration de `hp_max` / `energy_max` / `divine_energy_max` : +1 aussi sur la réserve actuelle (`hp_current`, `energy_current`, `divine_energy_current`) ; les autres stats ne touchent aucune réserve.
 - Objets : `reach` (portée de l'arme, 1 à 20, défaut 1), `full_power_at` (case de pleine puissance, 1 ≤ X ≤ portée, null = 100 % partout ; 400 sinon, vérifié aussi à la modification), `power_start` / `power_end` (0 à 100 %, puissance à la case 1 et à la dernière case) — distincts du bonus « Portée » des caractéristiques offertes.
 

@@ -1,13 +1,19 @@
 import { RarityKey, assertRarity } from '../../game/rarities.js';
 import { def, router, z, P } from '../../lib/route.js'; import { pool, fail } from '../../lib/db.js';
 import { audit } from '../../lib/audit.js'; import { bumpContent } from '../../game/content.js';
+import { AiConfig, aiConfig } from '../../game/monsterAi.js';
 import { safeInsert, safeUpdate, requireRow, extras } from './common.js'; import { RespawnLimit, attachDivine } from '../../game/respawn.js';
 export const monsterRoutes = router();
 const Monster = z.object({
   name: z.string().max(80), hp_max: z.number().int().optional(), hp_current: z.number().int().optional(),
   recovery: z.number().int().optional(), see: z.number().int().optional(),
   strength: z.number().int().optional(), agility: z.number().int().optional(),
-  energy_max: z.number().int().optional(), range: z.number().int().optional(), armor: z.number().int().optional(), magic_armor: z.number().int().min(0).optional(),
+  energy_max: z.number().int().optional(), energy_current: z.number().int().min(0).optional(),
+  /** Migration 79 : énergie divine (réserve et maximum, régénérée par `recovery`) ; invocation unique (une seule à la fois dans le jeu). */
+  divine_energy_max: z.number().int().min(0).max(1e6).optional(), divine_energy_current: z.number().int().min(0).max(1e6).optional(), summon_unique: z.boolean().optional(),
+  /** Migration 80 : l'invocation de ce type gagne de l'XP (par heure, par coup à mains nues ; le reste comme un personnage) ; gardée à la mort ou non. */
+  xp_enabled: z.boolean().optional(), xp_per_h: z.number().int().min(0).max(1e6).optional(), xp_unarmed: z.number().int().min(0).max(1e6).optional(), xp_keep: z.boolean().optional(),
+  range: z.number().int().optional(), armor: z.number().int().optional(), magic_armor: z.number().int().min(0).optional(),
   gain_xp_hour: z.number().int().optional(), gold_current: z.number().optional(),
   guards_item: z.enum(['relique', 'arcane', 'artefact']).optional(), data: z.record(z.any()).optional(),
   /** Réapparition (migration 24) : recréé ou non, délai (h), conditions sur les éléments limités chez les joueurs. */
@@ -18,6 +24,10 @@ const Monster = z.object({
   rarity: RarityKey.optional(), locomotion: z.array(z.enum(['land', 'air', 'water'])).min(1).max(3).optional(),
   /** Modes d'attaque (migration 67), dans les deux sens, pour ce type, ses invocations et le cavalier de cette monture. */
   attack_modes: z.object({ melee: z.boolean(), ranged: z.boolean(), spell: z.boolean() }).optional(),
+  /** Migration 76 : insensible aux dégâts des cases (brûlure du volcan, sorts passifs de case en malus). */
+  ground_immune: z.boolean().optional(),
+  /** Migration 78 : énergie pour décoller / se poser (type combinant le vol avec un autre déplacement), payée par la créature. */
+  air_toggle_cost: z.number().int().min(0).max(1e4).optional(),
   mountable: z.boolean().optional(), resummon_delay_h: z.number().min(0).max(8760).optional(),
   /** Taille 1 à 3 (migration 34) : monté, terrestre ou aquatique, élève le cavalier de `size` niveaux (+1 vision / portée par niveau). */
   size: z.number().int().min(1).max(3).optional(),
@@ -26,6 +36,9 @@ const Monster = z.object({
   /** XP gagnée par le joueur à chaque coup porté (touché) contre ce type (migration 46), pondérée par l'écart de rang. */
   xp_hit: z.number().int().min(0).max(1e6).optional(), rank: z.number().int().min(1).max(50).optional(),
   divine_family: z.string().max(30).nullable().optional(),
+  /** Comportement (migration 74) : zones en cases autour du point d'attache et seuil de fuite (% de vie) ; null = valeur générale. */
+  ai_aggro: z.number().int().min(0).max(50).nullable().optional(), ai_combat: z.number().int().min(0).max(50).nullable().optional(),
+  ai_flee: z.number().int().min(0).max(50).nullable().optional(), ai_flee_hp: z.number().int().min(0).max(100).nullable().optional(),
   /** Migration 41 : design 3D (catalogue du front) et icône ; null = automatique. */
   model: z.string().regex(/^[a-z0-9_]{1,40}$/, 'design inconnu').nullable().optional(), icon: z.string().regex(/^[a-z0-9_]{1,40}$/, 'icône inconnue').nullable().optional()
 });
@@ -36,16 +49,22 @@ async function syncDivine(_id: number, b: any) {
 }
 /** `locomotion` est un TEXT[] : littéral Postgres (valeurs bornées par l'enum), pas du JSON (safeInsert/safeUpdate). */
 const pgArr = (b: any) => (b.locomotion ? { ...b, locomotion: `{${b.locomotion.join(',')}}` } : b);
+/** IA des monstres, valeurs générales (game_config.monster_ai, migration 74) : activation, cadence, zones et seuil de fuite par défaut. */
+def(monsterRoutes, 'get', '/admin/content/monster-ai', null, async () => aiConfig());
+def(monsterRoutes, 'put', '/admin/content/monster-ai', AiConfig, async (c, b) => {
+  await pool.query("INSERT INTO game_config(key,value) VALUES ('monster_ai',$1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()", [JSON.stringify(b)]);
+  await bumpContent(); await audit(c, 'config.monster_ai', 'config', undefined, null, b); return b;
+});
 def(monsterRoutes, 'get', '/admin/content/monsters', null, async c => {
   const q = c.req.query('q');
-  const { rows } = q ? await pool.query('SELECT * FROM monsters WHERE name ILIKE $1 ORDER BY name', [`%${q}%`])
-    : await pool.query('SELECT * FROM monsters ORDER BY name');
+  const { rows } = q ? await pool.query('SELECT * FROM monsters WHERE level_of IS NULL AND name ILIKE $1 ORDER BY name', [`%${q}%`])
+    : await pool.query('SELECT * FROM monsters WHERE level_of IS NULL ORDER BY name');   // niveaux (migration 81) : onglets du type
   return rows;
 });
 def(monsterRoutes, 'post', '/admin/content/monsters', Monster, async (c, b) => {
   await assertRarity(b.rarity);
   await syncDivine(0, b);
-  const row = await safeInsert('monsters', pgArr(b));
+  const row = await safeInsert('monsters', pgArr({ ...b, divine_energy_current: b.divine_energy_current ?? b.divine_energy_max }));
   await bumpContent(); await audit(c, 'monster.create', 'monster', row.id, null, b);
   return row;
 });

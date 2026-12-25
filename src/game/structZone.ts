@@ -107,8 +107,8 @@ export async function hourlyZoneSpells(db: any) {
  * Après un déplacement d'un personnage ou d'une invocation : zones de structures (à sorts continus) où il ENTRE → instantané de
  * leurs sorts (zoneFx entry) ; zones quittées → présence retirée. Se déplacer à l'intérieur d'une zone ne déclenche rien.
  */
-export async function zoneEntry(db: any, kind: 'character' | 'summon', id: number) {
-  const { rows: [pos] } = await db.query(`SELECT * FROM positions WHERE ${kind === 'summon' ? 'summon_id' : 'character_id'}=$1`, [id]);
+export async function zoneEntry(db: any, kind: 'character' | 'summon' | 'monster', id: number) {   // monstre : IA (migration 75)
+  const { rows: [pos] } = await db.query(`SELECT * FROM positions WHERE ${{ summon: 'summon_id', monster: 'monsters_id', character: 'character_id' }[kind]}=$1`, [id]);
   const now = new Set<number>(), out: string[] = [];
   if (pos) {
     const { rows } = await db.query(LINKS('passive', 'AND p.map_id=$1 AND GREATEST(abs(p.coord_x-$2), abs(p.coord_y-$3)) <= GREATEST(b.bonus_radius, 0)'), [pos.map_id, pos.coord_x, pos.coord_y]);

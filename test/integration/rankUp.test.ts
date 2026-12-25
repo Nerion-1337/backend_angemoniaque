@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll } from 'vitest';
 // Lot 3 : passage de rang par conditions (objets, ressources, énergie, définitif / temporaire, consommation).
 describe.skipIf(!process.env.DATABASE_URL)('Passage de rang par conditions', () => {

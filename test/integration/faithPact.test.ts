@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 // Migration 44 : classement public, foi réglée en admin (dieux de sa race, prières limitées, bénédictions au coût proportionnel),
 // pactes à compositions (choisies par l'Ange / le Démon, % des caractéristiques transféré, durée, délai), pactes par rang.

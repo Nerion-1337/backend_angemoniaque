@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll } from 'vitest';
 // Migration 64 : un même sort ne s'additionne pas (délai renouvelé) ; entrer dans la zone d'une structure applique l'instantané de ses
 // sorts continus, s'y déplacer non, en sortir puis revenir de nouveau ; tant qu'on y reste, le délai des dégâts par heure est renouvelé.

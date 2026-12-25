@@ -1,4 +1,4 @@
-import { z } from '../lib/route.js'; import { CAPS, POOLS } from './spellEffects.js'; import { cfgAll } from './content.js';
+import { z } from '../lib/route.js'; import { CAPS, shiftCap } from './spellEffects.js'; import { cfgAll } from './content.js';
 /**
  * Foi et Pactes réglés en admin (migration 44) : réglages (game_config.faith / game_config.pact), calculs purs et
  * application d'un bonus temporaire (temp_buffs, rétabli au tick horaire).
@@ -47,8 +47,7 @@ export async function expireBuffs(db: any, where: string, params: any[] = []) {
   const capped = new Set<number>();   // invocations / pactes max qui baissent : les derniers au-delà disparaissent (game/caps.ts)
   for (const r of rows) if ((CAPS as readonly string[]).includes(r.stat)) {
     if ((r.stat === 'summon_cap' || r.stat === 'pact_cap') && r.delta > 0) capped.add(r.character_id);
-    await db.query(`UPDATE characters SET ${r.stat}=GREATEST(0, ${r.stat}-$2) WHERE id=$1`, [r.character_id, r.delta]);
-    for (const [cur, max] of Object.values(POOLS)) if (max === r.stat) await db.query(`UPDATE characters SET ${cur}=LEAST(${cur}, ${max}) WHERE id=$1`, [r.character_id]);
+    await shiftCap(db, 'characters', r.character_id, r.stat, -r.delta);
   }
   for (const id of capped) await (await import('./caps.js')).enforceCaps(db, id);
   return rows.length;

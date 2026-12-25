@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 // Lot 1 : boutique par race (objets, sorts) et parchemins de fabrication (objet, sort, bâtiment).
 describe.skipIf(!process.env.DATABASE_URL)('Boutique par race et parchemins', () => {

@@ -39,6 +39,8 @@ export const deathLoss = (xp: number, gold: number, pct: number) => ({ xp: Math.
 export async function die(db: any, victim: any, killerCharId: number | null) {
   await db.query('UPDATE divine_items SET holder_character_id=$2 WHERE holder_character_id=$1', [victim.id, killerCharId]);
   if (killerCharId) await refreshSurcharge(db, killerCharId);
+  await (await import('./upkeep.js')).endUpkeepsAtDeath(db, victim.id);   // entretiens « jusqu'à sa mort » (migration 79)
+  const { rows: [at] } = await db.query('SELECT map_id, coord_x, coord_y FROM positions WHERE character_id=$1', [victim.id]);   // lieu de la mort, avant le renvoi
   const { rows: [m] } = await db.query('SELECT width w, height h FROM maps WHERE id=$1', [DEAD_MAP]);
   const c = await freeCell(db, DEAD_MAP, Math.floor(m.w / 2), Math.floor(m.h / 2), 20);
   await db.query('UPDATE positions SET map_id=$4, coord_x=$2, coord_y=$3 WHERE character_id=$1', [victim.id, c.x, c.y, DEAD_MAP]);
@@ -46,6 +48,7 @@ export async function die(db: any, victim: any, killerCharId: number | null) {
   const loss = deathLoss(Number(v.xp), Number(v.gold), Math.min(100, Math.max(0, Number(await cfgNum('death_loss_pct', 25)) || 0)));
   await db.query('UPDATE characters SET hp_current=hp_max, xp=xp-$2, xp_total=GREATEST(0, COALESCE(xp_total, 0)-$2), gold=gold-$3 WHERE id=$1', [victim.id, loss.xp, loss.gold]);   // l'XP totale accumulée ne baisse qu'à la mort
   await log(db, victim.id, `Mort : envoyé au Royaume des Morts${loss.xp || loss.gold ? ` (−${loss.xp} XP, −${loss.gold} or)` : ''}`);
+  if (at) await (await import('./raceEvolution.js')).noteDeath(db, victim, at);
 }
 /**
  * Transfert propre d'un objet divin (don admin / butin, phases 1-2-4) : une pièce = une ligne

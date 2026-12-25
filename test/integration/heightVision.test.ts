@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll } from 'vitest'; import { summonAndRide } from './_ride';
 // Vision / portée selon la hauteur : invocation montée terrestre ou aquatique = +taille ; volante = +6 (sans la taille) ; capacité passive d'un sort.
 // Coffre réglé par capitale ; coûts d'amélioration réglés en admin.

@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll } from 'vitest';
 // Lot C : toutes les caractéristiques offertes par un objet ; armure magique comptée partout.
 describe.skipIf(!process.env.DATABASE_URL)('Caractéristiques des objets et armure magique', () => {

@@ -2,7 +2,7 @@
 title: Socle admin (Étape 2 phase 1) : rôles, CRUD contenu, règles transverses, production, audit
 slug: admin-socle
 status: done
-updated: 2026-11-26
+updated: 2026-12-05
 files:
   - src/routes/admin.ts
   - src/routes/admin/core.ts
@@ -39,6 +39,7 @@ règles transverses (coûts, plafonds, modificateurs), cache de configuration, j
 Les phases suivantes (bestiaire, cases, joueurs, divins, races) s'y branchent (cards dédiées).
 
 ## Business rules
+- (migration 71) Races et rangs (`PUT /admin/content/races/{id}`, `/ranks/{id}`) : `look` = apparence 3D par défaut (clé `^[a-z0-9_]{1,40}$`, null = automatique). Section admin Boutique : card `shop-payments`.
 - Rôles `player | mod | admin` dans `accounts.role`, signés dans le JWT ; `/admin/*` réservé à `admin`, `mod` pour la modération.
 - Les INSERT/UPDATE génériques (`safeInsert`/`safeUpdate`) ne touchent que les colonnes réelles de la table : une clé inconnue est ignorée.
 - Règles transverses indexées par (kind singulier, ref_id) ; l'URL utilise le nom de table PLURIEL (`URL_KIND`/`kindOf`). Plafonds : `global | per_player | per_zone`.

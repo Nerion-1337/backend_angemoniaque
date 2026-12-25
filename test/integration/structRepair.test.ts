@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 // Migration 53 : régénération horaire des points de structure ; réparation par un joueur contre des ressources, au prorata.
 describe.skipIf(!process.env.DATABASE_URL)('Régénération et réparation des structures', () => {

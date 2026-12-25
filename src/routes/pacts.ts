@@ -49,7 +49,7 @@ async function parties(db: any, a: any, b: any) {
   return fail(400, 'Un pacte lie un Humain à un Ange, un Démon ou un demi-dieu');
 }
 /** Demande de pacte : l'Humain nomme un Ange/Démon, ou inversement. L'autre partie doit accepter ; plusieurs demandes possibles. */
-def(pacts, 'post', '/pacts/request', z.object({ characterId: z.number(), targetPseudo: z.string().min(1) }), (c, b) => tx(async db => {
+def(pacts, 'post', '/pacts/request', z.object({ characterId: z.number(), targetPseudo: z.string().min(1).max(40) }), (c, b) => tx(async db => {
   const me = await ownChar(db, c, b.characterId); const { rows: [t] } = await db.query('SELECT * FROM characters WHERE pseudo=$1', [b.targetPseudo]); if (!t) fail(404, 'Personnage introuvable');
   const { human, ethereal } = await parties(db, me, t);
   if ((await db.query('SELECT 1 FROM pacts WHERE human_id=$1 AND ethereal_id=$2', [human.id, ethereal.id])).rowCount) fail(409, 'Une demande ou un pacte existe déjà entre vous');

@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll } from 'vitest';
 // Races : zone d'apparition et limites (par compte, population) ; compte admin sans limite ; horloge persistante.
 describe.skipIf(!process.env.DATABASE_URL)('Races (apparition, limites) et horloge du monde', () => {

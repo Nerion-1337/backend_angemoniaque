@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 import { pool } from '../../src/lib/db.js';
 // Phase 4 : onglets admin Objets & Sorts — rareté (5 niveaux), usable_by (qui peut

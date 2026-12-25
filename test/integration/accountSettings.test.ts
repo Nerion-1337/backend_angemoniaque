@@ -1,3 +1,4 @@
+import './_admin';
 import { describe, test, expect, beforeAll } from 'vitest';
 // Compte : mot de passe modifiable (compte à mot de passe), /auth/me (mode de connexion) ; admin : comptes même sans personnage,
 // personnages d'un compte ; race réservée à l'évolution absente de la création.

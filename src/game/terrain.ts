@@ -40,6 +40,11 @@ const DEAD = {}, DEAD_RES = {};
 for (const k of ['deep', 'shallow', 'plain', 'forest', 'mountain']) DEAD[k] = mkDead(k);
 for (const r of RESOURCES3) DEAD_RES[r.kind] = mkDead(r.kind, r.id);
 
+// Le cercle (migration 98) : anneau d'arbres percé d'une ouverture autour d'une pierre seule. Rien ne le signale en jeu : ni nom, ni repère.
+export const DEAD_CIRCLE = Object.freeze({ x: 21, y: 13, r: 2 });
+const circleKind = (x, y) => { const dx = x - DEAD_CIRCLE.x, dy = y - DEAD_CIRCLE.y; if (Math.abs(dx) > 3 || Math.abs(dy) > 3) return null;
+  return !dx && !dy ? 'mountain' : Math.round(Math.hypot(dx, dy)) === 3 && !(dx === 2 && dy === 2) ? 'forest' : Math.hypot(dx, dy) < 3 ? 'plain' : null; };
+
 /** Scalaire d'élévation (0..1) ; interpolé entre les cases, exact aux coordonnées entières. */
 export function noiseAt(x, y, mapId = WORLD) {
   if (mapId === 2) return noise2(x, y);
@@ -51,6 +56,7 @@ export function noiseAt(x, y, mapId = WORLD) {
 export function terrain(x, y, mapId = WORLD) {
   if (mapId === MAP_HUMAN) return humanCell(x, y);
   if (mapId === 2) return terrain2(x, y);
+  const odd = mapId === 3 ? circleKind(x, y) : null; if (odd) return DEAD[odd];
   const v = procNoise(x, y), k = v < 0.14 ? 'deep' : v < 0.22 ? 'shallow' : v < 0.58 ? 'plain' : v < 0.74 ? 'forest' : 'mountain', u = DEAD_RES[k];
   return u && h0(x + 31.7, y + 17.3) < RARE3 ? u : DEAD[k];
 }

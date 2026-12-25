@@ -1,3 +1,4 @@
+import { effAir } from './layers.js';
 import { FLY_LEVEL } from './levels.js'; import { activeMount, summonLoco } from './movement.js';
 /**
  * Portée des attaques (migrations 36 et 46). Deux portées :
@@ -33,7 +34,7 @@ export async function targetElevation(db: any, t: { kind: string; id: number; ro
   if (t.kind === 'character') return mountElevation(await activeMount(db, t.id));
   if (t.kind === 'summon') return (await summonLoco(db, t.row))?.flying ? FLY_LEVEL : 0;
   if (t.kind === 'building') return 0;
-  const l: string[] = t.row.locomotion ?? []; return l.includes('air') ? FLY_LEVEL : 0;
+  return effAir(t.row.locomotion, t.row.airborne) ? FLY_LEVEL : 0;   // en vol (migration 78)
 }
 /** Arme portée la plus longue (main principale ou seconde main) : { reach, fullAt, name } ; sans arme : portée 1. */
 export async function weaponReach(db: any, charId: number) {

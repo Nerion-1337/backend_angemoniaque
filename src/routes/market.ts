@@ -55,7 +55,9 @@ def(market, 'post', '/shop/buy', z.object({ characterId: z.number(), itemId: z.n
   const { rows: [it] } = await db.query(`SELECT * FROM items WHERE id=$2 AND ${FOR_RACE}`, [me.race, b.itemId]); if (!it) fail(404, 'Article introuvable');
   await checkCap(db, 'item', it.id, me.id);   // plafond de détenteurs (migration 63)
   if (it.shop_stock <= 0) fail(409, 'Réserve de la faction épuisée'); if (me.gold < it.price) fail(409, 'Or insuffisant'); if (await bagRoom(db, me.id) <= 0) fail(409, 'Inventaire plein');
-  await db.query('UPDATE items SET shop_stock=shop_stock-1 WHERE id=$1', [it.id]); await db.query('UPDATE characters SET gold=gold-$2 WHERE id=$1', [me.id, it.price]); await db.query('INSERT INTO character_items(character_id,item_id) VALUES ($1,$2)', [me.id, it.id]); return { ok: true };
+  // Réserve décomptée de façon atomique : deux acheteurs, une seule pièce → un seul passe.
+  if (!(await db.query('UPDATE items SET shop_stock=shop_stock-1 WHERE id=$1 AND (shop_stock IS NULL OR shop_stock > 0)', [it.id])).rowCount) fail(409, 'Réserve de la faction épuisée');
+  await db.query('UPDATE characters SET gold=gold-$2 WHERE id=$1', [me.id, it.price]); await db.query('INSERT INTO character_items(character_id,item_id) VALUES ($1,$2)', [me.id, it.id]); return { ok: true };
 }));
 /** Mettre en vente (marché de sa race) : un objet du sac (parchemins compris, jamais équipé) ou une quantité d'une ressource du sac.
  *  Un sort ne se vend pas : il est appris (vendre son parchemin). */
@@ -96,7 +98,7 @@ def(market, 'post', '/market/{id}/buy', z.object({ characterId: z.number(), plac
 def(market, 'get', '/chest/{characterId}', null, c => tx(async db => { const me = await ownChar(db, c, P(c, 'characterId')), place = await atCapital(db, me, qPlace(c)), k = chestCols(place);
   const ch = await chestState(db, me.id, place);
   const lim = await chestLimits(db, me.race, place, me.guild_id);
-  return { place, size: me[k.size], max: lim.max, used: ch.used, nextCost: slotPrice(lim, me[k.size]), gold: Number(me[k.gold] ?? 0), goldCap: goldCap(lim.goldPerSlot, me[k.size]), items: (await db.query(`SELECT i.id,i.name,i.rarity, ${ITEM_CAT('i')} cat FROM character_items ci JOIN items i ON i.id=ci.item_id WHERE ci.character_id=$1 AND ci.in_chest AND ci.chest_kind=$2`, [me.id, place])).rows,
+  return { place, size: ch.size, base: me[k.size], paid: Number(me[k.paid] ?? 0), max: lim.max, used: ch.used, nextCost: slotPrice(lim, me[k.size]), gold: Number(me[k.gold] ?? 0), goldCap: goldCap(lim.goldPerSlot, ch.size), items: (await db.query(`SELECT i.id,i.name,i.rarity, ${ITEM_CAT('i')} cat FROM character_items ci JOIN items i ON i.id=ci.item_id WHERE ci.character_id=$1 AND ci.in_chest AND ci.chest_kind=$2`, [me.id, place])).rows,
     resources: resStacks(ch.resources, ch.st) }; }));
 /** Ressources entre sac et coffre (tout, ou `qty`) : place vérifiée en piles des deux côtés. */
 def(market, 'post', '/chest/resource', z.object({ characterId: z.number(), resource: z.string().max(60), qty: z.number().int().min(1).optional(), to: z.enum(['chest', 'bag']), place: Place }), (c, b) => tx(async db => {
@@ -113,13 +115,13 @@ def(market, 'post', '/chest/resource', z.object({ characterId: z.number(), resou
 def(market, 'post', '/chest/expand', z.object({ characterId: z.number(), place: Place }), (c, b) => tx(async db => {
   const me = await ownChar(db, c, b.characterId), place = await atCapital(db, me, b.place), k = chestCols(place), size = Number(me[k.size]);
   const lim = await chestLimits(db, me.race, place, me.guild_id), max = lim.max, cost = slotPrice(lim, size);   // coût par palier réglé par capitale
-  if (max && size >= max) fail(409, `Coffre à sa capacité maximale (${max} emplacements)`);
+  if (max && size >= max) fail(409, `Coffre à sa capacité maximale (${max} emplacements achetés en or ; les places payantes s'ajoutent en plus)`);   // places payées hors limite (migration 97)
   if (me.gold < cost) fail(409, `Or insuffisant (${cost})`); await db.query(`UPDATE characters SET gold=gold-$2, ${k.size}=${k.size}+1 WHERE id=$1`, [me.id, cost]); return { size: size + 1, cost };
 }));
 /** Or du coffre (2026-11-28) : déposer (`amount` > 0) ou retirer (< 0), dans la limite de emplacements × or par emplacement. */
 def(market, 'post', '/chest/gold', z.object({ characterId: z.number(), amount: z.number().int().min(-1e12).max(1e12).refine(v => v !== 0, 'Montant nul'), place: Place }), (c, b) => tx(async db => {
   const me = await ownChar(db, c, b.characterId), place = await atCapital(db, me, b.place), k = chestCols(place);
-  const { rows: [r] } = await db.query(`SELECT gold, ${k.gold} chest_gold, ${k.size} chest_size FROM characters WHERE id=$1 FOR UPDATE`, [me.id]), cap = goldCap((await chestLimits(db, me.race, place, me.guild_id)).goldPerSlot, r.chest_size);
+  const { rows: [r] } = await db.query(`SELECT gold, ${k.gold} chest_gold, ${k.size} + ${k.paid} chest_size FROM characters WHERE id=$1 FOR UPDATE`, [me.id]), cap = goldCap((await chestLimits(db, me.race, place, me.guild_id)).goldPerSlot, r.chest_size);
   if (b.amount > 0 && Number(r.gold) < b.amount) fail(409, `Or insuffisant sur vous (${r.gold})`);
   if (b.amount < 0 && Number(r.chest_gold) < -b.amount) fail(409, `Or insuffisant dans le coffre (${r.chest_gold})`);
   if (b.amount > 0 && Number(r.chest_gold) + b.amount > cap) fail(409, `Coffre plein : ${cap} or au plus (${r.chest_size} emplacements)`);
