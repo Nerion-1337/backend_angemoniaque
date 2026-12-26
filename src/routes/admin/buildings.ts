@@ -89,7 +89,7 @@ def(buildingRoutes, 'delete', '/admin/content/buildings/{id}', null, async c => 
 });
 /** Poser une structure d'un type (migration 50) : copie du type, nom propre, race (capitale) ; case libre d'abord. */
 def(buildingRoutes, 'post', '/admin/structures/place', z.object({ typeId: z.number().int(), mapId: z.number().int(), x: z.number().int().min(0), y: z.number().int().min(0),
-  name: z.string().trim().max(80).optional(), race: z.string().max(30).optional() }), async (c, b) => {
+  name: z.string().trim().max(80).optional(), race: z.string().max(40).optional() }), async (c, b) => {
   const { rows: [m] } = await pool.query('SELECT width, height FROM maps WHERE id=$1', [b.mapId]); if (!m) fail(404, 'Monde inconnu');
   if (b.x >= m.width || b.y >= m.height) fail(400, 'Hors de la carte');
   if ((await pool.query('SELECT 1 FROM positions WHERE map_id=$1 AND coord_x=$2 AND coord_y=$3 AND item_id IS NULL', [b.mapId, b.x, b.y])).rowCount) fail(409, 'Case occupée');

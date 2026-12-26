@@ -17,7 +17,7 @@ const Recipe = z.object({
   energyCost: z.number().int().min(0).max(1000).default(0),
   divineEnergyCost: z.number().int().min(0).max(1000).default(0),
   /** Migration 63 : races qui peuvent utiliser le parchemin ([] = toutes) et rang minimum (palier ; null = aucun). */
-  races: z.array(z.string().max(40)).max(10).default([]), minRank: z.number().int().min(0).max(50).nullable().default(null)
+  races: z.array(z.string().max(40)).max(50).default([]), minRank: z.number().int().min(0).max(50).nullable().default(null)
 });
 const check = async (b: any) => {
   if (!(await pool.query(`SELECT 1 FROM ${TABLE[b.targetKind]} WHERE id=$1`, [b.targetId])).rowCount) fail(404, 'Cible inconnue');

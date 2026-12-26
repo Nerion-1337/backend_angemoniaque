@@ -160,7 +160,7 @@ def(forum, 'put', '/forum/mod/accounts/{id}/mute', z.object({ hours: z.number().
 // ---- Réglages (admin : middleware /admin/*)
 const CatBody = z.object({ name: z.string().trim().min(2).max(80), description: z.string().max(400).default(''), kind: z.enum(['announce', 'forum']).default('forum'),
   position: z.number().int().min(0).max(999).default(0), read_access: z.enum(['public', 'members', 'staff']).default('public'), post_access: z.enum(['members', 'staff']).default('members'),
-  races: z.array(z.string().max(30)).max(10).default([]), min_rank: z.number().int().min(1).max(10).default(1), locked: z.boolean().default(false), hidden: z.boolean().default(false), races_hidden: z.boolean().default(false) });
+  races: z.array(z.string().max(40)).max(50).default([]), min_rank: z.number().int().min(1).max(10).default(1), locked: z.boolean().default(false), hidden: z.boolean().default(false), races_hidden: z.boolean().default(false) });
 const CAT_COLS = ['name', 'description', 'kind', 'position', 'read_access', 'post_access', 'races', 'min_rank', 'locked', 'hidden', 'races_hidden'] as const;
 const catVal = (b: any, k: string) => (k === 'races' ? JSON.stringify(b[k]) : b[k]);
 def(forum, 'get', '/admin/forum/categories', null, async () => (await pool.query('SELECT * FROM forum_categories ORDER BY position, id')).rows);
