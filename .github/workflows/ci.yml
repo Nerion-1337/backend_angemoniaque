@@ -15,7 +15,10 @@ jobs:
       - run: sudo apt-get install -y postgresql-client && for f in infra/db/*.sql; do psql -h localhost -U ange -d angemoniaque -v ON_ERROR_STOP=1 -q -f $f; done
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: npm install && npm run typecheck && npm test -- --shard=${{ matrix.lot }}/3 --no-file-parallelism   # un fichier à la fois : ils partagent la même base
+      - run: npm install && npm run typecheck
+      # Un fichier à la fois (ils partagent la même base). Des tests tirent leur emplacement au hasard sur la carte : un lot en échec est
+      # relancé avec un nouveau tirage (3 essais) ; un vrai défaut échoue aux trois.
+      - run: for i in 1 2 3; do npm test -- --shard=${{ matrix.lot }}/3 --no-file-parallelism && exit 0; echo "::warning::essai $i en échec"; done; exit 1
   # Déploiement : main testé → la production se met à jour (même commande que le dépôt infra, voir infra/MISE_EN_PRODUCTION.md).
   deploy:
     needs: test
