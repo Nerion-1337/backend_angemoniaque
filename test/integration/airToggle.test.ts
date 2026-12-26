@@ -11,12 +11,15 @@ describe.skipIf(!process.env.DATABASE_URL)('Vol / sol des créatures', () => {
   };
   const login = async (email: string) => { let r = await call('/auth/register', { email, password: 'Lune-Brisee-2026!' }); if (r.status !== 200) r = await call('/auth/login', { email, password: 'Lune-Brisee-2026!' }); return r.j.token; };
   const air = async (col: string, id: number) => (await pool.query(`SELECT air FROM positions WHERE ${col}=$1`, [id])).rows[0].air;
+  const NEAR = [[3, 2], [2, 3], [2, 2], [4, 2]];
   beforeAll(async () => {
     app = (await import('../../src/app')).app; pool = (await import('../../src/lib/db')).pool; (await import('../../src/game/rules')).rng.roll = () => 0;
     T.adm = await login(process.env.ADMIN_EMAIL ?? 'admin@ange.local');
     T.tk = await login(`av${s}@x.fr`); T.c = (await call('/characters', { pseudo: `av${s}`, race: 'human' }, T.tk)).j.id;
     T.btk = await login(`aw${s}@x.fr`); T.b = (await call('/characters', { pseudo: `aw${s}`, race: 'demon' }, T.btk)).j.id;
-    for (let i = 0; i < 300 && !T.at; i++) { const x = 20 + ((s + i * 29) % 100), y = 20 + ((s * 5 + i * 13) % 100);
+    const { terrain } = await import('../../src/game/terrain');   // cases du héros, de B et voisines de B toutes sèches
+    const land = (x: number, y: number) => !['shallow', 'deep', 'volcano'].includes(terrain(x, y, 3).kind), dry = (x: number, y: number) => land(x, y) && land(x + 3, y + 3) && NEAR.every(([dx, dy]) => land(x + dx, y + dy));
+    for (let i = 0; i < 300 && !T.at; i++) { const x = 20 + ((s + i * 29) % 100), y = 20 + ((s * 5 + i * 13) % 100); if (!dry(x, y)) continue;
       if (!(await pool.query('SELECT 1 FROM positions WHERE map_id=3 AND coord_x BETWEEN $1 AND $2 AND coord_y BETWEEN $3 AND $4', [x - 4, x + 4, y - 4, y + 4])).rowCount) T.at = { x, y }; }
     await call(`/admin/players/${T.c}/teleport`, { map: 3, x: T.at.x, y: T.at.y }, T.adm);
     await pool.query('UPDATE positions SET map_id=3, coord_x=$2, coord_y=$3 WHERE character_id=$1', [T.b, T.at.x + 3, T.at.y + 3]);
@@ -48,8 +51,9 @@ describe.skipIf(!process.env.DATABASE_URL)('Vol / sol des créatures', () => {
   });
   test('monstre posé sol + air : en vol par défaut, posé en admin ; en vol il ne reçoit pas de corps à corps, au sol oui ; ses modes de type ne le protègent pas', async () => {
     const ty = (await call('/admin/content/monsters', { name: `Harpie${s}`, hp_max: 500, hp_current: 500, locomotion: ['land', 'air'], attack_modes: { melee: false, ranged: true, spell: true } }, T.adm)).j.id;
-    const { terrain } = await import('../../src/game/terrain');   // case sèche (se poser : terrestre) voisine de B (T.at + 3,3)
-    const c = [[3, 2], [2, 3], [2, 2], [4, 2]].map(([dx, dy]) => ({ x: T.at.x + dx, y: T.at.y + dy })).find(q => !['shallow', 'deep'].includes(terrain(q.x, q.y, 3).kind))!;
+    // case libre voisine de B (T.at + 3,3), sèche par construction : une monture des tests précédents peut occuper l'une d'elles
+    const taken = (await pool.query('SELECT coord_x x, coord_y y FROM positions WHERE map_id=3 AND coord_x BETWEEN $1 AND $1+4 AND coord_y BETWEEN $2 AND $2+4', [T.at.x, T.at.y])).rows;
+    const c = NEAR.map(([dx, dy]) => ({ x: T.at.x + dx, y: T.at.y + dy })).find(q => !taken.some((o: any) => o.x === q.x && o.y === q.y))!;
     const pl = await call('/admin/bestiary/place', { monsterId: ty, mapId: 3, ...c }, T.adm); expect(pl.status, JSON.stringify(pl.j)).toBe(200); const m = pl.j.id;
     expect(await air('monsters_id', m)).toBe(true);
     const hit = () => call('/combat/attack', { characterId: T.b, targetMonsterId: m }, T.btk);

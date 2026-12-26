@@ -11,7 +11,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Couches, portée, XP de combat, entr
   const login = async (email: string) => { let r = await call('/auth/register', { email, password: 'Lune-Brisee-2026!' }); if (r.status !== 200) r = await call('/auth/login', { email, password: 'Lune-Brisee-2026!' }); return r.j.token; };
   const mk = async (n: string) => { const tk = await login(`${n}${s}@x.fr`), id = (await call('/characters', { pseudo: `${n}${s}`, race: 'human' }, tk)).j.id; return { tk, id }; };
   const pos = async (id: number) => (await pool.query('SELECT coord_x x, coord_y y, map_id m FROM positions WHERE character_id=$1', [id])).rows[0];
-  const empty = async (m: number, x: number, y: number) => !['shallow', 'deep', 'volcano'].includes(terrain(x, y, m).kind) && !(await pool.query('SELECT 1 FROM positions WHERE map_id=$1 AND coord_x BETWEEN $2-1 AND $2+1 AND coord_y BETWEEN $3-1 AND $3+1', [m, x, y])).rowCount;
+  const empty = async (m: number, x: number, y: number) => [0, 1, 2, 3, 4].every(d => !['shallow', 'deep', 'volcano'].includes(terrain(x + d, y, m).kind)) && !(await pool.query('SELECT 1 FROM positions WHERE map_id=$1 AND coord_x BETWEEN $2-1 AND $2+1 AND coord_y BETWEEN $3-1 AND $3+1', [m, x, y])).rowCount;
   /** Zone libre (case + voisines) dans le Monde des Morts, hors zone sacrée. */
   const spot = async (seed: number) => { for (let i = 0; i < 200; i++) { const x = 8 + ((seed + i * 37) % 84), y = 8 + ((seed * 7 + i * 53) % 84); if (await empty(3, x, y)) return { x, y }; } throw new Error('aucune zone libre'); };
   const tp = (id: number, c: any) => pool.query('UPDATE positions SET map_id=3, coord_x=$2, coord_y=$3 WHERE character_id=$1', [id, c.x, c.y]);

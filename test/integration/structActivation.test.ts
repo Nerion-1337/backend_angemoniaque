@@ -9,7 +9,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Activation des structures, XP totale
     return { status: r.status, j: await r.json().catch(() => null) };
   };
   const login = async (email: string) => { let r = await call('/auth/register', { email, password: 'Lune-Brisee-2026!' }); if (r.status !== 200) r = await call('/auth/login', { email, password: 'Lune-Brisee-2026!' }); return r.j.token; };
-  const empty = async (x: number, y: number) => !['shallow', 'deep', 'volcano'].includes(terrain(x, y, 3).kind) && !(await pool.query('SELECT 1 FROM positions WHERE map_id=3 AND coord_x BETWEEN $1-2 AND $1+2 AND coord_y BETWEEN $2-2 AND $2+2', [x, y])).rowCount;
+  const empty = async (x: number, y: number) => [0, 1, 2, 3, 4].every(d => !['shallow', 'deep', 'volcano'].includes(terrain(x + d, y, 3).kind)) && !(await pool.query('SELECT 1 FROM positions WHERE map_id=3 AND coord_x BETWEEN $1-2 AND $1+2 AND coord_y BETWEEN $2-2 AND $2+2', [x, y])).rowCount;
   const spot = async (seed: number) => { for (let i = 0; i < 400; i++) { const x = 15 + ((seed + i * 37) % 120), y = 15 + ((seed * 7 + i * 53) % 120); if (await empty(x, y)) return { x, y }; } throw new Error('aucune zone libre'); };
   const me = async () => (await pool.query('SELECT xp, xp_total, gold FROM characters WHERE id=$1', [T.c])).rows[0];
   const building = async (body: any) => {

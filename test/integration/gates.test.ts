@@ -13,7 +13,8 @@ describe.skipIf(!process.env.DATABASE_URL)('Portes, zones des structures, mort, 
   const login = async (email: string) => { let r = await call('/auth/register', { email, password: 'Lune-Brisee-2026!' }); if (r.status !== 200) r = await call('/auth/login', { email, password: 'Lune-Brisee-2026!' }); return r.j.token; };
   const mk = async (n: string, race: string) => { const tk = await login(`${n}${s}@x.fr`), r = await call('/characters', { pseudo: `${n}${s}`, race }, tk); expect(r.status, JSON.stringify(r.j)).toBe(200); return { tk, id: r.j.id, pseudo: `${n}${s}` }; };
   const pos = async (id: number) => (await pool.query('SELECT coord_x x, coord_y y, map_id m FROM positions WHERE character_id=$1', [id])).rows[0];
-  const empty = async (m: number, x: number, y: number) => !['shallow', 'deep', 'volcano'].includes(terrain(x, y, m).kind) && !(await pool.query('SELECT 1 FROM positions WHERE map_id=$1 AND coord_x BETWEEN $2-2 AND $2+2 AND coord_y BETWEEN $3-2 AND $3+2', [m, x, y])).rowCount;
+  /** Case libre dont les 4 voisines de droite sont praticables (monstres et héros y sont posés). */
+  const empty = async (m: number, x: number, y: number) => [0, 1, 2, 3, 4].every(d => !['shallow', 'deep', 'volcano'].includes(terrain(x + d, y, m).kind)) && !(await pool.query('SELECT 1 FROM positions WHERE map_id=$1 AND coord_x BETWEEN $2-2 AND $2+2 AND coord_y BETWEEN $3-2 AND $3+2', [m, x, y])).rowCount;
   const spot = async (m: number, seed: number) => { for (let i = 0; i < 400; i++) { const x = 20 + ((seed + i * 37) % 110), y = 20 + ((seed * 7 + i * 53) % 110); if (await empty(m, x, y)) return { x, y }; } throw new Error('aucune zone libre'); };
   const tp = (id: number, m: number, c: any) => pool.query('UPDATE positions SET map_id=$4, coord_x=$2, coord_y=$3 WHERE character_id=$1', [id, c.x, c.y, m]);
   const building = async (body: any, m: number, c: any) => {
