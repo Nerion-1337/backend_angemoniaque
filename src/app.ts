@@ -14,6 +14,7 @@ app.onError((e: any, c) => {
   if (e instanceof HttpError) return c.json({ error: e.message }, e.status as any);
   if (e.code === '23505') return c.json({ error: 'Déjà existant ou case occupée' }, 409);
   if (e.code === '23514' && e.constraint === 'characters_gold_nonneg') return c.json({ error: 'Or insuffisant' }, 409);   // filet de la migration 88
+  if (e.code === '23503' && /still referenced/.test(e.detail ?? '')) return c.json({ error: 'Encore utilisé en jeu (joueur, carte, invocation ou niveau supérieur)' }, 409);
   if (e.code === '40P01') return c.json({ error: 'Action simultanée en conflit : réessayez' }, 409);   // verrous croisés (ownChar FOR UPDATE)
   if (e.code === 'P0001' || e.code === '23514') return c.json({ error: e.message }, 400);
   console.error(e); return c.json({ error: 'Erreur interne' }, 500);

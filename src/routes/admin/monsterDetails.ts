@@ -79,6 +79,7 @@ def(spellRoutes, 'put', '/admin/content/spells/{id}', Spell.partial(), async (c,
   return row;
 });
 def(spellRoutes, 'delete', '/admin/content/spells/{id}', null, async c => {
+  if ((await pool.query('SELECT 1 FROM character_spells WHERE spell_id=$1', [P(c, 'id')])).rowCount) fail(409, 'Sort appris par des joueurs');
   const r = await pool.query('DELETE FROM spells WHERE id=$1 RETURNING id', [P(c, 'id')]);
   if (!r.rowCount) fail(404, 'Sort inconnu');
   await audit(c, 'spell.delete', 'spell', P(c, 'id'), null, null);
