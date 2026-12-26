@@ -36,21 +36,22 @@ async function record(m: Mail, from: string, providerId: string | null, error: s
     return Number(r.id);
   } catch (e: any) { console.error('[email] journal impossible :', e.message); return null; }   // le journal ne bloque jamais un envoi
 }
+/** Remet le message au fournisseur, sans journal ; identifiant chez le fournisseur, ou null. `key` : clé d'idempotence (pas de double envoi). */
+export async function deliver(m: Mail, key?: string): Promise<string | null> {
+  const from = m.from ?? defaultFrom(), p = provider();
+  if (p === 'resend') return (await resend('POST', '/emails', { from, to: list(m.to), cc: m.cc?.length ? m.cc : undefined, bcc: m.bcc?.length ? m.bcc : undefined, subject: m.subject, text: m.text, html: m.html,
+    headers: m.inReplyTo ? { 'In-Reply-To': m.inReplyTo, References: m.inReplyTo } : undefined }, key)).id ?? null;
+  if (p === 'smtp') { await transport()!.sendMail({ from, to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, text: m.text, html: m.html, ...(m.inReplyTo ? { inReplyTo: m.inReplyTo, references: m.inReplyTo } : {}) }); return null; }
+  if (!process.env.VITEST) throw new Error('Aucun fournisseur d’email réglé (RESEND_API_KEY ou SMTP_HOST)');
+  outbox.push(m); if (outbox.length > 50) outbox.shift(); return null;
+}
 /** Envoie puis journalise ; une erreur du fournisseur est notée (« échec ») puis relancée. Renvoie le n° dans `emails`. */
 export async function sendMail(m: Mail): Promise<number | null> {
-  const from = m.from ?? defaultFrom(), p = provider(); let id: string | null = null;
-  try {
-    if (p === 'resend') id = (await resend('POST', '/emails', { from, to: list(m.to), cc: m.cc?.length ? m.cc : undefined, bcc: m.bcc?.length ? m.bcc : undefined, subject: m.subject, text: m.text, html: m.html,
-      headers: m.inReplyTo ? { 'In-Reply-To': m.inReplyTo, References: m.inReplyTo } : undefined })).id ?? null;
-    else if (p === 'smtp') await transport()!.sendMail({ from, to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, text: m.text, html: m.html, ...(m.inReplyTo ? { inReplyTo: m.inReplyTo, references: m.inReplyTo } : {}) });
-    else {
-      outbox.push(m); if (outbox.length > 50) outbox.shift();
-      if (!process.env.VITEST) {   // email automatique : l'inscription continue, l'échec est visible dans admin › Emails ; message écrit par un admin : erreur
-        if (m.kind === 'manual') throw new Error('Aucun fournisseur d’email réglé (RESEND_API_KEY ou SMTP_HOST)');
-        console.warn(`[email non envoyé : aucun fournisseur] à ${m.to} — ${m.subject}\n${m.text}`);
-        return record(m, from, null, 'Aucun fournisseur d’email réglé');
-      }
-    }
-  } catch (e: any) { await record(m, from, null, String(e.message ?? e).slice(0, 500)); throw e; }
+  const from = m.from ?? defaultFrom(); let id: string | null;
+  if (provider() === 'none' && m.kind !== 'manual' && !process.env.VITEST) {   // email automatique : l'inscription continue, l'échec est visible dans admin › Emails
+    console.warn(`[email non envoyé : aucun fournisseur] à ${m.to} — ${m.subject}\n${m.text}`);
+    return record(m, from, null, 'Aucun fournisseur d’email réglé');
+  }
+  try { id = await deliver(m); } catch (e: any) { await record(m, from, null, String(e.message ?? e).slice(0, 500)); throw e; }
   return record(m, from, id, null);
 }
