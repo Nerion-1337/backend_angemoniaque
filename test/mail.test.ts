@@ -8,3 +8,9 @@ test('SMTP : prod TLS obligatoire, Mailpit en clair hors production seulement, r
   expect(smtpOptions({ SMTP_HOST: 'mailpit', SMTP_PORT: '1025', SMTP_TLS: 'off' })).toMatchObject({ secure: false, requireTLS: false, auth: undefined });
   expect(smtpOptions({ SMTP_HOST: 'mailpit', SMTP_PORT: '1025', SMTP_TLS: 'off', NODE_ENV: 'production' })).toMatchObject({ requireTLS: true });   // jamais en clair en prod
 });
+test('jetons des liens masqués ; adresse seule ; version texte d’un HTML', async () => {
+  const { maskLinks, bareAddr } = await import('../src/lib/mail'), { htmlToText } = await import('../src/routes/admin/emails');
+  expect(maskLinks('https://a.eu/#reset/AbC-_0123456789xyzXYZ fin')).toBe('https://a.eu/#reset/[lien masqué] fin');
+  expect(bareAddr('Augurion <No-Reply@a.eu>')).toBe('no-reply@a.eu'); expect(bareAddr('x@a.eu')).toBe('x@a.eu');
+  expect(htmlToText('<style>p{}</style><p>A&amp;B</p><ul><li>un</li></ul><a href="https://x.fr">ici</a>')).toBe('A&B\n\n- un\nici (https://x.fr)');
+});

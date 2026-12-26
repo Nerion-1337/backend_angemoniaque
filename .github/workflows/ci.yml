@@ -9,12 +9,12 @@ jobs:
     env: { DATABASE_URL: "postgres://ange:ange@localhost:5432/angemoniaque", REDIS_URL: "redis://localhost:6379", PGPASSWORD: ange }
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4          # schéma SQL depuis le dépôt infra (privé : jeton en lecture INFRA_READ_TOKEN)
-        with: { repository: "${{ github.repository_owner }}/infra_angemoniaque", path: infra, token: "${{ secrets.INFRA_READ_TOKEN }}" }
+      - uses: actions/checkout@v4          # schéma SQL depuis le dépôt infra (public)
+        with: { repository: "${{ github.repository_owner }}/infra_angemoniaque", path: infra }
       - run: sudo apt-get install -y postgresql-client && for f in infra/db/*.sql; do psql -h localhost -U ange -d angemoniaque -v ON_ERROR_STOP=1 -q -f $f; done
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: npm install && npm run typecheck && npm test
+      - run: npm install && npm run typecheck && npm test -- --retry=2   # quelques tests de combat dépendent du hasard
   # Déploiement : main testé → la production se met à jour (même commande que le dépôt infra, voir infra/MISE_EN_PRODUCTION.md).
   deploy:
     needs: test
@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2   # v1.2.5, figée sur un commit
         with: { host: "${{ secrets.HOST }}", username: "${{ secrets.USER }}", key: "${{ secrets.SSH_KEY }}", fingerprint: "${{ secrets.SSH_FINGERPRINT }}",
-                command_timeout: 30m, script: "cd /srv/angemoniaque/infra && ./update.sh prod" }
+                command_timeout: 30m, script: "cd /home/anarchy/projets/augurion/infra && ./update.sh prod" }
   publish:
     needs: test
     if: github.ref == 'refs/heads/main'

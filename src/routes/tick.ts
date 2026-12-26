@@ -1,8 +1,9 @@
-import { purgeLogins } from '../lib/logins.js';
+import { purgeLogins } from '../lib/logins.js'; import { purgeEmails } from '../lib/inbox.js';
 import { pool } from '../db/pool.js'; import { BURN_DAMAGE } from '../game/terrain.js'; import { cfgNum } from '../game/content.js'; import { hourlySpawns, reincarnateDue } from '../game/spawn.js'; import { applyTileSpells } from '../game/tileTypes.js'; import { forgetRested } from '../game/spellSummon.js';
 import { expireSummons } from '../game/spellSummon.js'; import { hourlySpellEffects } from '../game/spellTick.js'; import { revertTempRanks } from '../game/rankUp.js'; import { regenDeposits } from '../game/deposits.js'; import { faithCfg, expireBuffs } from '../game/faithPact.js'; import { syncGates, realmsOff, realmSql, realmStatus, doors } from '../game/gates.js'; import { respawnStructures } from '../game/spawn.js'; import { regenStructures } from '../game/structRepair.js';
 /** Tick horaire : XP/or (× multiplicateur global), régénération PV/énergie, production des bâtiments, expiration des buffs. */
 export async function hourlyTick() {
+  await purgeEmails();   // journal des emails automatiques : 12 mois (migration 9A)
   await purgeLogins();   // connexions des comptes : 12 mois après leur dernier usage (migration 95)
   const xpRate = await cfgNum('xp_rate', 1);
   // Une seule statistique de régénération (recovery) restaure Vie, Énergie ET Énergie divine : héros, montures, invocations, monstres.
