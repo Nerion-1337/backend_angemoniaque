@@ -1,4 +1,4 @@
-import { def, router, z, P } from '../../lib/route.js'; import { pool, fail } from '../../lib/db.js';
+import { def, router, z, P } from '../../lib/route.js'; import { pool, fail, tx } from '../../lib/db.js';
 import { audit } from '../../lib/audit.js'; import { bumpContent } from '../../game/content.js';
 import { terrain } from '../../game/terrain.js'; import { cellTaken, isAirLoco, canToggleAir, setAirborne } from '../../game/layers.js'; import { attachDivine } from '../../game/respawn.js'; import { BerserkWhen } from '../../game/monsterAi.js';
 export const bestiaryRoutes = router();
@@ -114,11 +114,16 @@ def(bestiaryRoutes, 'put', '/admin/bestiary/ai/{monsterId}', InstAi, async (c, b
 });
 /** Retire un placement (case libérée) ; l'instance placée/sauvage est supprimée avec son butin. */
 def(bestiaryRoutes, 'delete', '/admin/bestiary/place/{posId}', null, async c => {
-  const { rows: [p] } = await pool.query('SELECT * FROM positions WHERE id=$1', [P(c, 'posId')]);
-  if (!p?.monsters_id) fail(404, 'Placement inconnu');
-  const { rows: [m] } = await pool.query('SELECT data FROM monsters WHERE id=$1', [p.monsters_id]);
-  await pool.query('DELETE FROM positions WHERE id=$1', [p.id]);
-  if (m && (m.data?.placed || m.data?.spawned)) await pool.query('DELETE FROM monsters WHERE id=$1', [p.monsters_id]);
+  const p = await tx(async db => {   // tout ou rien : un monstre encore utilisé (gardien, lié à un joueur) garde sa case
+    const { rows: [p] } = await db.query('SELECT * FROM positions WHERE id=$1', [P(c, 'posId')]);
+    if (!p?.monsters_id) fail(404, 'Placement inconnu');
+    const { rows: [m] } = await db.query('SELECT data FROM monsters WHERE id=$1', [p.monsters_id]), own = m && (m.data?.placed || m.data?.spawned);
+    if (own && (await db.query('SELECT 1 FROM divine_items WHERE guardian_monster_id=$1', [p.monsters_id])).rowCount) fail(409, 'Ce monstre est gardien d\'objets divins');
+    if (own && (await db.query('SELECT 1 FROM character_monster WHERE monster_id=$1', [p.monsters_id])).rowCount) fail(409, 'Ce monstre est lié à un joueur');
+    await db.query('DELETE FROM positions WHERE id=$1', [p.id]);
+    if (own) await db.query('DELETE FROM monsters WHERE id=$1', [p.monsters_id]);
+    return p;
+  });
   await bumpContent(); await audit(c, 'monster.unplace', 'position', p.id, null, null);
   return { ok: true };
 });
