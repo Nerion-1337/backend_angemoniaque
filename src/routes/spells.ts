@@ -92,6 +92,8 @@ def(spells, 'post', '/spells/cast', z.object({ characterId: z.number(), spellId:
   if (tp) { await doTeleport(db, me, a, tp); results.push({ target: a.sm?.name ?? me.pseudo, effect: `se téléporte en (${tp.x}, ${tp.y})${energy ? ` (−${energy} énergie)` : ''}` }); }
   await (await import('../game/upkeep.js')).startUpkeep(db, me.id, sp, e.durationH ?? 0, made.summonId ?? null);   // entretien par heure (migration 79)
   if (!affectsTargets(e) && !e.summon && !tp) results.push({ target: me.pseudo, effect: 'aucun effet' });
+  // Dernier sort lancé par le personnage lui-même : condition de passage de rang (migration 9D).
+  if (!a.sm && !String(sp.source).startsWith('capacité')) await db.query('UPDATE characters SET last_spell_id=$2, last_spell_at=now() WHERE id=$1', [me.id, sp.id]);
   // XP du sort (spells.xp_use) : une fois par lancer, pondérée par l'écart de rang avec la première cible autre que soi.
   const xpT = targets.find(t => !(t.kind === 'character' && t.id === me.id));   // lancé par une invocation qui gagne de l'XP : l'XP est la sienne (migration 80)
   const xp = a.sm && await summonEarns(db, a.sm) ? await gainSummonXp(db, a.sm, sp.xp_use ?? 0, xpT) : await gainXp(db, me.id, sp.xp_use ?? 0, xpT);

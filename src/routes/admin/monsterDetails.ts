@@ -1,3 +1,4 @@
+import { assertNotInRanks } from '../../game/rankUp.js';
 import { RarityKey, assertRarity } from '../../game/rarities.js';
 import { def, router, z, P } from '../../lib/route.js'; import { pool, fail } from '../../lib/db.js';
 import { Effects } from '../../game/spellEffects.js'; import { Cond } from '../../game/conditions.js';
@@ -80,6 +81,7 @@ def(spellRoutes, 'put', '/admin/content/spells/{id}', Spell.partial(), async (c,
 });
 def(spellRoutes, 'delete', '/admin/content/spells/{id}', null, async c => {
   if ((await pool.query('SELECT 1 FROM character_spells WHERE spell_id=$1', [P(c, 'id')])).rowCount) fail(409, 'Sort appris par des joueurs');
+  await assertNotInRanks(pool, 'spell', P(c, 'id'));
   const r = await pool.query('DELETE FROM spells WHERE id=$1 RETURNING id', [P(c, 'id')]);
   if (!r.rowCount) fail(404, 'Sort inconnu');
   await audit(c, 'spell.delete', 'spell', P(c, 'id'), null, null);

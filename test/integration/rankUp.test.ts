@@ -67,4 +67,50 @@ describe.skipIf(!process.env.DATABASE_URL)('Passage de rang par conditions', () 
     r = await call(`/admin/players/${T.c}`, { specialization_id: T.r[3], strength: 50 }, T.adm, 'PUT'); expect(r.status).toBe(200);
     c = await ch(); expect(c).toMatchObject({ rank_name: 'Champion', strength: 50, hp_max: 410, hp_current: 380 });
   });
+
+  // Migration 9D : rang précédent facultatif, objets à posséder, sort lancé juste avant ; paliers non consécutifs ; pièces divines.
+  test('paliers non consécutifs, rang précédent, objet à posséder, sort juste avant, pièces divines rendues', async () => {
+    const tk = await login(`rs${s}@x.fr`), k2 = `rs${s}`, put = (n: number, b: any) => call(`/admin/content/ranks/${R[n]}/requirements`, b, T.adm, 'PUT'), R: any = {};
+    await call('/admin/content/races', { key: k2, name: 'Sauteur', base_stats: {} }, T.adm);
+    for (const n of [2, 4, 6]) { const r = await call('/admin/content/ranks', { race: k2, name: `P${n}`, current_rank: n, hp_max: 100 * n, recovery: 5, see: 5, strength: 5, agility: 5, energy_max: 60 }, T.adm); expect(r.status, JSON.stringify(r.j)).toBe(200); R[n] = r.j.id; }
+    const sp = async (name: string) => (await call('/admin/content/spells', { name: `${name}${s}`, energyCost: 0, effects: { target: 'single', range: 0, heal: 1 } }, T.adm)).j.id;
+    const A = await sp('Trépas'), B = await sp('Autre'), hold = T.cat.items[1].id;
+    const mk = await call('/characters', { pseudo: `rs${s}`, race: k2 }, tk); expect(mk.status, JSON.stringify(mk.j)).toBe(200);
+    const id = mk.j.id, get = async () => (await call(`/characters/${id}/rank-up`, undefined, tk)).j;
+    const up = (b: any = {}) => call(`/characters/${id}/rank-up`, b, tk), cast = async (spellId: number) => { const r = await call('/spells/cast', { characterId: id, spellId }, tk); expect(r.status, JSON.stringify(r.j)).toBe(200); };
+    for (const x of [A, B]) await call(`/admin/players/${id}/grant`, { kind: 'spell', refId: x }, T.adm);
+    expect((await put(4, { permanent: { spellId: 999999 } })).status).toBe(404); expect((await put(4, { permanent: { holdItems: [{ itemId: 999999 }] } })).status).toBe(404);
+
+    // 2 → 4 (aucun palier 3) ; le palier 6 exige le rang précédent : ni proposé, ni accessible
+    expect((await put(4, { permanent: { holdItems: [{ itemId: hold, qty: 1 }], spellId: A } })).status).toBe(200);
+    expect((await put(6, { permanent: {} })).status).toBe(200);
+    let g = await get(); expect(g.next, JSON.stringify(g)).toMatchObject({ name: 'P4', rank: 4 }); expect(g.options).toHaveLength(1); expect(g.missing.permanent).toHaveLength(2);
+    expect(g.names.spells[A]).toContain('Trépas'); expect((await up({ rankId: R[6] })).status).toBe(409); expect((await up({ rankId: 'x' })).status).toBe(400);
+    // rang précédent non exigé : le palier 6 s'ouvre depuis le palier 2
+    await put(6, { permanent: { previousRank: false, energyCost: 1 } }); g = await get(); expect(g.options.map((o: any) => o.next.name)).toEqual(['P4', 'P6']);
+    // objet équipé : possédé ; au coffre : non
+    await pool.query('INSERT INTO character_items(character_id,item_id,qty,in_chest) VALUES ($1,$2,1,true)', [id, hold]); expect((await get()).missing.permanent).toHaveLength(2);
+    await pool.query("UPDATE character_items SET in_chest=false, equipped_slot='amulet' WHERE character_id=$1 AND item_id=$2", [id, hold]); expect((await get()).missing.permanent).toHaveLength(1);
+    // sort : autre sort entre les deux, ou trop ancien → refus
+    await cast(A); expect((await get()).missing.permanent).toEqual([]);
+    await cast(B); expect((await up()).status).toBe(409);
+    await cast(A); await pool.query("UPDATE characters SET last_spell_at=now() - interval '6 minutes' WHERE id=$1", [id]); expect((await up()).status).toBe(409);
+    await cast(A); const r = await up(); expect(r.status, JSON.stringify(r.j)).toBe(200); expect(r.j.rank).toBe('P4');
+    expect((await pool.query('SELECT qty FROM character_items WHERE character_id=$1 AND item_id=$2', [id, hold])).rows).toEqual([{ qty: 1 }]);   // jamais consommé
+    expect((await pool.query('SELECT last_spell_id FROM characters WHERE id=$1', [id])).rows[0].last_spell_id).toBeNull();   // un lancer = un passage
+    // suppression refusée tant qu'un passage l'exige
+    expect((await call(`/admin/content/items/${hold}`, undefined, T.adm, 'DELETE')).status).toBe(409);
+    const C = await sp('Libre'); await put(4, { permanent: { spellId: C } }); expect((await call(`/admin/content/spells/${C}`, undefined, T.adm, 'DELETE')).status).toBe(409);
+    await put(4, {}); expect((await call(`/admin/content/spells/${C}`, undefined, T.adm, 'DELETE')).status).toBe(200);
+
+    // même objet à donner et à posséder : il en faut un de plus ; la pièce divine détenue compte, puis est rendue
+    const { rows: [dv] } = await pool.query("INSERT INTO divine_items(kind,item_id) SELECT kind, item_id FROM divine_items WHERE item_id IS NOT NULL LIMIT 1 RETURNING id, item_id");
+    await put(6, { permanent: { items: [{ itemId: dv.item_id, qty: 1 }], holdItems: [{ itemId: dv.item_id, qty: 1 }] } });
+    await pool.query('UPDATE divine_items SET holder_character_id=$2 WHERE id=$1', [dv.id, id]);
+    expect((await get()).missing.permanent).toHaveLength(1);
+    await put(6, { permanent: { items: [{ itemId: dv.item_id, qty: 1 }] } });
+    expect((await up()).j).toMatchObject({ rank: 'P6' });
+    expect((await pool.query('DELETE FROM divine_items WHERE id=$1 RETURNING holder_character_id h', [dv.id])).rows[0].h).toBeNull();
+    expect((await get()).next).toBeNull();
+  });
 });

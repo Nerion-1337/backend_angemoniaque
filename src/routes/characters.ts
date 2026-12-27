@@ -1,5 +1,5 @@
 import { OpenAPIHono } from '@hono/zod-openapi'; import { def, router, z, P } from '../lib/route.js'; import { pool, tx, ownChar, posOf, fail } from '../lib/db.js'; import { summonStats } from '../game/summonGear.js'; import { attackCost } from './combat.js';
-import { statUpgradeCost, upgradeTier, multisOf, UPGRADABLE } from '../game/rules.js'; import { applySpec } from '../game/divine.js'; import { spawn } from '../game/spawn.js'; import { Kit, startRank, grantKit } from '../game/startKit.js'; import { nextRank, rankUp, MODES } from '../game/rankUp.js'; import { activeMount, actor } from '../game/movement.js'; import { gearStats, maxSummons, statBreakdown } from '../game/stats.js'; import { weaponReach, attackRange } from '../game/reach.js'; import { chestLimits } from './market.js'; import { canUseDivineEnergy } from '../game/rules.js';
+import { statUpgradeCost, upgradeTier, multisOf, UPGRADABLE } from '../game/rules.js'; import { applySpec } from '../game/divine.js'; import { spawn } from '../game/spawn.js'; import { Kit, startRank, grantKit } from '../game/startKit.js'; import { rankOptions, rankUp, MODES } from '../game/rankUp.js'; import { activeMount, actor } from '../game/movement.js'; import { gearStats, maxSummons, statBreakdown } from '../game/stats.js'; import { weaponReach, attackRange } from '../game/reach.js'; import { chestLimits } from './market.js'; import { canUseDivineEnergy } from '../game/rules.js';
 import { dbRole } from '../middleware/auth.js'; import { cfgAll } from '../game/content.js'; import { evolutions, evolve, deleteCharacter } from '../game/raceEvolution.js'; import { gainXp, rankCombat } from '../game/xp.js'; import { log } from '../lib/db.js'; import { slotLimit, slotState } from '../game/shop.js';
 export const characters = router();
 /**
@@ -60,14 +60,16 @@ def(characters, 'get', '/characters/{id}/evolutions', null, c => tx(async db => 
 def(characters, 'post', '/characters/{id}/evolve', z.object({ race: z.string().max(40) }), (c, b) => tx(async db => evolve(db, await ownChar(db, c, P(c, 'id')), b.race)));
 /** Passage au rang suivant par conditions (lot 3) : aperçu (conditions, ce qui manque, rang temporaire en cours) puis passage. */
 def(characters, 'get', '/characters/{id}/rank-up', null, (c) => tx(async db => {
-  const ch = await ownChar(db, c, P(c, 'id')), n = await nextRank(db, ch);
-  return { temp: ch.temp_rank ?? null, next: n ? { id: n.next.id, name: n.next.name, rank: n.next.current_rank, prereq_xp: n.next.prereq_xp } : null, requirements: n?.req ?? null, missing: n?.missing ?? null };
+  const ch = await ownChar(db, c, P(c, 'id')), { names, options } = await rankOptions(db, ch);
+  const list = options.map(o => ({ next: { id: o.next.id, name: o.next.name, rank: o.next.current_rank, prereq_xp: o.next.prereq_xp }, requirements: o.req, missing: o.missing }));
+  return { temp: ch.temp_rank ?? null, ...(list[0] ?? { next: null, requirements: null, missing: null }), options: list, names };
 }));
-// Corps facultatif { mode } (définitif par défaut) : lu à la main, un POST sans corps reste valide.
+// Corps facultatif { mode, rankId } (définitif, rang suivant par défaut) : lu à la main, un POST sans corps reste valide.
 def(characters, 'post', '/characters/{id}/rank-up', null, (c) => tx(async db => {
-  const mode = (await c.req.json().catch(() => ({})))?.mode ?? 'permanent';
+  const b = await c.req.json().catch(() => ({})), mode = b?.mode ?? 'permanent', rankId = b?.rankId ?? undefined;
+  if (rankId !== undefined && !Number.isInteger(rankId)) fail(400, 'rankId : entier attendu');
   if (!(MODES as readonly string[]).includes(mode)) fail(400, 'mode : permanent ou temporary');
-  return rankUp(db, await ownChar(db, c, P(c, 'id')), mode);
+  return rankUp(db, await ownChar(db, c, P(c, 'id')), mode, rankId);
 }));
 /** Allure d'une invocation (migration 41) : design, icône et déplacement de son type de monstre. */
 const summonLook = async (db: any, sm: any) => (sm.monster_id ? (await db.query('SELECT model, icon, locomotion FROM monsters WHERE id=$1', [sm.monster_id])).rows[0] : null) ?? {};

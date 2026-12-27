@@ -1,3 +1,4 @@
+import { assertNotInRanks } from '../../game/rankUp.js';
 import { assertRarity } from '../../game/rarities.js'; import { Cond } from '../../game/conditions.js';
 import { def, router, z, P } from '../../lib/route.js'; import { pool, fail } from '../../lib/db.js';
 import { audit } from '../../lib/audit.js'; import { bumpContent, divineCap } from '../../game/content.js';
@@ -103,6 +104,7 @@ def(itemRoutes, 'delete', '/admin/content/items/{id}', null, async c => {
   const id = P(c, 'id');
   if ((await pool.query('SELECT 1 FROM character_items WHERE item_id=$1', [id])).rowCount) fail(409, 'Objet détenu par des joueurs');
   if ((await pool.query('SELECT 1 FROM divine_items WHERE item_id=$1', [id])).rowCount) fail(409, 'Supprimez d’abord les exemplaires divins de cet objet');
+  await assertNotInRanks(pool, 'item', id);
   await pool.query('DELETE FROM items WHERE id=$1', [id]);
   await bumpContent(); await audit(c, 'item.delete', 'item', id, null, null);
   return { ok: true };

@@ -2,7 +2,7 @@
 title: Passage de rang par conditions (voies définitive et temporaire, objets, ressources, énergie)
 slug: rank-up
 status: done
-updated: 2026-11-25
+updated: 2026-12-27
 files:
   - src/game/rankUp.ts
   - src/routes/characters.ts
@@ -19,7 +19,7 @@ Passage au rang suivant par conditions réglées sur chaque rang : objets, resso
 deux voies indépendantes (définitive, temporaire), proposables en même temps ; le joueur choisit.
 
 ## Business rules
-- Les conditions d'un rang (`specializations.requirements`) décrivent le passage DEPUIS le rang précédent de la même race : `{ permanent, temporary }`, chaque voie `null` ou ses conditions ; `{}` ou deux `null` = pas de passage par conditions (409).
+- Les conditions d'un rang (`specializations.requirements`) décrivent le passage VERS ce rang dans la même race : `{ permanent, temporary }`, chaque voie `null` ou ses conditions ; `{}` ou deux `null` = pas de passage par conditions (409).
 - Le joueur choisit la voie (`POST /characters/{id}/rank-up` corps `{ mode }`, défaut `permanent`, corps facultatif) ; voie absente → 409 ; `GET` renvoie `missing` par voie.
 - Chaque voie a ses propres objets, ressources, énergie et règle de consommation ; XP prérequis et quota sont communs.
 - Conditions : objets dans le SAC (ni équipés ni au coffre), ressources (id du catalogue), énergie, `prereq_xp` du rang, quota `max_population_percent` ; ce qui manque est listé (409).
@@ -28,6 +28,13 @@ deux voies indépendantes (définitive, temporaire), proposables en même temps 
 - Temporaire : rang précédent mémorisé (`characters.temp_rank.stats.specialization_id`) ; au tick qui suit l'échéance, retour à ce rang par `applySpec` (même règle qu'une descente : les points achetés pendant le rang temporaire restent).
 - Un rang temporaire en cours interdit un nouveau passage (409) ; rang maximal → 409.
 - Admin : objets et ressources des deux voies vérifiés (404) ; `PUT /admin/content/ranks/{id}/requirements` remplace tout ; l'ancien format `{ mode, … }` est refusé (400, schéma strict) — la migration 24 a converti les données existantes.
+- Rang suivant = palier le plus proche au-dessus dans la race : les numéros peuvent sauter (2, 4, 6).
+- `previousRank` (par voie, défaut vrai) : faux = la voie s'ouvre depuis n'importe quel rang inférieur. `GET` renvoie `options` (un élément par rang accessible) et `names` ; `next` / `requirements` / `missing` = première option ; `POST` accepte `{ mode, rankId }`.
+- `holdItems` : objets à posséder, jamais consommés (sac, équipés, pièces divines ; pas le coffre), EN PLUS de ceux consommés s'il s'agit du même objet.
+- `spellId` + `spellMinutes` (défaut 5) : dernier sort lancé par le personnage lui-même (`characters.last_spell_id/at`, migration 9D ; ni monture ni créature contrôlée), effacé par le passage : un lancer ne sert qu'une fois.
+- Les pièces divines détenues (`divine_items.item_id`) comptent comme l'objet correspondant ; consommées, elles sont rendues (sans détenteur).
+- Un objet ou un sort exigé par un passage ne se supprime pas (409, `assertNotInRanks`).
+- Toutes les conditions renseignées d'une voie sont exigées ensemble.
 - Le passage historique par objets divins (`/divine/rank-up`, humains / anges / démons) reste disponible.
 
 ## Gotchas

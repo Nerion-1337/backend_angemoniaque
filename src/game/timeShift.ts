@@ -16,6 +16,7 @@ const SHIFTS = [
   "UPDATE characters SET burn_until=burn_until-make_interval(hours=>$1) WHERE burn_until IS NOT NULL",
   "UPDATE pacts SET ready_at=ready_at-make_interval(hours=>$1) WHERE ready_at IS NOT NULL",
   "UPDATE characters SET temp_rank=jsonb_set(temp_rank, '{until}', to_jsonb((temp_rank->>'until')::timestamptz - make_interval(hours=>$1))) WHERE temp_rank ? 'until'",
+  "UPDATE characters SET last_spell_at=last_spell_at-make_interval(hours=>$1) WHERE last_spell_at IS NOT NULL",
   "UPDATE character_items SET equipped_at=equipped_at-make_interval(hours=>$1) WHERE equipped_at IS NOT NULL",
   "UPDATE summon_items SET equipped_at=equipped_at-make_interval(hours=>$1)",
 ];
