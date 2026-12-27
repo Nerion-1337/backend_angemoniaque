@@ -15,8 +15,8 @@ describe.skipIf(!process.env.DATABASE_URL)('Pactes : limites, délais, origine d
     T.adm = await login(process.env.ADMIN_EMAIL ?? 'admin@ange.local');
     T.pact0 = (await call('/admin/content/pact', undefined, T.adm)).j;
     await call('/admin/content/pact', { stats: ['strength'] }, T.adm, 'PUT');
-    T.strong = (await call('/admin/content/pact-tiers', { name: `Fort${s}`, xp_hour: 5, gold_hour: 5, percent: 50, duration_h: 2, cooldown_h: 3, max_assign: 2 }, T.adm)).j;
-    T.weak = (await call('/admin/content/pact-tiers', { name: `Faible${s}`, xp_hour: 1, gold_hour: 1, percent: 10, duration_h: 1, cooldown_h: 1 }, T.adm)).j;
+    T.strong = (await call('/admin/content/pact-tiers', { group_id: T.pact0.groups[0].id, name: `Fort${s}`, xp_hour: 5, gold_hour: 5, percent: 50, duration_h: 2, cooldown_h: 3, max_assign: 2 }, T.adm)).j;
+    T.weak = (await call('/admin/content/pact-tiers', { group_id: T.pact0.groups[0].id, name: `Faible${s}`, xp_hour: 1, gold_hour: 1, percent: 10, duration_h: 1, cooldown_h: 1 }, T.adm)).j;
     T.ang = await mk('pa', 'angel'); T.h = [await mk('ph1', 'human'), await mk('ph2', 'human'), await mk('ph3', 'human')];
     T.p = [];
     for (const h of T.h) { const r = await call('/pacts/request', { characterId: h.id, targetPseudo: T.ang.pseudo }, h.tk); expect(r.status, JSON.stringify(r.j)).toBe(200); T.p.push(r.j.id);

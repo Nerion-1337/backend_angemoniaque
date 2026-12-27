@@ -67,9 +67,9 @@ describe.skipIf(!process.env.DATABASE_URL)('Classement, foi et pactes', () => {
   });
 
   test('pactes : compositions (admin), choix par l\'Ange, transfert en %, PV insuffisants, recharge, limite par rang', async () => {
-    expect((await call('/admin/content/pact-tiers', { name: `Bad${s}`, xp_hour: 1, gold_hour: 1, percent: 0, duration_h: 1, cooldown_h: 0 }, T.adm)).status).toBe(400);
-    const tier = await call('/admin/content/pact-tiers', { name: `Fort${s}`, xp_hour: 7, gold_hour: 2, percent: 50, duration_h: 1, cooldown_h: 2 }, T.adm); expect(tier.status, JSON.stringify(tier.j)).toBe(200);
-    expect((await call('/admin/content/pact-tiers', { name: `Fort${s}`, xp_hour: 1, gold_hour: 1, percent: 5, duration_h: 1, cooldown_h: 0 }, T.adm)).status).toBe(409);
+    expect((await call('/admin/content/pact-tiers', { group_id: T.pact0.groups[0].id, name: `Bad${s}`, xp_hour: 1, gold_hour: 1, percent: 0, duration_h: 1, cooldown_h: 0 }, T.adm)).status).toBe(400);
+    const tier = await call('/admin/content/pact-tiers', { group_id: T.pact0.groups[0].id, name: `Fort${s}`, xp_hour: 7, gold_hour: 2, percent: 50, duration_h: 1, cooldown_h: 2 }, T.adm); expect(tier.status, JSON.stringify(tier.j)).toBe(200);
+    expect((await call('/admin/content/pact-tiers', { group_id: T.pact0.groups[0].id, name: `Fort${s}`, xp_hour: 1, gold_hour: 1, percent: 5, duration_h: 1, cooldown_h: 0 }, T.adm)).status).toBe(409);
     expect((await call('/admin/content/pact', { stats: ['strength', 'hp_max'] }, T.adm, 'PUT')).status).toBe(200);
     const r = await call('/pacts/request', { characterId: T.hum.id, targetPseudo: T.ang.pseudo }, T.hum.tk); expect(r.status).toBe(200);
     const inc = (await call(`/pacts/${T.ang.id}`, undefined, T.ang.tk)).j.incoming.find((p: any) => p.id === r.j.id);

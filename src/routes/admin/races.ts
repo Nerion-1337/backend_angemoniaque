@@ -97,6 +97,9 @@ def(raceRoutes, 'post', '/admin/content/ranks', z.object({
   const { rows: [row] } = await pool.query(
     `INSERT INTO specializations(race,${keys.join(',')}) VALUES ($1,${keys.map((_, i) => '$' + (i + 2)).join(',')}) RETURNING *`,
     [b.race, ...keys.map(k => b[k] ?? null)]);
+  // Race dont tous les rangs proposent des pactes avec le même onglet (Anges, Démons) : le nouveau rang aussi (migration 9C).
+  await pool.query(`UPDATE specializations SET pact_patron=true, pact_group_id=o.g FROM (SELECT min(pact_group_id) g FROM specializations WHERE race=$2 AND id<>$1
+    HAVING count(*) > 0 AND bool_and(pact_patron) AND count(DISTINCT pact_group_id)=1) o WHERE id=$1`, [row.id, b.race]);
   await bumpContent(); await audit(c, 'rank.create', 'rank', row.id, null, b);
   return row;
 });

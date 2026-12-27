@@ -29,8 +29,9 @@ export const pactAmount = (value: number, percent: number) => (value > 0 ? Math.
 export const godIncome = (followers: number, f: Pick<FaithCfgT, 'followersStep' | 'xpHour' | 'goldHour'>) => {
   const k = Math.floor(followers / f.followersStep); return { xp: k * f.xpHour, gold: k * f.goldHour };
 };
-/** Pactes simultanés par défaut quand le rang n'a pas de réglage (`max_pacts` NULL) : Humain 1 ; Ange / Démon 3, +1 par rang au-dessus de 2. */
-export const defaultMaxPacts = (race: string, rank: number) => (race === 'human' ? 1 : ['angel', 'demon'].includes(race) ? 3 + Math.max(0, rank - 2) : 0);
+/** Pactes simultanés par défaut quand le rang n'a pas de réglage (`max_pacts` NULL) : Humain 1 ; Ange / Démon et tout rang qui propose
+ *  des pactes (`gives`) 3, +1 par rang au-dessus de 2 ; autres 0. */
+export const defaultMaxPacts = (race: string, rank: number, gives = false) => (gives || ['angel', 'demon'].includes(race) ? 3 + Math.max(0, rank - 2) : race === 'human' ? 1 : 0);
 /** Délai lisible (secondes → « 1 h 05 » / « 12 min »). */
 export const fmtWait = (s: number) => { const t = Math.ceil(s / 60), h = Math.floor(t / 60), m = t % 60; return h ? `${h} h${m ? ` ${String(m).padStart(2, '0')}` : ''}` : `${Math.max(1, m)} min`; };   // minutes arrondies au total (jamais « 47 h 60 »)
 

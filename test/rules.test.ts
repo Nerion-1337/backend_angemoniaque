@@ -66,7 +66,7 @@ test('foi / pactes : coût proportionnel arrondi au supérieur, % arrondi au sup
   expect(blessingCost({ max: 5, maxH: 10, cost: 10 }, 5, 10)).toBe(10); expect(blessingCost({ max: 5, maxH: 10, cost: 10 }, 3, 4)).toBe(3); expect(blessingCost({ max: 4, maxH: 4, cost: 8 }, 1, 1)).toBe(1);
   expect(pactAmount(21, 50)).toBe(11); expect(pactAmount(10, 30)).toBe(3); expect(pactAmount(7, 10)).toBe(1); expect(pactAmount(0, 50)).toBe(0);
   expect(godIncome(7, { followersStep: 3, xpHour: 2, goldHour: 5 })).toEqual({ xp: 4, gold: 10 });
-  expect([defaultMaxPacts('human', 6), defaultMaxPacts('angel', 1), defaultMaxPacts('demon', 4), defaultMaxPacts('nephilim', 4)]).toEqual([1, 3, 5, 0]);
+  expect([defaultMaxPacts('human', 6), defaultMaxPacts('angel', 1), defaultMaxPacts('demon', 4), defaultMaxPacts('nephilim', 4), defaultMaxPacts('nephilim', 4, true), defaultMaxPacts('human', 4, true)]).toEqual([1, 3, 5, 0, 5, 5]);
 });
 test('portée d’attaque : mêlée = arme seule, distance = personnage + arme − 1', async () => {
   const { attackRange } = await import('../src/game/reach');

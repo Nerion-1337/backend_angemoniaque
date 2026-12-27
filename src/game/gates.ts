@@ -16,7 +16,7 @@ export const FACTIONS = ['demon', 'angel'] as const;
 export const FOREVER = 8.64e15;
 export type Realm = 'demon' | 'angel' | 'demigod';
 export const REALM_LABEL: Record<Realm, string> = { demon: 'démoniaques', angel: 'angéliques', demigod: 'des demi-dieux' };
-/** Camp d'un pacte selon la race de l'Ange / Démon / demi-dieu qui le propose. */
+/** Camp d'un pacte selon la race de celui qui le propose. Autres races (Néphilim, Spectres…) : aucune porte ne les concerne, jamais suspendus. */
 export const pactRealm = (etherealRace: string): Realm => (etherealRace === 'human' ? 'demigod' : etherealRace as Realm);
 export const realmSql = (col: string) => `(CASE ${col} WHEN 'human' THEN 'demigod' ELSE ${col} END)`;
 
@@ -46,7 +46,7 @@ export function realmStatus(all: any[]) {
 export const realmsOff = (st: ReturnType<typeof realmStatus>) => (Object.keys(st) as Realm[]).filter(r => !st[r].pactsOn);
 export async function checkPactRealm(db: any, etherealRace: string) {
   const r = pactRealm(etherealRace), s = realmStatus(await doors(db))[r];
-  if (!s.pactsOn) fail(409, `Pactes ${REALM_LABEL[r]} suspendus : ${s.reason}`);
+  if (s && !s.pactsOn) fail(409, `Pactes ${REALM_LABEL[r]} suspendus : ${s.reason}`);
 }
 
 /** Bonus des portes ouvertes (règles générales) : caractéristique → valeur, par camp. */

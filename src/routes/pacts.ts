@@ -11,42 +11,43 @@ import { pactCfg, pactAmount, applyBuff, defaultMaxPacts, fmtWait, CARD_SQL } fr
  * Migration 48 : un demi-dieu (Humain dont le rang a `pact_patron`) propose aussi des pactes aux Humains de rang inférieur, avec
  * ses propres compositions (`pact_tiers.realm = 'demigod'`) ; il y tient le rôle de l'Ange / du Démon (`ethereal_id`). Les pactes
  * d'un camp sont suspendus selon l'état des portes (game/gates.ts).
+ * Migration 9C : « propose des pactes » (`pact_patron`) se règle pour chaque rang de chaque race, avec l'onglet de compositions
+ * dont il dispose (`pact_group_id` → `pact_groups`). Celui qui reçoit reste un Humain ; entre Humains, de rang inférieur.
  */
 export const TIER_CHANGE_H = 48;
 export const pacts = router();
-const ETHEREAL = ['demon', 'angel'];
 type Role = 'human_id' | 'ethereal_id';
 /** Rôle par défaut : Humain côté Humain ; Ange / Démon côté Ange / Démon. Un demi-dieu tient les deux selon le pacte. */
 const roleOf = (ch: any): Role => (ch.race === 'human' ? 'human_id' : 'ethereal_id');
-async function specOf(db: any, ch: any) { return (await db.query('SELECT current_rank, max_pacts, pact_patron FROM specializations WHERE id=$1', [ch.specialization_id])).rows[0]; }
+async function specOf(db: any, ch: any) { return (await db.query('SELECT name, current_rank, max_pacts, pact_patron FROM specializations WHERE id=$1', [ch.specialization_id])).rows[0]; }
 /** Pactes simultanés : réglage du rang, sinon règle par défaut (demi-dieu qui propose : comme un Ange / Démon de son palier). */
 /** Maximum de pactes du personnage (rôle selon sa race) : utilisé par game/caps.ts. */
 export const maxPactsFor = (db: any, ch: any) => maxPactsOf(db, ch);
 async function maxPactsOf(db: any, ch: any, role: Role = roleOf(ch)) {
   const s = await specOf(db, ch);
-  return (s.max_pacts ?? defaultMaxPacts(role === 'ethereal_id' && ch.race === 'human' ? 'angel' : ch.race, s.current_rank)) + (Number(ch.pact_cap) || 0);   // + bonus de sorts
+  return (s.max_pacts ?? defaultMaxPacts(ch.race, s.current_rank, role === 'ethereal_id' && (ch.race === 'human' || s.pact_patron))) + (Number(ch.pact_cap) || 0);   // + bonus de sorts
 }
-/** Compositions encore attribuables par cet Ange / Démon (hors pacte `except`), dans l'ordre. */
+/** Compositions de l'onglet attribué au rang de celui qui propose (aucune si son rang ne propose pas), hors pacte `except`, dans l'ordre. */
 async function freeTiers(db: any, etherealId: number, except = 0) {
   return (await db.query(`SELECT t.*, (SELECT count(*)::int FROM pacts p WHERE p.ethereal_id=$1 AND p.tier_id=t.id AND p.id<>$2) used FROM pact_tiers t
-    WHERE t.realm = (SELECT CASE race WHEN 'human' THEN 'demigod' ELSE 'ethereal' END FROM characters WHERE id=$1) ORDER BY t.sort, t.id`, [etherealId, except])).rows
+    WHERE t.group_id = (SELECT s.pact_group_id FROM characters c JOIN specializations s ON s.id=c.specialization_id WHERE c.id=$1 AND s.pact_patron) ORDER BY t.sort, t.id`, [etherealId, except])).rows
     .map((t: any) => ({ ...t, full: t.max_assign != null && t.used >= t.max_assign }));
 }
 const activeCount = async (db: any, ch: any, role: Role = roleOf(ch)) => (await db.query(`SELECT count(*)::int n FROM pacts WHERE active AND ${role}=$1`, [ch.id])).rows[0].n;
 async function checkLimits(db: any, ...who: [any, Role][]) {
   for (const [ch, role] of who) { const max = await maxPactsOf(db, ch, role); if (await activeCount(db, ch, role) >= max) fail(409, `${ch.pseudo} a atteint son nombre maximal de pactes (${max})`); }
 }
-/** Parties d'un pacte : Humain + Ange / Démon, ou Humain + demi-dieu (rang `pact_patron`, palier supérieur à celui de l'Humain). */
+/** Parties d'un pacte : un Humain et celui qui le propose (rang `pact_patron`, toutes races ; Humain : de palier supérieur). */
 async function parties(db: any, a: any, b: any) {
   const ah = a.race === 'human', bh = b.race === 'human';
-  if (ah !== bh) { const [human, ethereal] = ah ? [a, b] : [b, a]; if (ETHEREAL.includes(ethereal.race)) return { human, ethereal }; }
+  if (ah !== bh) { const [human, ethereal] = ah ? [a, b] : [b, a], s = await specOf(db, ethereal); if (s.pact_patron) return { human, ethereal }; fail(400, `${ethereal.pseudo} ne peut pas proposer de pacte à son rang (${s.name})`); }
   else if (ah && bh) {
     const [sa, sb] = [await specOf(db, a), await specOf(db, b)];
     if (sa.pact_patron && sa.current_rank > sb.current_rank) return { human: b, ethereal: a };
     if (sb.pact_patron && sb.current_rank > sa.current_rank) return { human: a, ethereal: b };
-    fail(400, 'Entre Humains, seul un demi-dieu propose un pacte, à un Humain de rang inférieur');
+    fail(400, 'Entre Humains, seul un rang autorisé (demi-dieu) propose un pacte, à un Humain de rang inférieur');
   }
-  return fail(400, 'Un pacte lie un Humain à un Ange, un Démon ou un demi-dieu');
+  return fail(400, 'Un pacte lie un Humain à un être qui propose des pactes');
 }
 /** Demande de pacte : l'Humain nomme un Ange/Démon, ou inversement. L'autre partie doit accepter ; plusieurs demandes possibles. */
 def(pacts, 'post', '/pacts/request', z.object({ characterId: z.number(), targetPseudo: z.string().min(1).max(40) }), (c, b) => tx(async db => {
@@ -59,7 +60,7 @@ def(pacts, 'post', '/pacts/request', z.object({ characterId: z.number(), targetP
 }));
 /** Pactes et demandes, avec la fiche publique de l'autre partie ; l'Ange/Démon reçoit le détail des compositions. */
 def(pacts, 'get', '/pacts/{characterId}', null, c => tx(async db => {
-  const me = await ownChar(db, c, P(c, 'characterId')), patron = me.race !== 'human' || !!(await specOf(db, me)).pact_patron;
+  const me = await ownChar(db, c, P(c, 'characterId')), patron = !!(await specOf(db, me)).pact_patron;
   const { rows } = await db.query(`SELECT p.id, p.active, p.requested_by, p.tier_id, t.name tier_name, t.duration_h::float, t.cooldown_h::float,
       GREATEST(0, EXTRACT(EPOCH FROM p.tier_changed_at + make_interval(hours => ${TIER_CHANGE_H}) - now()))::int tier_change_in_s,
       GREATEST(0, EXTRACT(EPOCH FROM p.ready_at - now()))::int ready_in_s,
@@ -70,7 +71,7 @@ def(pacts, 'get', '/pacts/{characterId}', null, c => tx(async db => {
     WHERE p.ethereal_id=$1 OR p.human_id=$1 ORDER BY p.id`, [me.id]);
   const tiers = patron ? await freeTiers(db, me.id) : [], st = realmStatus(await doors(db));
   for (const r of rows as any[]) { r.suspended = st[r.realm as 'demon']?.pactsOn === false ? st[r.realm as 'demon'].reason : null; }
-  const role: Role = patron ? 'ethereal_id' : 'human_id';
+  const role: Role = patron ? 'ethereal_id' : roleOf(me);
   return { active: rows.filter((r: any) => r.active), incoming: rows.filter((r: any) => !r.active && r.requested_by !== me.id), outgoing: rows.filter((r: any) => !r.active && r.requested_by === me.id),
     patron, tiers, stats: (await pactCfg()).stats, limit: { max: await maxPactsOf(db, me, role), used: await activeCount(db, me, role) } };
 }));
@@ -79,6 +80,7 @@ def(pacts, 'post', '/pacts/{id}/answer', z.object({ characterId: z.number(), acc
   if (p.requested_by === me.id) fail(403, 'Seule l’autre partie peut répondre à votre demande');
   if (!b.accept) { await db.query('DELETE FROM pacts WHERE id=$1', [p.id]); return { ok: true, accepted: false }; }
   const human = (await db.query('SELECT * FROM characters WHERE id=$1', [p.human_id])).rows[0], eth = (await db.query('SELECT * FROM characters WHERE id=$1', [p.ethereal_id])).rows[0];
+  if (!(await specOf(db, eth)).pact_patron) fail(409, `${eth.pseudo} ne propose plus de pacte à son rang`);
   await checkLimits(db, [human, 'human_id'], [eth, 'ethereal_id']); await db.query("UPDATE pacts SET active=true,status='active' WHERE id=$1", [p.id]);
   await log(db, human.id, `Pacte conclu avec ${eth.pseudo}`); await log(db, eth.id, `Pacte conclu avec ${human.pseudo}`); return { ok: true, accepted: true };
 }));

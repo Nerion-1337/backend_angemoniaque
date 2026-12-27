@@ -24,7 +24,8 @@ def(faithPactRoutes, 'get', '/admin/content/faith', null, async () => ({ ...(awa
 def(faithPactRoutes, 'put', '/admin/content/faith', FaithCfg, async (c, b) => {
   await saveCfg('faith', b); await bumpContent(); await audit(c, 'config.faith', 'config', undefined, null, b); return b;
 });
-def(faithPactRoutes, 'get', '/admin/content/pact', null, async () => ({ ...(await pactCfg()), all: STATS, tiers: (await pool.query('SELECT * FROM pact_tiers ORDER BY sort, id')).rows }));
+def(faithPactRoutes, 'get', '/admin/content/pact', null, async () => ({ ...(await pactCfg()), all: STATS, tiers: (await pool.query('SELECT * FROM pact_tiers ORDER BY sort, id')).rows,
+  groups: (await pool.query('SELECT * FROM pact_groups ORDER BY sort, id')).rows }));
 def(faithPactRoutes, 'put', '/admin/content/pact', PactCfg, async (c, b) => {
   await saveCfg('pact', { stats: [...new Set(b.stats)] }); await bumpContent(); await audit(c, 'config.pact', 'config', undefined, null, b); return b;
 });
@@ -34,18 +35,40 @@ const Tier = z.object({
   percent: z.number().int().min(1).max(100), duration_h: z.number().min(1).max(8760), cooldown_h: z.number().min(0).max(8760), sort: z.number().int().min(0).max(1000).optional(),
   /** Nombre maximal d'attributions de cette composition par Ange / Démon (null = illimité, migration 45). */
   max_assign: z.number().int().min(1).max(1000).nullable().optional(),
-  /** Compositions des Anges / Démons (`ethereal`) ou des demi-dieux (`demigod`, migration 48). */
-  realm: z.enum(['ethereal', 'demigod']).optional(),
+  /** Onglet de la composition (`pact_groups`, migration 9C). */
+  group_id: z.number().int(),
 });
-const COLS = ['name', 'xp_hour', 'gold_hour', 'percent', 'duration_h', 'cooldown_h', 'sort', 'max_assign', 'realm'] as const;
-const dup = (e: any) => { if (e?.code === '23505') fail(409, 'Une composition porte déjà ce nom'); throw e; };
+const COLS = ['name', 'xp_hour', 'gold_hour', 'percent', 'duration_h', 'cooldown_h', 'sort', 'max_assign', 'group_id'] as const;
+const dup = (e: any) => { if (e?.code === '23505') fail(409, 'Une composition porte déjà ce nom dans cet onglet'); throw e; };
+const checkGroup = async (id?: number | null) => { if (id != null && !(await pool.query('SELECT 1 FROM pact_groups WHERE id=$1', [id])).rowCount) fail(400, 'Onglet de compositions inconnu'); };
+/** Onglets de compositions (migration 9C) : créer, renommer, supprimer (avec ses compositions ; refusé si un rang s'en sert). */
+const Group = z.object({ name: z.string().trim().min(1).max(40) });
+const dupGroup = (e: any) => { if (e?.code === '23505') fail(409, 'Un onglet porte déjà ce nom'); throw e; };
+def(faithPactRoutes, 'post', '/admin/content/pact-groups', Group, async (c, b) => {
+  const { rows: [r] } = await pool.query('INSERT INTO pact_groups(name, sort) VALUES ($1, (SELECT COALESCE(max(sort),0)+1 FROM pact_groups)) RETURNING *', [b.name]).catch(dupGroup);
+  await audit(c, 'pact_group.create', 'pact_group', r.id, null, b); return r;
+});
+def(faithPactRoutes, 'put', '/admin/content/pact-groups/{id}', Group, async (c, b) => {
+  const { rows: [r] } = await pool.query('UPDATE pact_groups SET name=$2 WHERE id=$1 RETURNING *', [P(c, 'id'), b.name]).catch(dupGroup);
+  if (!r) fail(404, 'Onglet inconnu'); await audit(c, 'pact_group.update', 'pact_group', P(c, 'id'), null, b); return r;
+});
+def(faithPactRoutes, 'delete', '/admin/content/pact-groups/{id}', null, async c => {
+  const id = P(c, 'id'), old = await tx(async db => {
+    const { rows: [g] } = await db.query('SELECT * FROM pact_groups WHERE id=$1 FOR UPDATE', [id]); if (!g) fail(404, 'Onglet inconnu');
+    const { rows } = await db.query('SELECT r.name race, s.name FROM specializations s JOIN races r ON r.key=s.race WHERE s.pact_group_id=$1 AND s.pact_patron ORDER BY s.race, s.current_rank', [id]);
+    if (rows.length) fail(409, `Onglet attribué à : ${rows.map((x: any) => `${x.race} ${x.name}`).join(', ')}. Donnez-leur d'abord un autre onglet`);
+    await db.query('UPDATE specializations SET pact_group_id=NULL WHERE pact_group_id=$1', [id]); await db.query('DELETE FROM pact_groups WHERE id=$1', [id]); return g;
+  });
+  await audit(c, 'pact_group.delete', 'pact_group', id, old, null); return { ok: true };
+});
 def(faithPactRoutes, 'post', '/admin/content/pact-tiers', Tier, async (c, b) => {
-  const { rows: [r] } = await pool.query(`INSERT INTO pact_tiers(${COLS.join(',')}) VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7,(SELECT COALESCE(max(sort),0)+1 FROM pact_tiers)),$8,COALESCE($9,'ethereal')) RETURNING *`,
+  await checkGroup(b.group_id);
+  const { rows: [r] } = await pool.query(`INSERT INTO pact_tiers(${COLS.join(',')}) VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7,(SELECT COALESCE(max(sort),0)+1 FROM pact_tiers)),$8,$9) RETURNING *`,
     COLS.map(k => (b as any)[k] ?? null)).catch(dup);
   await audit(c, 'pact_tier.create', 'pact_tier', r.id, null, b); return r;
 });
 def(faithPactRoutes, 'put', '/admin/content/pact-tiers/{id}', Tier.partial(), async (c, b) => {
-  const keys = COLS.filter(k => (b as any)[k] !== undefined); if (!keys.length) fail(400, 'Rien à modifier');
+  const keys = COLS.filter(k => (b as any)[k] !== undefined); if (!keys.length) fail(400, 'Rien à modifier'); await checkGroup(b.group_id);
   const { rows: [r] } = await pool.query(`UPDATE pact_tiers SET ${keys.map((k, i) => `${k}=$${i + 2}`).join(',')} WHERE id=$1 RETURNING *`, [P(c, 'id'), ...keys.map(k => (b as any)[k])]).catch(dup);
   if (!r) fail(404, 'Composition inconnue'); await audit(c, 'pact_tier.update', 'pact_tier', P(c, 'id'), null, b); return r;
 });
@@ -55,15 +78,18 @@ def(faithPactRoutes, 'delete', '/admin/content/pact-tiers/{id}', null, async c =
   await audit(c, 'pact_tier.delete', 'pact_tier', P(c, 'id'), null, null); return { ok: true };
 });
 
-/** Pactes simultanés par rang (toutes races) : valeur réglée ou règle par défaut (NULL). */
+/** Pactes par rang (toutes races) : nombre maximal (NULL = règle par défaut), « propose des pactes » et onglet de compositions attribué.
+ *  `default_max` : défaut d'un rang qui ne propose pas (Humain : pactes reçus) ; `default_gives` : défaut s'il propose. */
+const LIM = 'SELECT id, race, name, current_rank, max_pacts, pact_patron, pact_group_id FROM specializations';
+const withDef = (r: any) => ({ ...r, default_max: defaultMaxPacts(r.race, r.current_rank), default_gives: defaultMaxPacts(r.race, r.current_rank, true) });
 def(faithPactRoutes, 'get', '/admin/content/pact-limits', null, async () =>
-  (await pool.query('SELECT id, race, name, current_rank, max_pacts, pact_patron FROM specializations ORDER BY race, current_rank')).rows
-    .map((r: any) => ({ ...r, default_max: defaultMaxPacts(r.race, r.current_rank) })));
-def(faithPactRoutes, 'put', '/admin/content/pact-limits/{id}', z.object({ maxPacts: z.number().int().min(0).max(1000).nullable().optional(), pactPatron: z.boolean().optional() }), async (c, b) => {
-  /** pactPatron (migration 48) : rang humain autorisé à proposer des pactes aux Humains de rang inférieur (demi-dieu). */
-  const r = await pool.query('UPDATE specializations SET max_pacts=CASE WHEN $3 THEN $2 ELSE max_pacts END, pact_patron=COALESCE($4, pact_patron) WHERE id=$1',
-    [P(c, 'id'), b.maxPacts ?? null, b.maxPacts !== undefined, b.pactPatron ?? null]); if (!r.rowCount) fail(404, 'Rang inconnu');
-  await audit(c, 'rank.max_pacts', 'rank', P(c, 'id'), null, b); return { ok: true };
+  (await pool.query(`${LIM} ORDER BY race, current_rank`)).rows.map(withDef));
+def(faithPactRoutes, 'put', '/admin/content/pact-limits/{id}', z.object({ maxPacts: z.number().int().min(0).max(1000).nullable().optional(), pactPatron: z.boolean().optional(), pactGroupId: z.number().int().nullable().optional() }), async (c, b) => {
+  const id = P(c, 'id'), { rows: [old] } = await pool.query(`${LIM} WHERE id=$1`, [id]); if (!old) fail(404, 'Rang inconnu');
+  const v = { max: b.maxPacts !== undefined ? b.maxPacts : old.max_pacts, patron: b.pactPatron ?? old.pact_patron, group: b.pactGroupId !== undefined ? b.pactGroupId : old.pact_group_id };
+  await checkGroup(b.pactGroupId); if (v.patron && v.group == null) fail(400, 'Choisissez l\'onglet de compositions de ce rang');
+  await pool.query('UPDATE specializations SET max_pacts=$2, pact_patron=$3, pact_group_id=$4 WHERE id=$1', [id, v.max, v.patron, v.group]);
+  await audit(c, 'rank.pacts', 'rank', id, old, b); return withDef((await pool.query(`${LIM} WHERE id=$1`, [id])).rows[0]);
 });
 
 /** Règles générales (migration 48) : perte à la mort (% de l'XP non dépensée et de l'or porté) et bonus des portes ouvertes par camp. */

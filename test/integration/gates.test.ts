@@ -135,7 +135,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Portes, zones des structures, mort, 
     expect((await call(`/pacts/${r.j.id}/answer`, { characterId: T.low.id, accept: true }, T.low.tk)).status).toBe(200);
     const view = (await call(`/pacts/${T.hum.id}`, undefined, T.hum.tk)).j;
     expect(view.patron).toBe(true); expect(view.tiers.length).toBeGreaterThan(0);
-    expect((await pool.query('SELECT DISTINCT realm FROM pact_tiers WHERE id = ANY($1)', [view.tiers.map((t: any) => t.id)])).rows).toEqual([{ realm: 'demigod' }]);
+    expect((await pool.query('SELECT DISTINCT g.name FROM pact_tiers t JOIN pact_groups g ON g.id=t.group_id WHERE t.id = ANY($1)', [view.tiers.map((t: any) => t.id)])).rows).toEqual([{ name: 'Demi-dieux' }]);
     expect(view.active[0]).toMatchObject({ i_propose: true, realm: 'demigod' }); expect(view.active[0].suspended).toMatch(/portes du monde des Hommes/);
     const a = await call(`/pacts/${r.j.id}/activate`, { characterId: T.low.id }, T.low.tk); expect(a.status).toBe(409); expect(a.j.error).toMatch(/demi-dieux suspendus/);
     await pool.query('DELETE FROM pacts WHERE id=$1', [r.j.id]);
