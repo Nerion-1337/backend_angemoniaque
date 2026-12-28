@@ -1,5 +1,5 @@
 import { z } from '../lib/route.js'; import { fail, log } from '../lib/db.js';
-import { applySpec } from './divine.js'; import { resourceExists } from './startKit.js'; import { resName } from './deposits.js';
+import { applySpec } from './divine.js'; import { enterRank, placeAt } from './rankPlace.js'; import { resourceExists } from './startKit.js'; import { resName } from './deposits.js';
 /**
  * Passage de rang par conditions (specializations.requirements, migrations 21 et 24) : DEUX voies indépendantes, chacune
  * facultative — définitive (`permanent`) et temporaire (`temporary`, avec durée). Chaque voie a ses objets (dans le SAC),
@@ -82,11 +82,13 @@ export async function rankOptions(db: any, ch: any) {
     return { next, direct, req: hasReq(req) ? req : null };
   }).filter((o: any) => o.direct || o.req) as { next: any; direct: boolean; req: ReqT | null }[];
   const own = await ownedOf(db, ch.id, found.flatMap(o => o.req ?? []));
-  return { names: own.names, options: found.map(o => {
+  const out = [];
+  for (const o of found) {
     const missing: Partial<Record<Mode, string[]>> = {};
     for (const m of MODES) if (o.req?.[m]) missing[m] = missingFor(o.req[m]!, ch, own, o.next.prereq_xp);
-    return { ...o, missing: o.req ? missing : null };
-  }) };
+    out.push({ ...o, missing: o.req ? missing : null, place: await placeAt(db, o.next) });
+  }
+  return { names: own.names, options: out };
 }
 /** Refus de supprimer un objet ou un sort exigé par un passage de rang (il deviendrait impossible). */
 export async function assertNotInRanks(db: any, kind: 'item' | 'spell', id: number) {
@@ -112,8 +114,6 @@ export async function rankUp(db: any, ch: any, mode: Mode = 'permanent', rankId?
   const { next } = n!, req = n!.req![mode] as any, missing = n!.missing![mode];
   if (!req) fail(409, `Pas de passage ${mode === 'temporary' ? 'temporaire' : 'définitif'} pour ce rang`);
   if (missing!.length) fail(409, `Conditions manquantes : ${missing!.join(', ')}`);
-  const { rows: [q] } = await db.query('SELECT (SELECT count(*)::int FROM characters) total, (SELECT count(*)::int FROM characters WHERE specialization_id=$1) cur', [next.id]);
-  if (q.cur + 1 > Math.ceil(next.max_population_percent / 100 * q.total)) fail(409, 'Quota de population atteint');
   if (req!.energyCost || req!.divineEnergyCost) await db.query('UPDATE characters SET energy_current=energy_current-$2, divine_energy_current=divine_energy_current-$3 WHERE id=$1', [ch.id, req!.energyCost, req!.divineEnergyCost]);
   if (req!.consume) {
     for (const it of req!.items) await takeItems(db, ch.id, it.itemId, it.qty);
@@ -125,9 +125,9 @@ export async function rankUp(db: any, ch: any, mode: Mode = 'permanent', rankId?
     const { rows: [snap] } = await db.query(`SELECT ${SNAP.join(',')} FROM characters WHERE id=$1`, [ch.id]);
     await db.query("UPDATE characters SET temp_rank=jsonb_build_object('until', now()+make_interval(hours=>$2), 'stats', $3::jsonb) WHERE id=$1", [ch.id, req!.durationH, JSON.stringify(snap)]);
   }
-  await applySpec(db, ch.id, next.id);
-  await log(db, ch.id, `Devient ${next.name}${mode === 'temporary' ? ` pour ${req!.durationH} h` : ''}`);
-  return { ok: true, rank: next.name, temporary: mode === 'temporary', hours: mode === 'temporary' ? req!.durationH : null };
+  const loser = await enterRank(db, ch, next, req!.previousRank);   // rang complet : 409, tout est annulé avec la transaction
+  await log(db, ch.id, `Devient ${next.name}${mode === 'temporary' ? ` pour ${req!.durationH} h` : ''}${loser ? ` à la place de ${loser.pseudo}` : ''}`);
+  return { ok: true, rank: next.name, temporary: mode === 'temporary', hours: mode === 'temporary' ? req!.durationH : null, replaced: loser?.pseudo ?? null };
 }
 /** Tick : rang temporaire échu → retour au rang d'avant, comme toute descente (base du palier retirée, points achetés pendant
  *  le rang temporaire conservés, réserves ramenées sous les maximums). */

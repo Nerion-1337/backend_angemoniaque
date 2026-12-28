@@ -13,7 +13,7 @@ export const SPEC_STATS = ['hp_max', 'recovery', 'see', 'strength', 'agility', '
  */
 const RESERVE: Record<string, string> = { hp_max: 'hp_current', energy_max: 'energy_current', divine_energy_max: 'divine_energy_current' };
 export async function applySpec(db: any, charId: number, specId: number, keep: readonly string[] = []) {
-  const val = (k: string) => `GREATEST(0, c.${k} + s.${k} - COALESCE(o.${k}, LEAST(c.${k}, s.${k})))`;   // nouvelle valeur de la caractéristique k
+  const val = (k: string) => `GREATEST(0, c.${k} + COALESCE(s.${k}, o.${k}, c.${k}) - COALESCE(o.${k}, LEAST(c.${k}, s.${k})))`;   // nouvelle valeur de la caractéristique k (case vide au nouveau rang : inchangée)
   const cols = SPEC_STATS.filter(k => !keep.includes(k));
   const set = [...cols.map(k => `, ${k}=${val(k)}`),
     ...cols.filter(k => RESERVE[k] && !keep.includes(RESERVE[k])).map(k => `, ${RESERVE[k]}=c.${RESERVE[k]} + ${val(k)} - c.${k}`)].join('');

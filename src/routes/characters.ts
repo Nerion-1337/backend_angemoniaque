@@ -61,7 +61,7 @@ def(characters, 'post', '/characters/{id}/evolve', z.object({ race: z.string().m
 /** Passage au rang suivant par conditions (lot 3) : aperçu (conditions, ce qui manque, rang temporaire en cours) puis passage. */
 def(characters, 'get', '/characters/{id}/rank-up', null, (c) => tx(async db => {
   const ch = await ownChar(db, c, P(c, 'id')), { names, options } = await rankOptions(db, ch);
-  const list = options.map(o => ({ next: { id: o.next.id, name: o.next.name, rank: o.next.current_rank, prereq_xp: o.next.prereq_xp }, requirements: o.req, missing: o.missing }));
+  const list = options.map(o => ({ next: { id: o.next.id, name: o.next.name, rank: o.next.current_rank, prereq_xp: o.next.prereq_xp }, requirements: o.req, missing: o.missing, place: o.place }));
   return { temp: ch.temp_rank ?? null, ...(list[0] ?? { next: null, requirements: null, missing: null }), options: list, names };
 }));
 // Corps facultatif { mode, rankId } (définitif, rang suivant par défaut) : lu à la main, un POST sans corps reste valide.

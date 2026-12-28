@@ -1,0 +1,66 @@
+import './_admin';
+import { describe, test, expect, beforeAll, afterAll } from 'vitest';
+// Migration 9E : capacité d'un rang (% ou quantité fixe) ; rang complet → place prise au détenteur au Monde des Morts depuis le plus longtemps.
+describe.skipIf(!process.env.DATABASE_URL)('Places des rangs', () => {
+  let app: any, pool: any; const s = Date.now() % 1e7, key = `pl${s}`, R: any = {}, T: any = {}, tk: any = {}, id: any = {};
+  const call = async (path: string, body?: any, t?: string, method?: string) => {
+    const r = await app.request(path, { method: method ?? (body ? 'POST' : 'GET'), headers: { 'content-type': 'application/json', ...(t ? { authorization: `Bearer ${t}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    return { status: r.status, j: await r.json().catch(() => null) };
+  };
+  const login = async (email: string) => { let r = await call('/auth/register', { email, password: 'Lune-Brisee-2026!' }); if (r.status !== 200) r = await call('/auth/login', { email, password: 'Lune-Brisee-2026!' }); return r.j.token; };
+  const rank = async (n: string) => (await pool.query('SELECT s.current_rank r FROM characters c JOIN specializations s ON s.id=c.specialization_id WHERE c.id=$1', [id[n]])).rows[0].r;
+  const ranks = async () => Object.fromEntries(await Promise.all(Object.keys(id).map(async n => [n, await rank(n)])));
+  const set = async (v: Record<string, number>) => { for (const [n, r] of Object.entries(v)) await pool.query('UPDATE characters SET specialization_id=$2, hp_max=$3, temp_rank=NULL WHERE id=$1', [id[n], R[r], 100 * r]); };
+  const go = (n: string, map: number) => pool.query('UPDATE positions SET map_id=$2 WHERE character_id=$1', [id[n], map]);
+  const cap = (r: number, b: any) => call(`/admin/content/ranks/${R[r]}`, b, T.adm, 'PUT');
+  const need = (r: number, previousRank: boolean) => call(`/admin/content/ranks/${R[r]}/requirements`, { permanent: { previousRank }, temporary: { previousRank, durationH: 2 } }, T.adm, 'PUT');
+  const up = (n: string, r: number, mode = 'permanent') => call(`/characters/${id[n]}/rank-up`, { mode, rankId: R[r] }, tk[n]);
+  const place = async (n: string, r: number) => (await call(`/characters/${id[n]}/rank-up`, undefined, tk[n])).j.options.find((o: any) => o.next.id === R[r])?.place;
+  const dethrone = async (on: boolean) => { const r = (await call('/admin/content/rules', undefined, T.adm)).j; expect((await call('/admin/content/rules', { death_loss_pct: r.death_loss_pct, gate_bonus: r.gate_bonus, rank_dethrone: on }, T.adm, 'PUT')).status).toBe(200); };
+  beforeAll(async () => {
+    app = (await import('../../src/app')).app; pool = (await import('../../src/lib/db')).pool; T.adm = await login(process.env.ADMIN_EMAIL ?? 'admin@ange.local');
+    await call('/admin/content/races', { key, name: 'Placeur', base_stats: {} }, T.adm);
+    for (const r of [1, 2, 3]) { const x = await call('/admin/content/ranks', { race: key, name: `Pl${r}`, current_rank: r, hp_max: 100 * r, recovery: 5, see: 5, strength: 5, agility: 5, energy_max: 60 }, T.adm); expect(x.status, JSON.stringify(x.j)).toBe(200); R[r] = x.j.id; }
+    for (const n of ['a', 'b', 'c']) { tk[n] = await login(`pl${s}${n}@x.fr`); const r = await call('/characters', { pseudo: `pl${s}${n}`, race: key }, tk[n]); expect(r.status, JSON.stringify(r.j)).toBe(200); id[n] = r.j.id; await pool.query('UPDATE positions SET map_id=1 WHERE character_id=$1', [id[n]]).catch(() => {}); }
+  });
+  afterAll(() => dethrone(true));
+
+  test('capacité : quantité fixe, retour au %, valeurs refusées', async () => {
+    expect((await cap(3, { max_population_count: 1 })).j.max_population_count).toBe(1);
+    expect((await cap(3, { max_population_count: null, max_population_percent: 50 })).j.max_population_count).toBeNull();
+    expect((await cap(3, { max_population_count: -1 })).status).toBe(400); expect((await cap(3, { max_population_percent: 120 })).status).toBe(400);
+    await cap(3, { max_population_count: 1 }); await need(3, true); await need(2, true);
+  });
+  test('rang complet : fermé sans détenteur mort ; rang précédent exigé → échange des places', async () => {
+    await set({ a: 3, b: 2, c: 2 }); await cap(2, { max_population_count: 2 });
+    expect(await place('b', 3)).toBe('full'); expect((await up('b', 3)).status).toBe(409); expect(await rank('b')).toBe(2);
+    await go('a', 3); expect(await place('b', 3)).toBe('dethrone');
+    await dethrone(false); expect(await place('b', 3)).toBe('full'); expect((await up('b', 3)).status).toBe(409); await dethrone(true);
+    const r = await up('b', 3); expect(r.status, JSON.stringify(r.j)).toBe(200); expect(r.j.replaced).toBe(`pl${s}a`);
+    expect(await ranks()).toEqual({ a: 2, b: 3, c: 2 });
+    expect((await pool.query('SELECT hp_max FROM characters WHERE id=$1', [id.a])).rows[0].hp_max).toBe(200);
+    expect((await pool.query('SELECT action FROM history_action WHERE character_id=$1 ORDER BY id DESC LIMIT 1', [id.a])).rows[0].action).toContain('vous devenez Pl2');
+  });
+  test('rang précédent non exigé : premier rang inférieur libre, au pire le minimum ; le plus ancien au Monde des Morts', async () => {
+    await need(3, false); await cap(3, { max_population_count: 2 }); await cap(2, { max_population_count: 0 }); await cap(1, { max_population_count: 0 });
+    await set({ a: 3, b: 3, c: 1 }); await go('a', 1); await go('b', 1); await go('b', 3); await go('a', 3);   // b y est entré avant a
+    expect((await up('c', 3)).j.replaced).toBe(`pl${s}b`); expect(await ranks()).toEqual({ a: 3, b: 1, c: 3 });   // rang 2 plein, rang 1 plein : minimum
+    await cap(2, { max_population_count: 1 }); await set({ a: 3, b: 1, c: 3 });
+    expect((await up('b', 3)).j.replaced).toBe(`pl${s}a`); expect(await ranks()).toEqual({ a: 2, b: 3, c: 3 });   // place libre au rang 2
+  });
+  test('détenteur temporaire détrôné : retrouve son vrai rang, plus de retour programmé', async () => {
+    await cap(3, { max_population_count: 1 }); await set({ a: 1, b: 2, c: 1 }); await go('a', 1);
+    expect((await up('a', 3, 'temporary')).status).toBe(200); await go('a', 3);
+    expect((await up('b', 3)).j.replaced).toBe(`pl${s}a`); expect(await ranks()).toEqual({ a: 1, b: 3, c: 1 });
+    expect((await pool.query('SELECT temp_rank FROM characters WHERE id=$1', [id.a])).rows[0].temp_rank).toBeNull();
+  });
+  test('deux passages en même temps : une seule place donnée', async () => {
+    await cap(3, { max_population_count: 1 }); await set({ a: 2, b: 2, c: 1 }); for (const n of ['a', 'b']) await go(n, 1);
+    expect((await Promise.all([up('a', 3), up('b', 3)])).map(r => r.status).sort()).toEqual([200, 409]);
+  });
+  test('rang dont une caractéristique est vide : celle du personnage ne change pas', async () => {
+    await cap(3, { max_population_count: null, max_population_percent: 100 }); await set({ c: 2 }); await pool.query('UPDATE specializations SET strength=NULL WHERE id=$1', [R[3]]);
+    const f = async () => (await pool.query('SELECT strength FROM characters WHERE id=$1', [id.c])).rows[0].strength, before = await f(); expect(before).toBeGreaterThan(0);
+    expect((await up('c', 3)).status).toBe(200); expect(await f()).toBe(before);
+  });
+});

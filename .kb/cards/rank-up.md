@@ -2,9 +2,10 @@
 title: Passage de rang par conditions (voies définitive et temporaire, objets, ressources, énergie)
 slug: rank-up
 status: done
-updated: 2026-12-27
+updated: 2026-12-28
 files:
   - src/game/rankUp.ts
+  - src/game/rankPlace.ts
   - src/routes/characters.ts
   - src/routes/admin/races.ts
 symbols:
@@ -13,6 +14,7 @@ symbols:
   - src/game/rankUp.ts:missingFor
 tests:
   - test/integration/rankUp.test.ts
+  - test/integration/rankPlace.test.ts
 ---
 ## Purpose
 Passage au rang suivant par conditions réglées sur chaque rang : objets, ressources, énergie, XP prérequis, quota de population ;
@@ -35,6 +37,10 @@ deux voies indépendantes (définitive, temporaire), proposables en même temps 
 - Les pièces divines détenues (`divine_items.item_id`) comptent comme l'objet correspondant ; consommées, elles sont rendues (sans détenteur).
 - Un objet ou un sort exigé par un passage ne se supprime pas (409, `assertNotInRanks`).
 - Toutes les conditions renseignées d'une voie sont exigées ensemble.
+- Capacité d'un rang (`rankPlace.ts:rankCap`, migration 9E) : `max_population_count` (quantité fixe) s'il est renseigné, sinon `max_population_percent` de TOUS les personnages, arrondi au supérieur.
+- Rang complet : place prise au détenteur présent au Monde des Morts depuis le plus longtemps (`positions.map_since`) ; aucun → 409. Règle générale `rank_dethrone` (vraie par défaut). Vaut pour les deux voies et pour `/divine/rank-up`.
+- Le détrôné : si le passage exige le rang précédent, il prend le rang laissé par l'arrivant ; sinon premier rang inférieur avec une place libre, au pire le minimum (même plein). Détenteur temporaire : il retrouve son vrai rang.
+- `GET` : `place` par option (`free`, `dethrone`, `full`). Verrou `rank_places` : deux passages simultanés ne prennent pas la même place.
 - Le passage historique par objets divins (`/divine/rank-up`, humains / anges / démons) reste disponible.
 
 ## Gotchas
