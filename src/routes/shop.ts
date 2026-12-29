@@ -1,6 +1,6 @@
 import { def, router, z, P } from '../lib/route.js'; import { pool, tx, ownChar, fail } from '../lib/db.js';
 import { stripeCfg, stripeReady, createCheckout, verifyWebhook } from '../lib/stripe.js'; import { baseUrl } from './google.js';
-import { KINDS, cosmetic, usable, applyCosmetic, raceOk, slotState, grantPayment, storageState, STORAGE } from '../game/shop.js'; import { member } from './guilds.js';
+import { KINDS, cosmetic, usable, applyCosmetic, raceOk, rankOk, slotState, grantPayment, storageState, STORAGE } from '../game/shop.js'; import { member } from './guilds.js';
 /**
  * Boutique (migration 71) : avatars, blasons de guilde, apparences 3D, places de personnage.
  * Paiement : Stripe Checkout ; l'achat n'est accordé que par `POST /pay/webhook` (signature Stripe vérifiée, montant et devise contrôlés).
@@ -15,7 +15,9 @@ async function target(db: any, c: any, characterId: number, kind: string) {
 }
 def(shop, 'get', '/shop/cosmetics', null, async c => {
   const q = c.req.query(), kind = Kind.parse(q.kind), ch = await ownChar(pool, c, Number(q.characterId));
-  const { rows } = await pool.query('SELECT id,kind,race,name,image,model,price_cents FROM cosmetics WHERE kind=$1 AND active AND (race IS NULL OR race=$2) ORDER BY sort_order, price_cents, id', [kind, ch.race]);
+  const { rows } = await pool.query(`SELECT c.id,c.kind,c.race,c.name,c.image,c.model,c.price_cents,s.name rank_name FROM cosmetics c LEFT JOIN specializations s ON s.id=c.specialization_id
+    WHERE c.kind=$1 AND c.active AND (c.race IS NULL OR c.race=$2) AND (c.specialization_id IS NULL OR c.specialization_id=$3 OR (c.price_cents>0 AND EXISTS (SELECT 1 FROM cosmetic_owned o WHERE o.cosmetic_id=c.id AND o.account_id=$4)))
+    ORDER BY c.sort_order, c.price_cents, c.id`, [kind, ch.race, ch.specialization_id, c.get('acc').sub]);
   const owned = new Set((kind === 'crest'
     ? await pool.query('SELECT cosmetic_id FROM guild_crests WHERE guild_id=$1', [ch.guild_id ?? 0])
     : await pool.query('SELECT cosmetic_id FROM cosmetic_owned WHERE account_id=$1', [c.get('acc').sub])).rows.map((r: any) => r.cosmetic_id));
@@ -30,6 +32,7 @@ def(shop, 'post', '/shop/use', z.object({ characterId: z.number(), kind: Kind, c
   if (b.cosmeticId == null) { await applyCosmetic(db, b.kind, null, { characterId: t.ch.id, guildId: t.guildId }); return { ok: true }; }
   const cos = await cosmetic(db, b.cosmeticId);
   if (cos.kind !== b.kind || !cos.active || !raceOk(cos, t.ch.race)) fail(400, 'Article indisponible pour ce personnage');
+  if (cos.price_cents === 0 && !rankOk(cos, t.ch)) fail(403, 'Article réservé à un autre rang');
   if (!(await usable(db, cos, c.get('acc').sub, t.guildId))) fail(402, `${cos.name} n'est pas encore acquis`);
   await applyCosmetic(db, b.kind, cos, { characterId: t.ch.id, guildId: t.guildId }); return { ok: true };
 }));
@@ -54,7 +57,9 @@ def(shop, 'post', '/shop/checkout', z.object({ characterId: z.number().optional(
     if (b.cosmeticId == null || b.characterId == null) fail(400, 'Article et personnage requis');
     const cos = await cosmetic(db, b.cosmeticId!), t = await target(db, c, b.characterId!, cos.kind);
     if (!cos.active || !raceOk(cos, t.ch.race)) fail(400, 'Article indisponible pour ce personnage');
+    if (cos.price_cents === 0 && !rankOk(cos, t.ch)) fail(403, 'Article réservé à un autre rang');
     if (await usable(db, cos, acc, t.guildId)) { await applyCosmetic(db, cos.kind, cos, { characterId: t.ch.id, guildId: t.guildId }); return { applied: true }; }   // gratuit ou déjà acquis
+    if (!rankOk(cos, t.ch)) fail(403, 'Article réservé à un autre rang');
     row = { kind: 'cosmetic', cosmetic_id: cos.id, character_id: t.ch.id, guild_id: t.guildId, label: `${{ avatar: 'Avatar', crest: 'Blason', look: 'Apparence' }[cos.kind as 'avatar']} « ${cos.name} »`, amount: cos.price_cents };
   }
   if (!stripeReady()) fail(503, 'Paiement indisponible pour le moment');

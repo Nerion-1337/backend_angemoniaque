@@ -6,6 +6,8 @@ import { fail } from '../lib/db.js';
  */
 export const KINDS = ['avatar', 'crest', 'look'] as const;
 export const raceOk = (cos: any, race: string) => !cos.race || cos.race === race;
+/** Article réservé à un rang (migration 9F) : ce rang est requis pour l'obtenir ; une fois acheté, il reste au joueur même s'il change de rang. */
+export const rankOk = (cos: any, ch: any) => !cos.specialization_id || cos.specialization_id === ch.specialization_id;
 export async function cosmetic(db: any, id: number) {
   const { rows: [c] } = await db.query('SELECT * FROM cosmetics WHERE id=$1', [id]);
   if (!c) fail(404, 'Article inconnu'); return c;

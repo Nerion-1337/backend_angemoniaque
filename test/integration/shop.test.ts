@@ -93,6 +93,28 @@ describe.skipIf(!process.env.DATABASE_URL)('Boutique et paiements Stripe', () =>
     expect(cell.entities.find((x: any) => x.char_id === T.c)?.look).toBe('human_noble');   // rendu 3D : apparence choisie
   });
 
+  test('article réservé à un rang : invisible et refusé aux autres rangs, gardé après un changement de rang', async () => {
+    const { rows: rk } = await pool.query("SELECT id, race FROM specializations WHERE race='human' ORDER BY current_rank"), img = 'data:image/png;base64,iVBORw0KGgo=', [lo, hi] = [rk[0].id, rk.at(-1).id];
+    const mk = (o: any) => call('/admin/shop/cosmetics', { kind: 'avatar', race: 'human', name: `Rang${s}`, image: img, price_cents: 199, specialization_id: hi, ...o }, T.adm);
+    expect((await mk({ race: 'demon' })).status).toBe(400); expect((await mk({ race: null })).status).toBe(400); expect((await mk({ kind: 'crest' })).status).toBe(400);
+    const a = (await mk({})).j, g = (await mk({ price_cents: 0, name: `RangLibre${s}` })).j; expect(a.specialization_id).toBe(hi);
+    const seen = async () => (await call(`/shop/cosmetics?kind=avatar&characterId=${T.c}`, undefined, T.tk)).j.items.filter((i: any) => [a.id, g.id].includes(i.id));
+    await pool.query('UPDATE characters SET specialization_id=$2 WHERE id=$1', [T.c, lo]); expect(await seen()).toEqual([]);
+    expect((await call('/shop/checkout', { characterId: T.c, cosmeticId: a.id }, T.tk)).status).toBe(403);
+    for (const p of ['/shop/checkout', '/shop/use']) expect((await call(p, { characterId: T.c, kind: 'avatar', cosmeticId: g.id }, T.tk)).status).toBe(403);
+    await pool.query('UPDATE characters SET specialization_id=$2 WHERE id=$1', [T.c, hi]); expect((await seen()).length).toBe(2); expect((await seen())[0].rank_name).toBeTruthy();
+    const r = await call('/shop/checkout', { characterId: T.c, cosmeticId: a.id }, T.tk); expect(await hook(paid(await pay(r.j.paymentId)))).toBe(200);
+    await pool.query('UPDATE characters SET specialization_id=$2 WHERE id=$1', [T.c, lo]);
+    expect((await seen()).map((i: any) => i.id)).toEqual([a.id]); expect((await call('/shop/use', { characterId: T.c, kind: 'avatar', cosmeticId: a.id }, T.tk)).status).toBe(200);
+    expect((await call(`/admin/shop/cosmetics/${a.id}`, { race: 'demon' }, T.adm, 'PUT')).status).toBe(400);
+    expect((await call(`/admin/shop/cosmetics/${a.id}`, { specialization_id: null }, T.adm, 'PUT')).j.specialization_id).toBeNull();
+  });
+  test('lot 4 (9F) : trois articles de plus par race, avatars réservés à « La Mort »', async () => {
+    const { rows } = await pool.query("SELECT kind, race, count(*)::int n, count(specialization_id)::int r FROM cosmetics WHERE sort_order BETWEEN 50 AND 99 GROUP BY 1,2");
+    for (const race of ['human', 'angel', 'demon', 'nephilim', 'spectre']) for (const kind of ['avatar', 'look']) expect(rows.find((x: any) => x.kind === kind && x.race === race).n - rows.find((x: any) => x.kind === kind && x.race === race).r).toBe(3);
+    expect(rows.find((x: any) => x.kind === 'crest').n).toBe(20); expect(rows.find((x: any) => x.kind === 'avatar' && x.race === 'spectre').r).toBe(4);
+  });
+
   test('places de personnage : prix par palier, achat confirmé par webhook, plafond absolu', async () => {
     expect((await call('/admin/shop/slots', { maxCharacters: null, tiers: [{ slot: 1, price_cents: 500 }, { slot: 1, price_cents: 600 }] }, T.adm, 'PUT')).status).toBe(400);
     expect((await call('/admin/shop/slots', { maxCharacters: null, tiers: [] }, T.adm, 'PUT')).status).toBe(200);

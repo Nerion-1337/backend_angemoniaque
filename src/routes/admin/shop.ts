@@ -7,10 +7,15 @@ import { stripeCfg, stripeReady, testMode } from '../../lib/stripe.js'; import {
 export const shopAdminRoutes = router();
 const Image = z.string().max(400_000, 'Image trop lourde (300 Ko max)').regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/, 'Image PNG, JPEG ou WebP attendue');
 const Cos = z.object({ kind: z.enum(['avatar', 'crest', 'look']), race: z.string().max(40).nullable().optional(), name: z.string().min(1).max(60), image: Image.nullable().optional(),
-  model: z.string().regex(/^[a-z0-9_]{1,40}$/, 'apparence inconnue').nullable().optional(), price_cents: z.number().int().min(0).max(1_000_000), active: z.boolean().optional(), sort_order: z.number().int().min(-1000).max(1000).optional() });
+  model: z.string().regex(/^[a-z0-9_]{1,40}$/, 'apparence inconnue').nullable().optional(), price_cents: z.number().int().min(0).max(1_000_000), active: z.boolean().optional(), sort_order: z.number().int().min(-1000).max(1000).optional(),
+  specialization_id: z.number().int().nullable().optional() });   // réservé à un rang (9F)
 const checkCos = async (b: any) => {
   if (b.race && !(await pool.query('SELECT 1 FROM races WHERE key=$1', [b.race])).rowCount) fail(404, `Race inconnue : ${b.race}`);
   if (b.kind === 'look' ? !b.model : !b.image) fail(400, b.kind === 'look' ? 'Apparence 3D requise' : 'Image requise');
+  if (b.specialization_id == null) return;
+  if (b.kind === 'crest') fail(400, 'Un blason ne se réserve pas à un rang');
+  const { rows: [s] } = await pool.query('SELECT race FROM specializations WHERE id=$1', [b.specialization_id]);
+  if (!s || s.race !== b.race) fail(400, 'Le rang doit appartenir à la race de l’article');
 };
 def(shopAdminRoutes, 'get', '/admin/shop', null, async c => {
   const s = stripeCfg();
@@ -23,15 +28,15 @@ def(shopAdminRoutes, 'get', '/admin/shop', null, async c => {
 });
 def(shopAdminRoutes, 'post', '/admin/shop/cosmetics', Cos, async (c, b) => {
   await checkCos(b);
-  const { rows: [r] } = await pool.query('INSERT INTO cosmetics(kind,race,name,image,model,price_cents,active,sort_order) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
-    [b.kind, b.race ?? null, b.name, b.kind === 'look' ? null : b.image, b.kind === 'look' ? b.model : null, b.price_cents, b.active ?? true, b.sort_order ?? 0]);
+  const { rows: [r] } = await pool.query('INSERT INTO cosmetics(kind,race,name,image,model,price_cents,active,sort_order,specialization_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *',
+    [b.kind, b.race ?? null, b.name, b.kind === 'look' ? null : b.image, b.kind === 'look' ? b.model : null, b.price_cents, b.active ?? true, b.sort_order ?? 0, b.specialization_id ?? null]);
   await audit(c, 'shop.cosmetic.create', 'cosmetic', r.id, null, { ...b, image: undefined }); return r;
 });
 def(shopAdminRoutes, 'put', '/admin/shop/cosmetics/{id}', Cos.omit({ kind: true }).partial(), async (c, b) => {
   const { rows: [old] } = await pool.query('SELECT * FROM cosmetics WHERE id=$1', [P(c, 'id')]); if (!old) fail(404, 'Article inconnu');
   const n = { ...old, ...Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined)) }; await checkCos(n);
-  const { rows: [r] } = await pool.query('UPDATE cosmetics SET race=$2,name=$3,image=$4,model=$5,price_cents=$6,active=$7,sort_order=$8 WHERE id=$1 RETURNING *',
-    [old.id, n.race, n.name, old.kind === 'look' ? null : n.image, old.kind === 'look' ? n.model : null, n.price_cents, n.active, n.sort_order]);
+  const { rows: [r] } = await pool.query('UPDATE cosmetics SET race=$2,name=$3,image=$4,model=$5,price_cents=$6,active=$7,sort_order=$8,specialization_id=$9 WHERE id=$1 RETURNING *',
+    [old.id, n.race, n.name, old.kind === 'look' ? null : n.image, old.kind === 'look' ? n.model : null, n.price_cents, n.active, n.sort_order, n.specialization_id]);
   await audit(c, 'shop.cosmetic.update', 'cosmetic', old.id, null, { ...b, image: b.image ? '(image)' : undefined }); return r;
 });
 /** Supprimer : les acquéreurs perdent l'article (avatar / blason déjà appliqués restent affichés). Préférer « inactif » pour le retirer de la vente. */

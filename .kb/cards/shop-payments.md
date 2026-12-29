@@ -2,7 +2,7 @@
 title: Options payantes (Stripe Checkout + webhook signé) : cosmétiques, places de personnage, admin Boutique
 slug: shop-payments
 status: done
-updated: 2026-12-24
+updated: 2026-12-29
 files:
   - src/lib/stripe.ts
   - src/game/shop.ts
@@ -15,6 +15,7 @@ symbols:
   - src/game/shop.ts:grantPayment
   - src/game/shop.ts:applyCosmetic
   - src/game/shop.ts:usable
+  - src/game/shop.ts:rankOk
   - src/game/shop.ts:slotState
   - src/game/shop.ts:slotLimit
   - src/game/shop.ts:tierPrice
@@ -38,6 +39,7 @@ accordé UNIQUEMENT par le webhook signé.
 - `grantPayment` idempotent : seul le passage pending|expired|failed → paid accorde (rejeu sans effet ; paiement tardif d'une session expirée accordé).
 - Accord : place → `accounts.extra_slots = GREATEST(extra_slots, slot)` ; cosmétique → `cosmetic_owned` (compte) ou `guild_crests` (blason, guilde) PUIS appliqué d'office au personnage / à la guilde de l'achat.
 - Utilisable = prix 0 OU acquis (compte ; guilde pour un blason). Article d'une autre race → 400 ; non acquis → 402 ; déjà acquis à l'achat → appliqué sans paiement (`{ applied: true }`).
+- Réservé à un rang (migration 9F, `cosmetics.specialization_id`, `rankOk`) : avatar ou apparence seulement, rang de la race de l'article (sinon 400) ; autre rang → absent de la liste, achat et article gratuit refusés (403). Une fois PAYÉ, l'article reste utilisable même si le joueur perd le rang.
 - Appliquer : avatar → `characters.avatar_id` + copie de l'image dans `portrait` (servie par /ranking/portrait) ; apparence → `characters.look` ; blason → `guilds.crest_id` + copie dans `logo`. `cosmeticId: null` = retour au défaut.
 - Blason : Chef ou rang avec le droit `manage_crest` (guilds.ts) ; hors guilde → 403.
 - Places : limite = `races.max_per_account` + `extra_slots`, bornée par `pay_settings.max_characters` mais jamais sous la base (`slotLimit`) ; base NULL = illimité, rien à vendre. Prix de la n-ième place = palier n sinon dernier palier < n (`tierPrice`) ; aucun palier → rien à vendre (409). Plafond atteint → `next=null`. Le trigger SQL `chk_char_limit` applique la même règle.
