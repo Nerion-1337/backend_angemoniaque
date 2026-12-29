@@ -2,7 +2,7 @@
 title: Secteurs de ressources (parts %, type de case, stock) et conditions de récolte (objets / sort)
 slug: deposits
 status: done
-updated: 2026-12-05
+updated: 2026-12-29
 files:
   - src/game/cellStock.ts
   - src/game/deposits.ts
@@ -23,6 +23,7 @@ symbols:
   - src/game/harvest.ts:harvestNeeds
 tests:
   - test/integration/cellStock.test.ts
+  - test/integration/bulkEdit.test.ts
   - test/deposits.test.ts
   - test/integration/deposits.test.ts
 ---
@@ -31,6 +32,7 @@ Secteurs de ressources placés en admin : une zone d'un monde qui contient une o
 part de cases, un type de case éventuel et son propre stock (vidé à la récolte, régénéré chaque heure).
 
 ## Business rules
+- `PUT /admin/content/resources-bulk` { resources[], stackMax?, cell?, harvest? } : mêmes réglages pour plusieurs ressources, seules les parties présentes changent, tout ou rien.
 - Stock PAR CASE du terrain naturel (migration 70, `game/cellStock.ts`) : `resource_rules.cell_stock` (NULL = illimité, défaut) et `cell_regen_per_h` ; une case jamais récoltée est pleine ; régénération calculée à la lecture (`amount` fractionnaire + heures × repousse, bornée au max), pas de tick. Ne s'applique PAS aux secteurs (ils ont leur stock).
 - Récolte sur case naturelle limitée : case vide → 409 « Case épuisée » AVANT tout trajet ; sinon -1 après la récolte, `left` renvoyé ; `/map/{id}/cell` expose `cellStock` { left, max, regenPerH } (null = illimité ou case de secteur).
 - Admin `PUT /admin/content/resource-cell/{resource}` { cellStock: 1..1e6 | null, regenPerH: 0..1e6 } ; ressource inconnue → 404 ; GET resource-rules renvoie `cell_stock`, `cell_regen_per_h`.

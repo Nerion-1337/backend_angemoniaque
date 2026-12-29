@@ -44,6 +44,12 @@ def(shopAdminRoutes, 'delete', '/admin/shop/cosmetics/{id}', null, async c => {
   const r = await pool.query('DELETE FROM cosmetics WHERE id=$1', [P(c, 'id')]); if (!r.rowCount) fail(404, 'Article inconnu');
   await audit(c, 'shop.cosmetic.delete', 'cosmetic', P(c, 'id'), null, null); return { ok: true };
 });
+/** Même prix pour plusieurs articles à la fois : tout ou rien (un article disparu → 404, aucun prix changé). */
+def(shopAdminRoutes, 'put', '/admin/shop/prices', z.object({ ids: z.array(z.number().int()).min(1).max(1000), price_cents: z.number().int().min(0).max(1_000_000) }), (c, b) => tx(async db => {
+  const ids = [...new Set(b.ids)], r = await db.query('UPDATE cosmetics SET price_cents=$2 WHERE id = ANY($1::int[])', [ids, b.price_cents]);
+  if (r.rowCount !== ids.length) fail(404, 'Un des articles n’existe plus : rechargez la page');
+  await audit(c, 'shop.cosmetic.prices', 'cosmetic', undefined, null, { ids, price_cents: b.price_cents }); return { ok: true, n: ids.length };
+}));
 def(shopAdminRoutes, 'put', '/admin/shop/slots', z.object({ maxCharacters: z.number().int().min(0).max(1000).nullable(), currency: z.string().regex(/^[a-z]{3}$/, 'Devise ISO en minuscules (eur)').optional(),
   tiers: z.array(z.object({ slot: z.number().int().min(1).max(1000), price_cents: z.number().int().min(1).max(1_000_000) })).max(100) }), (c, b) => tx(async db => {
   if (new Set(b.tiers.map(t => t.slot)).size !== b.tiers.length) fail(400, 'Palier en double');

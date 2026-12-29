@@ -102,3 +102,19 @@ def(depositRoutes, 'put', '/admin/content/resource-stack/{resource}', z.object({
   await bumpContent(); await audit(c, 'resource.stack', 'resource', undefined, null, { resource: res, ...b });
   return { resource: res, stack_max: b.stackMax };
 });
+
+/** Mêmes réglages pour plusieurs ressources à la fois : seules les parties présentes (par emplacement, stock par case, conditions) changent ; tout ou rien. */
+def(depositRoutes, 'put', '/admin/content/resources-bulk', z.object({ resources: z.array(z.string().max(60)).min(1).max(1000), stackMax: z.number().int().min(1).max(100000).optional(),
+  cell: z.object({ cellStock: z.number().int().min(1).max(1000000).nullable(), regenPerH: z.number().int().min(0).max(1000000) }).optional(), harvest: Activation.optional() }), async (c, b) => {
+  const ids = [...new Set<string>(b.resources)], bad = ids.find(r => !resourceExists(r)); if (bad) fail(404, `Ressource inconnue : ${bad}`);
+  if (b.stackMax == null && !b.cell && !b.harvest) fail(400, 'Aucun réglage à appliquer');
+  if (b.harvest) await checkActivation(pool, b.harvest);
+  await tx(async db => {
+    await db.query('INSERT INTO resource_rules(resource) SELECT unnest($1::text[]) ON CONFLICT (resource) DO NOTHING', [ids]);
+    if (b.stackMax != null) await db.query('UPDATE resource_rules SET stack_max=$2 WHERE resource = ANY($1::text[])', [ids, b.stackMax]);
+    if (b.cell) await db.query('UPDATE resource_rules SET cell_stock=$2, cell_regen_per_h=$3 WHERE resource = ANY($1::text[])', [ids, b.cell.cellStock, b.cell.regenPerH]);
+    if (b.harvest) await db.query('UPDATE resource_rules SET harvest=$2 WHERE resource = ANY($1::text[])', [ids, JSON.stringify(b.harvest)]);
+  });
+  await bumpContent(); await audit(c, 'resource.bulk', 'resource', undefined, null, b);
+  return { ok: true, n: ids.length };
+});

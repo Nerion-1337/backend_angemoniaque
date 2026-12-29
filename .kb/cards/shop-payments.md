@@ -44,6 +44,7 @@ accordé UNIQUEMENT par le webhook signé.
 - Blason : Chef ou rang avec le droit `manage_crest` (guilds.ts) ; hors guilde → 403.
 - Places : limite = `races.max_per_account` + `extra_slots`, bornée par `pay_settings.max_characters` mais jamais sous la base (`slotLimit`) ; base NULL = illimité, rien à vendre. Prix de la n-ième place = palier n sinon dernier palier < n (`tierPrice`) ; aucun palier → rien à vendre (409). Plafond atteint → `next=null`. Le trigger SQL `chk_char_limit` applique la même règle.
 - Admin `/admin/shop*` : statut, cosmétiques (image data URL png/jpeg/webp ≤ 300 Ko, apparence = clé `^[a-z0-9_]{1,40}$`, race existante ou null), paliers (sans doublon) + plafond + devise, 100 derniers paiements. Suppression d'un article : les acquéreurs le perdent (préférer inactif).
+- `PUT /admin/shop/prices` { ids[], price_cents } : même prix pour plusieurs articles, tout ou rien (article disparu → 404).
 - Limite de débit : `POST /shop/checkout` 20 / 10 min par compte.
 
 ## Gotchas
