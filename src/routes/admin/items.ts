@@ -58,6 +58,10 @@ def(itemRoutes, 'get', '/admin/content/items', null, async c => {
   const where: string[] = ['i.level_of IS NULL'], args: any[] = [];   // niveaux (migration 81) : dans les onglets de l'objet
   if (q) { where.push(`i.name ILIKE $${args.push(`%${q}%`)}`); }
   if (rarity) { where.push(`(${rarNorm})=$${args.push(rarity)}`); }
+  // Parchemins : leur propre section. `none` = sans aucun parchemin ; `only` = ceux sans recette (agrandissement du sac, carte des ressources).
+  const scrolls = c.req.query('scrolls'), isScroll = "(i.slot='scroll' OR EXISTS (SELECT 1 FROM recipes r WHERE r.scroll_item_id=i.id))";
+  if (scrolls === 'none') where.push(`${isScroll} IS NOT TRUE`);
+  if (scrolls === 'only') where.push("i.slot='scroll' AND NOT EXISTS (SELECT 1 FROM recipes r WHERE r.scroll_item_id=i.id)");
   if (slot === 'none') { where.push("(i.slot IS NULL OR i.slot='')"); }
   else if (slot) { where.push(`i.slot=$${args.push(slot)}`); }
   // Décompte « détenu par N » (instances du jeu qui le portent) par objet.
@@ -104,6 +108,7 @@ def(itemRoutes, 'put', '/admin/content/items/{id}', Item.partial(), async (c, b)
 def(itemRoutes, 'delete', '/admin/content/items/{id}', null, async c => {
   const id = P(c, 'id');
   if ((await pool.query('SELECT 1 FROM character_items WHERE item_id=$1', [id])).rowCount) fail(409, 'Objet détenu par des joueurs');
+  if ((await pool.query('SELECT 1 FROM recipes WHERE scroll_item_id=$1', [id])).rowCount) fail(409, 'C’est un parchemin : supprimez-le dans la section « Parchemins »');
   if ((await pool.query('SELECT 1 FROM divine_items WHERE item_id=$1', [id])).rowCount) fail(409, 'Supprimez d’abord les exemplaires divins de cet objet');
   await assertNotInRanks(pool, 'item', id);
   await pool.query('DELETE FROM items WHERE id=$1', [id]);

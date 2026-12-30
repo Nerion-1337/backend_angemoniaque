@@ -75,4 +75,16 @@ describe.skipIf(!process.env.DATABASE_URL)('Réservé par race, pactes, premier 
     const { harvestMissing } = await import('../../src/game/harvest'), ch = (await pool.query('SELECT * FROM characters WHERE id=$1', [T.h.id])).rows[0];
     expect(await harvestMissing(pool, ch, 'lorien')).toEqual([]); expect(await harvestMissing(pool, ch, 'mithril')).toEqual(['Pioche de mineur ×1']);
   });
+  test('parchemins : absents de « Objets », prix et vente réglés dans leur fiche, supprimés avec leur objet', async () => {
+    const list = async (k: string) => (await call(`/admin/content/items?scrolls=${k}`, undefined, T.adm)).j.map((i: any) => i.name);
+    const none = await list('none'); expect(none).toContain('Épée du milicien'); expect(none.some((n: string) => n.startsWith('Parchemin : '))).toBe(false); expect((await list('only')).includes('Parchemin : Trait d’acier')).toBe(false);
+    const sp = await id('spells', 'Trait d’acier'), mk = await call('/admin/content/recipes', { newScrollName: `Rouleau${s}`, targetKind: 'spell', targetId: sp, races: ['spectre'], scroll: { price: 33, shop: true, shop_stock: 5, shop_races: ['spectre'], rarity: 'rare' } }, T.adm);
+    expect(mk.status, JSON.stringify(mk.j)).toBe(200); const row = async () => (await call('/admin/content/recipes', undefined, T.adm)).j.find((r: any) => r.id === mk.j.id), item = async () => (await pool.query('SELECT * FROM items WHERE id=$1', [mk.j.scroll_item_id])).rows[0];
+    expect(await row()).toMatchObject({ price: 33, shop: true, rarity: 'rare', shop_races: ['spectre'] }); expect((await item()).usable_by).toEqual(['spectre']);
+    const up = await call(`/admin/content/recipes/${mk.j.id}`, { targetKind: 'spell', targetId: sp, races: [], scroll: { name: `Codex${s}`, price: 44 } }, T.adm, 'PUT'); expect(up.status, JSON.stringify(up.j)).toBe(200);
+    expect(await item()).toMatchObject({ name: `Codex${s}`, price: 44, usable_by: [], shop: true });
+    expect((await call(`/admin/content/items/${mk.j.scroll_item_id}`, undefined, T.adm, 'DELETE')).status).toBe(409);   // plus de suppression par erreur depuis « Objets »
+    await give(T.h.id, mk.j.scroll_item_id); expect((await call(`/admin/content/recipes/${mk.j.id}`, undefined, T.adm, 'DELETE')).status).toBe(409);
+    await pool.query('DELETE FROM character_items WHERE item_id=$1', [mk.j.scroll_item_id]); expect((await call(`/admin/content/recipes/${mk.j.id}`, undefined, T.adm, 'DELETE')).status).toBe(200); expect(await item()).toBeUndefined();
+  });
 });

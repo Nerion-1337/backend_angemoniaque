@@ -2,7 +2,7 @@
 title: Boutique par race et parchemins de fabrication (objet, sort, bâtiment)
 slug: craft-shop
 status: done
-updated: 2026-12-24
+updated: 2026-12-30
 files:
   - src/routes/buildings.ts
   - src/routes/craft.ts
@@ -29,6 +29,7 @@ Boutique de l'hôtel de ville filtrée par race (objets et sorts) et fabrication
 ressources de sa recette donnent un objet, un sort appris ou un bâtiment (copie d'un modèle).
 
 ## Business rules
+- (2026-12-30) `/admin/content/recipes` : champ `scroll` (nom, rareté, prix, vente) écrit sur l'objet parchemin, dont `usable_by` suit `races` ; supprimer une recette supprime aussi son objet (409 s'il est détenu) ; supprimer cet objet par `/items` → 409. `GET /items?scrolls=none|only`. Migration 9J : parchemins des sorts de départ recréés s'ils manquent.
 - (2026-12-04) Parchemin réservé : `recipes.races` ([] = toutes ; repris de l'ancien « qui peut l'apprendre » du sort) et `min_rank` (palier) → 403 « Parchemin réservé » ; GET /craft → `blocked`. Plafond du sort / de l'objet fabriqué (card spell-engine).
 - (2026-12-04) Bâtiment : case voisine, ou la case du personnage seulement si la structure (réglage effectif de son type) est occupable (409 sinon) ; GET /craft → `occupiable` par recette de bâtiment. Parchemin consommé : UN exemplaire de la pile (avant : toute la pile).
 - (2026-12-04) /buildings/place (parchemins historiques mur / tour / usine / totem) : réglages du premier TYPE de ce genre s'il existe (buildFrom), sinon structure minimale historique ; un exemplaire du parchemin consommé.
