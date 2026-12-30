@@ -1,8 +1,14 @@
-import { pool, fail } from '../../lib/db.js';
+import { z } from '../../lib/route.js'; import { pool, fail } from '../../lib/db.js';
 /** Table par type d'entité + colonnes « sûres » (INSERT/UPDATE ne touchent que celles-ci, vérifiées en base). */
 export const TABLE: Record<string, string> = { monster: 'monsters', item: 'items', building: 'buildings' };
-/** Qui peut s'équiper (objet) / apprendre (sort) : sous-ensemble de ces 6 kinds. */
-export const USABLE_KINDS = ['humain', 'ange', 'demon', 'monstre', 'structure'] as const;
+/** Qui peut se servir d'un objet, d'un sort ou d'un monstre (migration 9G, game/raceAccess.ts) : clés des races de la base (une race créée
+ *  dans l'admin est donc acceptée d'office), et pour un objet `monstre` / `structure`. [] = tout le monde. */
+export const Usable = z.array(z.string().max(40)).max(60);
+export async function checkUsable(list: string[] | undefined, extra: string[] = []) {
+  if (!list?.length) return;
+  const keys = (await pool.query('SELECT key FROM races')).rows.map((r: any) => r.key), bad = list.find(k => !keys.includes(k) && !extra.includes(k));
+  if (bad) fail(400, `Race inconnue : ${bad}`);
+}
 /** Le paramètre d'URL est le nom PLURIEL (monsters/items/...) ; la classe stockée est singulière (monster/item/...). */
 export const URL_KIND: Record<string, string> = { monsters: 'monster', items: 'item', buildings: 'building' };
 export const kindOf = (url: string) => { const k = URL_KIND[url]; if (!k) fail(400, `Type inconnu : ${url}`); return k; };

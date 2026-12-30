@@ -1,4 +1,5 @@
 import './_admin';
+import './_harvest';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 // Lot du 2026-11-27 (migration 46) : couches sol / airs d'une case, récolte interdite aux créatures, descente de monture,
 // portée mêlée / distance, XP au coup porté (joueur, type de monstre), XP d'esquive, entraînement.

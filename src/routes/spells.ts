@@ -1,6 +1,6 @@
 import { NEXT_SQL } from '../game/entityLevels.js';
 import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, fail, log, dist, posOf } from '../lib/db.js'; import { freeCell } from '../game/spawn.js'; import { castSummon, ride } from '../game/spellSummon.js'; import { bagRoom } from '../game/bag.js';
-import { actor, spend, spendDivine } from '../game/movement.js'; import { maxSummons } from '../game/stats.js'; import { terrain } from '../game/terrain.js'; import { targetAt, applyDamage } from '../game/combatlib.js'; import { applyArmor, hitChanceOn, rng } from '../game/rules.js'; import { broadcast } from '../realtime/ws.js'; import { combatEvent } from '../lib/events.js'; import { Effects, pickTargets, applyEffects, isSelf, affectsTargets, allyCfgs } from '../game/spellEffects.js'; import { payCond } from '../game/conditions.js'; import { loadTarget } from '../game/combatlib.js'; import { isHarmful } from '../game/spellEffects.js'; import { gainXp, gainSummonXp, summonEarns } from '../game/xp.js'; import { SPELLS_OF } from '../game/structTypes.js'; import { checkPeace, zoneAt, peaceMsg } from '../game/gates.js';
+import { actor, spend, spendDivine } from '../game/movement.js'; import { maxSummons } from '../game/stats.js'; import { terrain } from '../game/terrain.js'; import { targetAt, applyDamage } from '../game/combatlib.js'; import { applyArmor, hitChanceOn, rng } from '../game/rules.js'; import { broadcast } from '../realtime/ws.js'; import { combatEvent } from '../lib/events.js'; import { Effects, pickTargets, applyEffects, isSelf, affectsTargets } from '../game/spellEffects.js'; import { payCond } from '../game/conditions.js'; import { loadTarget } from '../game/combatlib.js'; import { isHarmful } from '../game/spellEffects.js'; import { gainXp, gainSummonXp, summonEarns } from '../game/xp.js'; import { SPELLS_OF } from '../game/structTypes.js'; import { checkPeace, zoneAt, peaceMsg } from '../game/gates.js';
 /** Sorts lançables : appris, liés (mode actif) à un objet ÉQUIPÉ ou à un bâtiment à soi (entity_spells), et capacités actives du
  *  type de monstre de l'invocation MONTÉE ou contrôlée (monster_spells, payées par elle). */
 /** Sorts lançables. Créature CONTRÔLÉE : seulement ses capacités (type + propres), plus aucun sort du joueur (appris, objets, bâtiments) ;
@@ -17,13 +17,15 @@ const CASTABLE = `SELECT s.*, src.source FROM spells s JOIN (
     UNION SELECT ss.spell_id, 'capacité : ' || sm.name FROM summon_spells ss JOIN summons sm ON sm.id=ss.summon_id
       JOIN characters ch ON sm.id = COALESCE(ch.controlled_summon_id, ch.riding_summon_id) WHERE ss.mode='active' AND ch.id=$1
   ) src ON src.spell_id=s.id`;
-import { teleportInfo, planTeleport, doTeleport } from '../game/teleport.js'; import { raceBlock } from '../game/racePvp.js';
+import { teleportInfo, planTeleport, doTeleport } from '../game/teleport.js'; import { raceBlock, peaceRaces } from '../game/racePvp.js'; import { checkReserved, racesOf, reserved } from '../game/raceAccess.js';
 import { cellTaken, isAirLoco, setAirborne } from '../game/layers.js';
 export const spells = router();
-def(spells, 'get', '/spells/{characterId}', null, c => tx(async db => { const me = await ownChar(db, c, P(c, 'characterId'));
+/** Capacité d'une créature ou d'un bâtiment : attribuée par l'admin, la race du joueur ne compte pas. */
+const creature = (source: unknown) => /^(capacité|bâtiment)/.test(String(source));
+def(spells, 'get', '/spells/{characterId}', null, c => tx(async db => { const me = await ownChar(db, c, P(c, 'characterId')), races = await racesOf(db, me);
   return { spells: (await db.query(`SELECT DISTINCT ON (s.id) s.*, GREATEST(0, EXTRACT(EPOCH FROM cd.ready_at - now()))::int cooldown_left_s, EXISTS (SELECT 1 FROM character_spells x WHERE x.character_id=$1 AND x.spell_id=s.id) learned, ${NEXT_SQL('spells', 's')} next_level,
       EXISTS (SELECT 1 FROM monsters t WHERE s.effects->'summon'->>'kind'='monster' AND t.id=(s.effects->'summon'->>'refId')::int AND t.mountable) summon_mountable
-      FROM (${CASTABLE}) s LEFT JOIN spell_cooldowns cd ON cd.character_id=$1 AND cd.spell_id=s.id ORDER BY s.id`, [me.id])).rows, maxSummons: await maxSummons(db, me), active: (await db.query('SELECT count(*)::int n FROM summons WHERE owner_id=$1', [me.id])).rows[0].n }; }));
+      FROM (${CASTABLE}) s LEFT JOIN spell_cooldowns cd ON cd.character_id=$1 AND cd.spell_id=s.id ORDER BY s.id`, [me.id])).rows.map((s: any) => ({ ...s, reserved: !creature(s.source) && reserved(s.usable_by, races) })), maxSummons: await maxSummons(db, me), active: (await db.query('SELECT count(*)::int n FROM summons WHERE owner_id=$1', [me.id])).rows[0].n }; }));
 /** Délai avant de relancer : refus tant que spell_cooldowns n'est pas échu, puis échéance = maintenant + spells.cooldown_h. Le délai
  *  après la mort d'une invocation (monsters.resummon_delay_h) est posé par le trigger de la migration 43. */
 export const fmtWait = (s: number) => { const t = Math.ceil(s / 60), h = Math.floor(t / 60), m = t % 60; return h ? `${h} h${m ? ` ${String(m).padStart(2, '0')}` : ''}` : `${Math.max(1, m)} min`; };   // minutes arrondies au total (jamais « 47 h 60 »)
@@ -35,12 +37,13 @@ async function useCooldown(db: any, me: any, sp: any) {
 }
 /**
  * Lancer un sort (moteur v2, migration 63) : délai de relance, conditions (prix du lanceur), énergie (et énergie divine), puis effets
- * sur la case visée (portée ; portée 0 = soi-même), camp selon les alliés de la race du lanceur ; invocation sur la case choisie.
+ * sur la case visée (portée ; portée 0 = soi-même), camp selon les races qui peuvent s'attaquer sur cette carte ; invocation sur la case choisie.
  */
 def(spells, 'post', '/spells/cast', z.object({ characterId: z.number(), spellId: z.number(), x: z.number().int().optional(), y: z.number().int().optional(), ride: z.boolean().optional(),
   teleport: z.object({ mapId: z.number().int(), x: z.number().int(), y: z.number().int() }).optional() }), (c, b) => tx(async db => {
   const me = await ownChar(db, c, b.characterId), a = await actor(db, me);
   const { rows: [sp] } = await db.query(`${CASTABLE} WHERE s.id=$2 ORDER BY (src.source LIKE 'capacité%') DESC LIMIT 1`, [me.id, b.spellId]); if (!sp) fail(404, 'Sort inconnu');
+  if (!creature(sp.source)) await checkReserved(db, me, sp.usable_by, sp.name);   // race (ou pacte avec elle) exigée (migration 9G)
   await useCooldown(db, me, sp);   // annulé avec la transaction si le sort échoue
   // Capacité de l'invocation montée : payée par elle ; créature contrôlée : elle paie déjà tout (spend).
   const payer = String(sp.source).startsWith('capacité') && a.mount && !a.sm ? 'mount' : 'action';
@@ -61,7 +64,7 @@ def(spells, 'post', '/spells/cast', z.object({ characterId: z.number(), spellId:
     const { rows: ps } = await db.query('SELECT * FROM positions WHERE map_id=$1 AND coord_x BETWEEN $2 AND $3 AND coord_y BETWEEN $4 AND $5 AND item_id IS NULL AND (character_id IS NOT NULL OR monsters_id IS NOT NULL OR summon_id IS NOT NULL)',
       [a.mp.map_id, center.x - r, center.x + r, center.y - r, center.y + r]);
     const all = (await Promise.all(ps.map((p: any) => loadTarget(db, p)))).filter(Boolean) as any[];
-    targets = pickTargets(e, me, center, all, a.sm?.id, (await allyCfgs(db))[me.race]);
+    targets = pickTargets(e, me, center, all, a.sm?.id, await peaceRaces(a.mp.map_id, me.race));
     if (isHarmful(e)) {   // personnages protégés par le bâtiment qu'ils occupent ; zones de paix des structures
       const { modeBlock, actorEnt } = await import('../game/attackModes.js'), mine = await modeBlock(db, actorEnt(me, a), null, 'spell'); if (mine && targets.some(t => !(t.kind === 'character' && t.id === me.id))) fail(403, mine);   // lanceur : sorts offensifs permis ?
       const ok = [], why: string[] = []; for (const t of targets) { const no = t.kind === 'character' && t.id === me.id ? null : await modeBlock(db, null, t, 'spell') ?? await raceBlock(db, a.mp.map_id, me, t); if (no) why.push(no); else ok.push(t); }
@@ -111,8 +114,13 @@ def(spells, 'get', '/spells/{characterId}/teleport/{spellId}', null, c => tx(asy
 def(spells, 'get', '/summons/{characterId}', null, c => tx(async db => { const me = await ownChar(db, c, P(c, 'characterId'));
   return (await db.query(`SELECT s.*, p.coord_x x, p.coord_y y, (s.id=$2) controlled, (s.id=$3) ridden, (s.recalled_at IS NOT NULL) reserve, COALESCE(t.mountable, false) mountable
     FROM summons s LEFT JOIN positions p ON p.summon_id=s.id LEFT JOIN monsters t ON t.id=s.monster_id WHERE s.owner_id=$1 ORDER BY s.id`, [me.id, me.controlled_summon_id ?? -1, me.riding_summon_id ?? -1])).rows; }));
+/** L'invocation est à lui, et sa race (ou un pacte) lui permet de s'en servir. */
+async function mine(db: any, me: any, id: number) {
+  const { rows: [s] } = await db.query('SELECT s.name, t.usable_by FROM summons s LEFT JOIN monsters t ON t.id=s.monster_id WHERE s.id=$1 AND s.owner_id=$2', [id, me.id]);
+  if (!s) fail(404, 'Invocation introuvable'); await checkReserved(db, me, s.usable_by, s.name);
+}
 def(spells, 'post', '/summons/control', z.object({ characterId: z.number(), summonId: z.number().nullable() }), (c, b) => tx(async db => {      // prendre le contrôle / revenir au héros
-  const me = await ownChar(db, c, b.characterId); if (b.summonId !== null && !(await db.query('SELECT 1 FROM summons WHERE id=$1 AND owner_id=$2', [b.summonId, me.id])).rowCount) fail(404, 'Invocation introuvable');
+  const me = await ownChar(db, c, b.characterId); if (b.summonId !== null) await mine(db, me, b.summonId);
   if (b.summonId !== null && b.summonId === me.riding_summon_id) fail(409, 'Vous êtes monté sur cette invocation : descendez pour la contrôler');
   if (b.summonId !== null && (await db.query('SELECT 1 FROM summons WHERE id=$1 AND recalled_at IS NOT NULL', [b.summonId])).rowCount) fail(409, 'Cette invocation est en réserve : faites-la revenir d\'abord');
   await db.query('UPDATE characters SET controlled_summon_id=$2 WHERE id=$1', [me.id, b.summonId]); return { ok: true };
@@ -155,7 +163,7 @@ def(spells, 'post', '/summons/{id}/recall', z.object({ characterId: z.number() }
 /** Faire revenir une invocation en réserve : posée sur une case libre à côté du héros, avec sa vie et son énergie (régénérées depuis). */
 def(spells, 'post', '/summons/{id}/return', z.object({ characterId: z.number() }), (c, b) => tx(async db => { const me = await ownChar(db, c, b.characterId);
   const { rows: [s] } = await db.query('SELECT s.*, t.locomotion FROM summons s LEFT JOIN monsters t ON t.id=s.monster_id WHERE s.id=$1 AND s.owner_id=$2', [P(c, 'id'), me.id]);
-  if (!s) fail(404, 'Invocation introuvable'); if (!s.recalled_at) fail(409, `${s.name} n'est pas en réserve`);
+  if (!s) fail(404, 'Invocation introuvable'); await mine(db, me, s.id); if (!s.recalled_at) fail(409, `${s.name} n'est pas en réserve`);
   const mp = await posOf(db, me.id), cell = await freeCell(db, mp.map_id, mp.coord_x, mp.coord_y, 1, isAirLoco(s.locomotion));
   await db.query('INSERT INTO positions(map_id,coord_x,coord_y,summon_id) VALUES ($1,$2,$3,$4)', [mp.map_id, cell.x, cell.y, s.id]);
   await db.query('UPDATE summons SET recalled_at=NULL WHERE id=$1', [s.id]);

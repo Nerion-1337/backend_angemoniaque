@@ -49,7 +49,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Admin phase 4 (rareté & acquisition
   });
 
   test('objets : rareté + usable_by + filtres + décompte détenteurs', async () => {
-    const r1 = await call('/admin/content/items', { name: `Épée T4 ${s}`, slot: 'mains', rarity: 'epique', usable_by: ['humain', 'ange'], price: 10 }, tk);
+    const r1 = await call('/admin/content/items', { name: `Épée T4 ${s}`, slot: 'mains', rarity: 'epique', usable_by: ['human', 'angel'], price: 10 }, tk);
     expect(r1.status).toBe(200);
     const r2 = await call('/admin/content/items', { name: `Épée T4b ${s}`, rarity: 'epique', usable_by: [] }, tk);
     itemIds = [r1.j.id, r2.j.id];
@@ -68,7 +68,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Admin phase 4 (rareté & acquisition
     expect((await call('/admin/content/items', undefined, tk)).j.find((x: any) => x.id === r1.j.id).holders).toBe(1);
 
     // usable_by est renvoyé (JSON) ; l'objet sans kind vaut « tout le monde ».
-    expect(ub((await call('/admin/content/items', undefined, tk)).j.find((x: any) => x.id === r1.j.id).usable_by)).toEqual(['humain', 'ange']);
+    expect(ub((await call('/admin/content/items', undefined, tk)).j.find((x: any) => x.id === r1.j.id).usable_by)).toEqual(['human', 'angel']);
   });
 
   test('sorts : rareté, plafond, filtre, décompte apprenants, édition (plus de genre / dégâts / « qui peut l\'apprendre »)', async () => {
@@ -85,14 +85,16 @@ describe.skipIf(!process.env.DATABASE_URL)('Admin phase 4 (rareté & acquisition
     expect(up.status).toBe(200); expect(up.j).toMatchObject({ rarity: 'divin', cap_mode: 'none', cap_value: null });
   });
 
-  test('validation : rareté libre sur items (legacy) mais bornée sur sorts ; usable_by hors kinds refusée', async () => {
+  test('validation : rareté libre sur items (legacy) mais bornée sur sorts ; usable_by : race inconnue refusée', async () => {
     // items : rareté libre (valeur historique conservée) — 200.
     const legacy = await call('/admin/content/items', { name: `X ${s}`, rarity: 'unique' }, tk);
     expect(legacy.status).toBe(200);
     itemIds.push(legacy.j.id); // pas de fuite dans le catalogue partagé
     // spells : colonne fraîche → l'enum des 5 raretés est imposée.
     expect((await call('/admin/content/spells', { name: `X ${s}`, rarity: 'mythique' }, tk)).status).toBe(400);
-    // usable_by : kinds inconnus refusés.
+    // usable_by : races inconnues refusées ; toutes celles de la base sont admises.
+    for (const k of ['nephilim', 'spectre', 'monstre']) { const r = await call('/admin/content/items', { name: `U ${k} ${s}`, usable_by: [k] }, tk); expect(r.status, k).toBe(200); itemIds.push(r.j.id); }
+    expect((await call('/admin/content/spells', { name: `Y ${s}`, usableBy: ['alien'] }, tk)).status).toBe(400); expect((await call('/admin/content/monsters', { name: `Y ${s}`, usable_by: ['alien'] }, tk)).status).toBe(400);
     expect((await call('/admin/content/items', { name: `X ${s}`, usable_by: ['alien'] }, tk)).status).toBe(400);
   });
 });

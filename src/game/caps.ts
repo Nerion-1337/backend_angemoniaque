@@ -14,7 +14,8 @@ export async function enforceCaps(db: any, charId: number) {
   const { maxPactsFor } = await import('../routes/pacts.js'), role = ch.race === 'human' ? 'human_id' : 'ethereal_id', pmax = await maxPactsFor(db, ch);
   const { rows: ps } = await db.query(`SELECT id FROM pacts WHERE active AND ${role}=$1 ORDER BY id DESC`, [charId]);
   for (const p of ps.slice(0, Math.max(0, ps.length - pmax))) {
-    await (await import('./faithPact.js')).expireBuffs(db, 'source=$1', [`pact:${p.id}`]); await db.query('DELETE FROM pacts WHERE id=$1', [p.id]);
+    await (await import('./faithPact.js')).expireBuffs(db, 'source=$1', [`pact:${p.id}`]); const { rows: [gone] } = await db.query('DELETE FROM pacts WHERE id=$1 RETURNING human_id', [p.id]);
+    await (await import('./raceAccess.js')).dropReserved(db, gone?.human_id ?? null);
     await log(db, charId, 'Un pacte prend fin (limite de pactes)');
   }
 }

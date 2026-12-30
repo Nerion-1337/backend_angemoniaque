@@ -2,7 +2,7 @@ import { assertNotInRanks } from '../../game/rankUp.js';
 import { assertRarity } from '../../game/rarities.js'; import { Cond } from '../../game/conditions.js';
 import { def, router, z, P } from '../../lib/route.js'; import { pool, fail } from '../../lib/db.js';
 import { audit } from '../../lib/audit.js'; import { bumpContent, divineCap } from '../../game/content.js';
-import { safeInsert, safeUpdate, requireRow, extras, USABLE_KINDS } from './common.js';
+import { safeInsert, safeUpdate, requireRow, extras, Usable, checkUsable } from './common.js';
 export const itemRoutes = router();
 const Item = z.object({
   name: z.string().max(80), slot: z.string().max(30).optional(),
@@ -12,8 +12,8 @@ const Item = z.object({
   /** Libre : les anciennes données conservent leurs valeurs (l'UI admin propose les 5
    *  RARITIES) ; les nouveaux sorts (colonne fraîche) sont bornés par l'enum. */
   rarity: z.string().max(20).optional(),
-  /** Qui peut s'en équiper (sous-ensemble des 6 kinds ; vide = tout le monde). */
-  usable_by: z.array(z.enum(USABLE_KINDS)).max(6).optional(),
+  /** Qui peut s'en équiper : races de la base, monstre, structure ; vide = tout le monde. */
+  usable_by: Usable.optional(),
   quantity_max: z.number().int().optional(), price: z.number().int().optional(), shop: z.boolean().optional(),
   shop_stock: z.number().int().optional(), durability: z.number().int().optional(),
   armor: z.number().int().optional(), strength_bonus: z.number().int().optional(), agility_bonus: z.number().int().optional(),
@@ -38,6 +38,7 @@ const Item = z.object({
   /** Famille d'objet divin (rareté « divin » uniquement) : clé de divine_families. */
   divine_family: z.string().max(30).nullable().optional()
 });
+const ITEM_EXTRA = ['monstre', 'structure'];
 const usable = (b: any) => ({ ...b, ...(b.usable_by !== undefined ? { usable_by: JSON.stringify(b.usable_by) } : {}), ...(b.shop_races !== undefined ? { shop_races: JSON.stringify(b.shop_races) } : {}) });
 def(itemRoutes, 'get', '/admin/content/items', null, async c => {
   const q = c.req.query('q'), kind = c.req.query('kind'), rarity = c.req.query('rarity'), slot = c.req.query('slot');
@@ -84,7 +85,7 @@ const checkReach = (b: any, cur: any = {}) => {
 };
 def(itemRoutes, 'post', '/admin/content/items', Item, async (c, b) => {
   await assertRarity(b.rarity);
-  await checkFamily(b); checkReach(b);
+  await checkFamily(b); checkReach(b); await checkUsable(b.usable_by, ITEM_EXTRA);
   const row = await safeInsert('items', usable(b) as any);
   await bumpContent(); await audit(c, 'item.create', 'item', row.id, null, b);
   return row;
@@ -95,7 +96,7 @@ def(itemRoutes, 'get', '/admin/content/items/{id}', null, async c => {
 });
 def(itemRoutes, 'put', '/admin/content/items/{id}', Item.partial(), async (c, b) => {
   await assertRarity(b.rarity);
-  await checkFamily(b); checkReach(b, (await pool.query('SELECT reach, full_power_at FROM items WHERE id=$1', [P(c, 'id')])).rows[0]);
+  await checkFamily(b); checkReach(b, (await pool.query('SELECT reach, full_power_at FROM items WHERE id=$1', [P(c, 'id')])).rows[0]); await checkUsable(b.usable_by, ITEM_EXTRA);
   const row = await safeUpdate('items', P(c, 'id'), usable(b) as any);
   await bumpContent(); await audit(c, 'item.update', 'item', P(c, 'id'), null, b);
   return row;

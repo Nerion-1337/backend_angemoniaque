@@ -3,7 +3,7 @@ import { RarityKey, assertRarity } from '../../game/rarities.js';
 import { def, router, z, P } from '../../lib/route.js'; import { pool, fail } from '../../lib/db.js';
 import { Effects } from '../../game/spellEffects.js'; import { Cond } from '../../game/conditions.js';
 import { audit } from '../../lib/audit.js'; import { bumpContent } from '../../game/content.js';
-import { USABLE_KINDS } from './common.js'; import { GROUP, MONSTER_SLOTS } from '../inventory.js';
+import { Usable, checkUsable } from './common.js'; import { GROUP, MONSTER_SLOTS } from '../inventory.js';
 /**
  * Étape 2 — Phase 3b : catalogue global de sorts (base de sorts du jeu), capacités des
  * monstres (actives : sorts qu'ils peuvent LANCER ; passives : sorts appliqués EN CONTINU
@@ -13,8 +13,8 @@ import { USABLE_KINDS } from './common.js'; import { GROUP, MONSTER_SLOTS } from
 export const spellRoutes = router();
 /**
  * Sort v2 (migration 63) : nom, description, rareté, plafond (nombre ou % des personnages qui le maîtrisent), XP par lancer, coûts
- * (énergie, énergie divine), délai de relance, effets (moteur v2) et conditions (prix du lanceur). Plus de genre, dégâts, prix ni
- * « qui peut l'apprendre » (réglé sur le parchemin) ; ces anciens champs sont ignorés.
+ * (énergie, énergie divine), délai de relance, effets (moteur v2) et conditions (prix du lanceur). `usableBy` : races qui peuvent le
+ * lancer (migration 9G). Plus de genre, dégâts ni prix ; ces anciens champs sont ignorés.
  */
 const Spell = z.object({
   name: z.string().max(80), description: z.string().max(400).optional(),
@@ -31,7 +31,8 @@ const Spell = z.object({
   /** Effets ({} = aucun) ; conditions (prix du lanceur). */
   effects: z.union([z.object({}).strict(), Effects]).optional(), conditions: z.union([z.object({}).strict(), Cond]).optional(),
   /** XP gagnée par le lanceur à chaque lancer réussi (migration 35), pondérée par l'écart de rang avec la cible. */
-  xpUse: z.number().int().min(0).max(1e6).optional()
+  xpUse: z.number().int().min(0).max(1e6).optional(),
+  usableBy: Usable.optional()
 });
 /** Invocation : l'élément doit exister (monture = type de monstre montable). */
 const SUMMON_SQL: Record<string, string> = { monster: 'SELECT 1 FROM monsters WHERE id=$1', item: 'SELECT 1 FROM items WHERE id=$1', building: 'SELECT 1 FROM buildings WHERE id=$1' };
@@ -56,25 +57,25 @@ def(spellRoutes, 'get', '/admin/content/spells/{id}', null, async c => {   // un
 });
 def(spellRoutes, 'post', '/admin/content/spells', Spell, async (c, b) => {
   await assertRarity(b.rarity);
-  await checkSummon(b.effects);
+  await checkSummon(b.effects); await checkUsable(b.usableBy);
   const { rows: [row] } = await pool.query(
-    `INSERT INTO spells(name,energy_cost,description,rarity,effects,conditions,xp_use,divine_energy_cost,cooldown_h,cap_mode,cap_value,shop,upkeep_per_h)
-     VALUES ($1,COALESCE($2,10),$3,$4,$5,$6,$7,$8,$9,$10,$11,false,$12) RETURNING *`,
-    [b.name, b.energyCost ?? null, b.description ?? null, b.rarity ?? 'commun', JSON.stringify(b.effects ?? {}), JSON.stringify(b.conditions ?? {}), b.xpUse ?? 0, b.divineEnergyCost ?? 0, b.cooldownH ?? 0, b.capMode ?? 'none', capOf(b), b.upkeepPerH ?? 0]);
+    `INSERT INTO spells(name,energy_cost,description,rarity,effects,conditions,xp_use,divine_energy_cost,cooldown_h,cap_mode,cap_value,shop,upkeep_per_h,usable_by)
+     VALUES ($1,COALESCE($2,10),$3,$4,$5,$6,$7,$8,$9,$10,$11,false,$12,$13) RETURNING *`,
+    [b.name, b.energyCost ?? null, b.description ?? null, b.rarity ?? 'commun', JSON.stringify(b.effects ?? {}), JSON.stringify(b.conditions ?? {}), b.xpUse ?? 0, b.divineEnergyCost ?? 0, b.cooldownH ?? 0, b.capMode ?? 'none', capOf(b), b.upkeepPerH ?? 0, JSON.stringify([...new Set(b.usableBy ?? [])])]);
   await audit(c, 'spell.create', 'spell', row.id, null, b);
   return row;
 });
 def(spellRoutes, 'put', '/admin/content/spells/{id}', Spell.partial(), async (c, b) => {
   await assertRarity(b.rarity);
-  await checkSummon(b.effects);
+  await checkSummon(b.effects); await checkUsable(b.usableBy);
   const { rows: [row] } = await pool.query(
     `UPDATE spells SET name=COALESCE($2,name), energy_cost=COALESCE($3,energy_cost), description=COALESCE($4,description), rarity=COALESCE($5,rarity),
       effects=CASE WHEN $6::jsonb IS NULL THEN effects ELSE $6::jsonb END, conditions=CASE WHEN $7::jsonb IS NULL THEN conditions ELSE $7::jsonb END,
       xp_use=COALESCE($8,xp_use), divine_energy_cost=COALESCE($9,divine_energy_cost), cooldown_h=COALESCE($10,cooldown_h),
-      cap_mode=COALESCE($11,cap_mode), cap_value=CASE WHEN $11::text IS NULL THEN cap_value ELSE $12 END, upkeep_per_h=COALESCE($13,upkeep_per_h)
+      cap_mode=COALESCE($11,cap_mode), cap_value=CASE WHEN $11::text IS NULL THEN cap_value ELSE $12 END, upkeep_per_h=COALESCE($13,upkeep_per_h), usable_by=COALESCE($14::jsonb,usable_by)
      WHERE id=$1 RETURNING *`,
     [P(c, 'id'), b.name, b.energyCost ?? null, b.description ?? null, b.rarity ?? null, b.effects !== undefined ? JSON.stringify(b.effects) : null, b.conditions !== undefined ? JSON.stringify(b.conditions) : null,
-     b.xpUse ?? null, b.divineEnergyCost ?? null, b.cooldownH ?? null, b.capMode ?? null, b.capMode ? capOf(b) : null, b.upkeepPerH ?? null]);
+     b.xpUse ?? null, b.divineEnergyCost ?? null, b.cooldownH ?? null, b.capMode ?? null, b.capMode ? capOf(b) : null, b.upkeepPerH ?? null, b.usableBy ? JSON.stringify([...new Set(b.usableBy)]) : null]);
   if (!row) fail(404, 'Sort inconnu');
   await audit(c, 'spell.update', 'spell', P(c, 'id'), null, b);
   return row;

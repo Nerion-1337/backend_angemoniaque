@@ -5,6 +5,9 @@ import { cfgAll } from './content.js';
  * personnages et invocations (race de leur maître) ; jamais contre les monstres, les structures ou ses propres invocations.
  */
 export const pairKey = (a: string, b: string) => [a, b].sort().join('|');
+/** Races que `race` ne peut pas attaquer sur cette carte : alliées pour les sorts « Alliés ». */
+export const peaceRaces = async (mapId: number, race: string): Promise<string[]> =>
+  (((await cfgAll()).race_pvp?.[mapId] ?? []) as string[]).map(p => p.split('|')).filter(p => p.includes(race)).map(([a, b]) => (a === race ? b : a));
 /** Raison du refus, ou null. */
 export async function raceBlock(db: any, mapId: number, me: { id: number; race: string }, t: { kind: string; id: number; row: any }) {
   let race: string | undefined;

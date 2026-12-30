@@ -1,4 +1,5 @@
 import './_admin';
+import './_harvest';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 // Stock par case du terrain naturel (migration 70) : illimité par défaut ; réglé en admin, la case s'épuise puis repousse à l'heure.
 describe.skipIf(!process.env.DATABASE_URL)('Stock de ressources par case', () => {

@@ -33,7 +33,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Admin : familles divines et fiche jo
     expect((await call('/admin/content/divine-families', { key: fam, name: 'Sceaux', cap: 2 }, T.adm)).status).toBe(200);
     expect((await call('/admin/content/divine-families', { key: 'Bad Key', name: 'x' }, T.adm)).status).toBe(400);
     expect((await call('/admin/content/items', { name: `Sceau ${s}`, rarity: 'rare', divine_family: fam }, T.adm)).status).toBe(400);
-    const it = await call('/admin/content/items', { name: `Sceau ${s}`, rarity: 'divin', divine_family: fam, slot: 'amulette', armor: 3, usable_by: ['ange'] }, T.adm);
+    const it = await call('/admin/content/items', { name: `Sceau ${s}`, rarity: 'divin', divine_family: fam, slot: 'amulette', armor: 3, usable_by: ['angel'] }, T.adm);
     expect(it.status, JSON.stringify(it.j)).toBe(200); T.item = it.j.id;
     expect((await call('/admin/content/divine', { itemId: T.item, n: 3 }, T.adm)).status).toBe(409);
     expect((await call('/admin/content/divine', { itemId: T.item, n: 2 }, T.adm)).status).toBe(200);

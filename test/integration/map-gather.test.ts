@@ -1,3 +1,4 @@
+import './_harvest';
 import { describe, test, expect, beforeAll } from 'vitest';
 import { terrain } from '../../src/game/terrain';
 import { pathCost } from '../../src/game/movement';

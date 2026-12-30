@@ -3,8 +3,8 @@ import { applyDamage, raceDmg, structAttackedXp, type Target } from './combatlib
 /**
  * Moteur de sorts v2 (spells.effects, migrations 20 et 63). Un sort sans effets ({}) n'a aucun effet.
  * - target : single (une case à portée ; portée 0 = soi-même : le lanceur, ou la créature qu'il contrôle) | area (entités à `radius`).
- * - affects : enemies | allies | all — alliés selon les règles générales de la race du lanceur (races alliées, même guilde) ;
- *   ses invocations sont toujours alliées.
+ * - affects : enemies | allies | all. Alliés : soi, ses invocations, sa race et les races que la règle « Races qui peuvent s'attaquer »
+ *   protège sur cette carte. Ennemis : tous les autres que soi et ses invocations (game/racePvp.ts écarte ensuite les races protégées).
  * - durationH = 0 : `damage` / `heal` instantanés ; caractéristiques DÉFINITIVES.
  *   durationH > 0 : `damage` / `heal` PAR HEURE pendant la durée (tick, dégâts jamais mortels), `instantDamage` / `instantHeal` au
  *   lancer ; caractéristiques TEMPORAIRES (rétablies à l'échéance) ; invocation rappelée à l'échéance.
@@ -80,21 +80,13 @@ export const timed = (e: EffectsT) => e.durationH > 0;
 export const isHarmful = (e: EffectsT) => e.damage > 0 || e.instantDamage > 0 || e.stats.some(s => s.value < 0);
 /** Ce que fait le sort à une cible (hors invocation). */
 export const affectsTargets = (e: EffectsT) => e.damage > 0 || e.heal > 0 || e.instantDamage > 0 || e.instantHeal > 0 || e.stats.length > 0 || !!e.shield;
-/** Alliés d'une race (règles générales, migration 63) : races alliées et / ou même guilde. Défaut : sa race. */
-export type AllyCfg = { races: string[]; guild: boolean };
-export const isAlly = (caster: { id: number; race?: string; guild_id?: number | null }, t: { kind: string; id?: number; row: any }, cfg?: AllyCfg) => {
-  if (t.kind === 'summon') return t.row.owner_id === caster.id;
-  if (t.kind !== 'character') return false;
-  if (t.id === caster.id) return true;
-  const c = cfg ?? { races: caster.race ? [caster.race] : [], guild: false };
-  return c.races.includes(t.row.race) || (c.guild && caster.guild_id != null && t.row.guild_id === caster.guild_id);
-};
-export const keepTarget = (affects: string, ally: boolean) => affects === 'all' || (affects === 'allies') === ally;
-/** Règles d'alliance de toutes les races (une lecture par lancer). */
-export async function allyCfgs(db: any): Promise<Record<string, AllyCfg>> {
-  const { rows } = await db.query('SELECT key, allies FROM races');
-  return Object.fromEntries(rows.map((r: any) => [r.key, { races: r.allies?.races ?? [r.key], guild: !!r.allies?.guild }]));
-}
+type Caster = { id: number; race?: string }; type Seen = { kind: string; id?: number; row: any };
+/** Soi-même ou sa propre invocation. */
+export const isOwn = (caster: Caster, t: Seen) => (t.kind === 'summon' ? t.row.owner_id === caster.id : t.kind === 'character' && t.id === caster.id);
+/** Peut recevoir un sort « Alliés » ; `peace` : races que celle du lanceur ne peut pas attaquer sur cette carte. */
+export const isAlly = (caster: Caster, t: Seen, peace: string[] = []) => isOwn(caster, t) || (t.kind === 'character' && (t.row.race === caster.race || peace.includes(t.row.race)));
+/** Camp visé : la même race peut être soignée ET, si la règle le permet, attaquée. */
+export const keepTarget = (affects: string, caster: Caster, t: Seen, peace: string[] = []) => affects === 'all' || (affects === 'allies' ? isAlly(caster, t, peace) : !isOwn(caster, t));
 /** Nouvelle valeur d'une réserve après ±value, bornée à [min, max]. Pure. */
 export const poolValue = (cur: number, max: number, value: number, min = 0) => Math.max(min, Math.min(max, cur + value));
 
@@ -131,9 +123,9 @@ export async function applyEffects(db: any, caster: any, spellId: number, e: Eff
 }
 
 /** Cibles d'un sort à partir de la case visée (déjà validée à portée). `entities` = cibles chargées sur la zone.
- *  Soi-même (portée 0) : le lanceur, ou la créature contrôlée `selfSummonId`. `cfg` : alliés de la race du lanceur. */
-export function pickTargets(e: EffectsT, caster: any, center: { x: number; y: number }, entities: Target[], selfSummonId?: number, cfg?: AllyCfg) {
+ *  Soi-même (portée 0) : le lanceur, ou la créature contrôlée `selfSummonId`. `peace` : races que celle du lanceur ne peut pas attaquer ici. */
+export function pickTargets(e: EffectsT, caster: any, center: { x: number; y: number }, entities: Target[], selfSummonId?: number, peace: string[] = []) {
   if (isSelf(e)) return entities.filter(t => (selfSummonId ? t.kind === 'summon' && t.id === selfSummonId : t.kind === 'character' && t.id === caster.id));
   const inRange = (t: Target) => Math.max(Math.abs(t.pos.coord_x - center.x), Math.abs(t.pos.coord_y - center.y)) <= (e.target === 'area' ? e.radius : 0);
-  return entities.filter(t => inRange(t) && keepTarget(e.affects, isAlly(caster, t, cfg)));
+  return entities.filter(t => inRange(t) && keepTarget(e.affects, caster, t, peace));
 }

@@ -1,4 +1,4 @@
-import { isAirLoco } from './layers.js';
+import { isAirLoco } from './layers.js'; import { checkReserved } from './raceAccess.js';
 import { fail, log, posOf } from '../lib/db.js'; import { broadcast } from '../realtime/ws.js'; import { freeCell } from './spawn.js'; import { maxSummons } from './stats.js';
 import { bagRoom } from './bag.js'; import { Effects, applyEffects, isSelf } from './spellEffects.js';
 import { loadTarget, type Target } from './combatlib.js'; import { buildFrom } from './structTypes.js'; import { terrain } from './terrain.js'; import { cellTaken } from './layers.js';
@@ -28,9 +28,10 @@ export const forgetRested = (db: any) => db.query(`DELETE FROM summons s WHERE s
 /** Monter sur son invocation : type montable, case VOISINE (même monde, Chebyshev ≤ 1), pas déjà monté, pas en contrôlant une
  *  créature. L'invocation quitte la carte (elle n'est plus une cible) et porte son cavalier : voir movement.activeMount. */
 export async function ride(db: any, me: any, summonId: number, near = true) {
-  const { rows: [s] } = await db.query(`SELECT s.id, s.name, s.hp_current, COALESCE(t.mountable, false) mountable, p.map_id, p.coord_x x, p.coord_y y
+  const { rows: [s] } = await db.query(`SELECT s.id, s.name, s.hp_current, COALESCE(t.mountable, false) mountable, t.usable_by, p.map_id, p.coord_x x, p.coord_y y
     FROM summons s LEFT JOIN monsters t ON t.id=s.monster_id LEFT JOIN positions p ON p.summon_id=s.id WHERE s.id=$1 AND s.owner_id=$2`, [summonId, me.id]);
   if (!s) fail(404, 'Invocation introuvable');
+  await checkReserved(db, me, s.usable_by, s.name);
   if (!s.mountable) fail(409, `${s.name} ne peut pas être monté`);
   if (me.riding_summon_id) fail(409, 'Vous êtes déjà monté : descendez d\'abord');
   if (s.hp_current <= 0) fail(409, `${s.name} est à terre`);
@@ -46,7 +47,7 @@ export async function ride(db: any, me: any, summonId: number, near = true) {
 export async function castSummon(db: any, me: any, mp: any, s: any, spellId: number | null = null, rideIt = false, at?: { x?: number; y?: number }, range = 1, out: { summonId?: number } = {}) {   // s : effects.summon déjà validé (Effects) ; at : case choisie
   let refId: number, label: string;
   if (s.kind === 'monster') {
-    const { rows: [m] } = await db.query('SELECT * FROM monsters WHERE id=$1', [s.refId]); if (!m) fail(404, 'Monstre à invoquer inconnu');
+    const { rows: [m] } = await db.query('SELECT * FROM monsters WHERE id=$1', [s.refId]); if (!m) fail(404, 'Monstre à invoquer inconnu'); await checkReserved(db, me, m.usable_by, m.name);
     // Même créature en réserve (rappelée) : elle revient telle quelle (vie, énergie + régénération des heures écoulées), pas une nouvelle.
     const { rows: [kept] } = await db.query('SELECT id, name FROM summons WHERE owner_id=$1 AND monster_id=$2 AND recalled_at IS NOT NULL ORDER BY id LIMIT 1', [me.id, m.id]);
     const cap = await maxSummons(db, me), n = (await db.query('SELECT count(*)::int n FROM summons WHERE owner_id=$1', [me.id])).rows[0].n;

@@ -1,5 +1,5 @@
 import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, fail, log } from '../lib/db.js';
-import { pactCfg, pactAmount, applyBuff, defaultMaxPacts, fmtWait, CARD_SQL } from '../game/faithPact.js'; import { checkPactRealm, doors, realmStatus, realmSql as realmSqlOf } from '../game/gates.js';
+import { dropReserved } from '../game/raceAccess.js'; import { pactCfg, pactAmount, applyBuff, defaultMaxPacts, fmtWait, CARD_SQL } from '../game/faithPact.js'; import { checkPactRealm, doors, realmStatus, realmSql as realmSqlOf } from '../game/gates.js';
 /**
  * Pactes (migration 44, réglages admin « Pacte ») : un Humain et un Ange / Démon. L'Ange / le Démon choisit pour chaque pacte
  * une composition (`pact_tiers`) : XP / or par heure pour lui ; à l'activation par l'Humain, `percent` % de chaque
@@ -98,7 +98,9 @@ def(pacts, 'post', '/pacts/{id}/tier', z.object({ characterId: z.number(), tierI
 }));
 /** Annuler une demande envoyée ou résilier un pacte actif (chaque partie peut le faire). */
 def(pacts, 'delete', '/pacts/{id}/{characterId}', null, c => tx(async db => {
-  const me = await ownChar(db, c, P(c, 'characterId')); const r = await db.query('DELETE FROM pacts WHERE id=$1 AND (ethereal_id=$2 OR human_id=$2)', [P(c, 'id'), me.id]); if (!r.rowCount) fail(404, 'Pacte introuvable'); return { ok: true };
+  const me = await ownChar(db, c, P(c, 'characterId')); const r = await db.query('DELETE FROM pacts WHERE id=$1 AND (ethereal_id=$2 OR human_id=$2) RETURNING human_id', [P(c, 'id'), me.id]); if (!r.rowCount) fail(404, 'Pacte introuvable');
+  await dropReserved(db, r.rows[0].human_id);   // ce qui était réservé à la race du pacte ne s'utilise plus (migration 9G)
+  return { ok: true };
 }));
 /** Activation par l'Humain : transfert de `percent` % des caractéristiques choisies, impossible si les PV de l'Ange/Démon n'y suffisent pas. */
 def(pacts, 'post', '/pacts/{id}/activate', z.object({ characterId: z.number() }), (c, b) => tx(async db => {

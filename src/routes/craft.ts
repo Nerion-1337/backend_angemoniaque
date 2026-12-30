@@ -1,6 +1,6 @@
 import { def, router, z, P } from '../lib/route.js'; import { pool, tx, ownChar, fail, log } from '../lib/db.js'; import { copyBuilding } from '../game/spellSummon.js'; import { checkCap } from '../game/conditions.js';
 import { actor, spend, spendDivine } from '../game/movement.js'; import { terrain } from '../game/terrain.js'; import { broadcast } from '../realtime/ws.js';
-import { atCapital } from './market.js'; import { bagRoom } from '../game/bag.js'; import { templateOf } from '../game/structTypes.js';
+import { atCapital } from './market.js'; import { racesOf } from '../game/raceAccess.js'; import { bagRoom } from '../game/bag.js'; import { templateOf } from '../game/structTypes.js';
 /**
  * Fabrication : un parchemin (dans le SAC) + les ressources de sa recette → objet (au sac), sort appris, ou bâtiment
  * (réglages de son type, posé sur une case adjacente libre, ou sur la case du personnage si la structure est occupable). Recette : parchemin consommé ou non, hôtel de ville requis ou non,
@@ -11,10 +11,10 @@ export const craft = router();
 const raceNames = async (db: any): Promise<Record<string, string>> =>
   Object.fromEntries((await db.query('SELECT key, name FROM races')).rows.map((r: any) => [r.key, /[sxz]$/i.test(r.name) ? r.name : `${r.name}s`]));
 const rankOf = async (db: any, me: any) => Number((await db.query('SELECT current_rank FROM specializations WHERE id=$1', [me.specialization_id])).rows[0]?.current_rank ?? 0);
-/** Parchemin réservé (pure) : races permises ([] = toutes) et rang minimum ; renvoie la raison du refus ou null. */
-export const blockedFor = (r: any, me: any, rank: number, names: Record<string, string> = {}) => {
+/** Parchemin réservé (pure) : races permises ([] = toutes ; `allowed` : la sienne et celles de ses pactes) et rang minimum ; renvoie la raison du refus ou null. */
+export const blockedFor = (r: any, me: any, rank: number, names: Record<string, string> = {}, allowed: string[] = [me.race]) => {
   const races: string[] = Array.isArray(r.races) ? r.races : [];
-  if (races.length && !races.includes(me.race)) return `Parchemin réservé : ${races.map(x => names[x] ?? x).join(', ')}`;
+  if (races.length && !races.some(k => allowed.includes(k))) return `Parchemin réservé : ${races.map(x => names[x] ?? x).join(', ')}`;
   if (r.min_rank != null && rank < Number(r.min_rank)) return `Parchemin réservé : rang ${r.min_rank} au moins`;
   return null;
 };
@@ -31,15 +31,15 @@ def(craft, 'get', '/craft/{characterId}', null, c => tx(async db => {
   const me = await ownChar(db, c, P(c, 'characterId'));
   const { rows } = await db.query(`${RECIPES} ORDER BY r.id`, [me.id]);
   // bâtiment : `occupiable` (réglage effectif de son type) → constructible sur la case du personnage
-  const rank = await rankOf(db, me), names = await raceNames(db);
-  return Promise.all(rows.map(async (r: any) => ({ ...r, missing: missing(r.resources, me.resources), blocked: blockedFor(r, me, rank, names),
+  const rank = await rankOf(db, me), names = await raceNames(db), allowed = await racesOf(db, me);
+  return Promise.all(rows.map(async (r: any) => ({ ...r, missing: missing(r.resources, me.resources), blocked: blockedFor(r, me, rank, names, allowed),
     ...(r.target_kind === 'building' ? { occupiable: !!(await templateOf(db, r.target_id).catch(() => null))?.eff.occupiable } : {}) })));
 }));
 def(craft, 'post', '/craft', z.object({ characterId: z.number(), recipeId: z.number(), x: z.number().int().optional(), y: z.number().int().optional() }), (c, b) => tx(async db => {
   const me = await ownChar(db, c, b.characterId);
   const { rows: [r] } = await db.query(`${RECIPES} AND r.id=$2`, [me.id, b.recipeId]);
   if (!r) fail(403, 'Parchemin requis dans le sac');
-  const no = blockedFor(r, me, await rankOf(db, me), await raceNames(db)); if (no) fail(403, no);   // parchemin réservé (races, rang ; migration 63)
+  const no = blockedFor(r, me, await rankOf(db, me), await raceNames(db), await racesOf(db, me)); if (no) fail(403, no);   // parchemin réservé (races, rang ; migration 63)
   if (r.target_kind === 'item' || r.target_kind === 'spell') await checkCap(db, r.target_kind, r.target_id, me.id);   // plafond de l'objet / du sort
   if (r.at_capital) await atCapital(db, me);
   const lack = missing(r.resources, me.resources);

@@ -1,4 +1,5 @@
 import './_admin';
+import './_harvest';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 // Secteurs de ressources (zone, ressources à parts %, type de case, stock, rendement par récolte, épuisement, régénération).
 describe.skipIf(!process.env.DATABASE_URL)('Gisements de ressources', () => {

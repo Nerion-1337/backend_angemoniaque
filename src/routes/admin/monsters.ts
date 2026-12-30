@@ -2,10 +2,10 @@ import { RarityKey, assertRarity } from '../../game/rarities.js';
 import { def, router, z, P } from '../../lib/route.js'; import { pool, fail } from '../../lib/db.js';
 import { audit } from '../../lib/audit.js'; import { bumpContent } from '../../game/content.js';
 import { AiConfig, aiConfig } from '../../game/monsterAi.js';
-import { safeInsert, safeUpdate, requireRow, extras } from './common.js'; import { RespawnLimit, attachDivine } from '../../game/respawn.js';
+import { Usable, checkUsable, safeInsert, safeUpdate, requireRow, extras } from './common.js'; import { RespawnLimit, attachDivine } from '../../game/respawn.js';
 export const monsterRoutes = router();
 const Monster = z.object({
-  name: z.string().max(80), hp_max: z.number().int().optional(), hp_current: z.number().int().optional(),
+  name: z.string().max(80), hp_max: z.number().int().optional(), /* type : vie actuelle = PV max ; monstre posé : réglable */ hp_current: z.number().int().optional(),
   recovery: z.number().int().optional(), see: z.number().int().optional(),
   strength: z.number().int().optional(), agility: z.number().int().optional(),
   energy_max: z.number().int().optional(), energy_current: z.number().int().min(0).optional(),
@@ -21,6 +21,8 @@ const Monster = z.object({
   respawn_limits: z.array(RespawnLimit).max(20).optional(),
   /** Rareté, déplacement (combinaison) ; `mountable` : invoqué, son propriétaire peut monter dessus (migration 43) ;
    *  `resummon_delay_h` : délai (h) avant de relancer le sort qui l'a invoqué quand l'invocation meurt. */
+  /** Migration 9G : races qui peuvent l'invoquer, le monter et le contrôler ([] = toutes). */
+  usable_by: Usable.optional(),
   rarity: RarityKey.optional(), locomotion: z.array(z.enum(['land', 'air', 'water'])).min(1).max(3).optional(),
   /** Modes d'attaque (migration 67), dans les deux sens, pour ce type, ses invocations et le cavalier de cette monture. */
   attack_modes: z.object({ melee: z.boolean(), ranged: z.boolean(), spell: z.boolean() }).optional(),
@@ -63,8 +65,8 @@ def(monsterRoutes, 'get', '/admin/content/monsters', null, async c => {
 });
 def(monsterRoutes, 'post', '/admin/content/monsters', Monster, async (c, b) => {
   await assertRarity(b.rarity);
-  await syncDivine(0, b);
-  const row = await safeInsert('monsters', pgArr({ ...b, divine_energy_current: b.divine_energy_current ?? b.divine_energy_max }));
+  await syncDivine(0, b); await checkUsable(b.usable_by);
+  const row = await safeInsert('monsters', pgArr({ ...b, hp_current: b.hp_max ?? b.hp_current, divine_energy_current: b.divine_energy_current ?? b.divine_energy_max }));
   await bumpContent(); await audit(c, 'monster.create', 'monster', row.id, null, b);
   return row;
 });
@@ -74,7 +76,7 @@ def(monsterRoutes, 'get', '/admin/content/monsters/{id}', null, async c => {
 });
 def(monsterRoutes, 'put', '/admin/content/monsters/{id}', Monster.partial(), async (c, b) => {
   await assertRarity(b.rarity);
-  await syncDivine(P(c, 'id'), b);
+  await syncDivine(P(c, 'id'), b); await checkUsable(b.usable_by);
   const row = await safeUpdate('monsters', P(c, 'id'), pgArr(b));
   if (b.divine_family !== undefined && row.hp_current > 0 && (await pool.query('SELECT 1 FROM positions WHERE monsters_id=$1', [row.id])).rowCount) await attachDivine(pool, row);
   await bumpContent(); await audit(c, 'monster.update', 'monster', P(c, 'id'), null, b);

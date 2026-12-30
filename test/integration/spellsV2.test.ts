@@ -27,8 +27,8 @@ describe.skipIf(!process.env.DATABASE_URL)('Sorts v2 : durée, conditions, plafo
     await pool.query('UPDATE characters SET hp_current=200, hp_max=400, energy_current=300, energy_max=300, strength=10, summon_cap=1 WHERE id = ANY($1)', [[T.a, T.b]]);
     T.rules = (await call('/admin/content/rules', undefined, T.adm)).j;
   });
-  afterAll(async () => {   // règles d'alliance rétablies (sa race)
-    if (T.rules) await call('/admin/content/rules', { death_loss_pct: T.rules.death_loss_pct, gate_bonus: T.rules.gate_bonus, allies: { human: { races: ['human'], guild: false } } }, T.adm, 'PUT');
+  afterAll(async () => {   // règles rétablies
+    if (T.rules) await call('/admin/content/rules', { death_loss_pct: T.rules.death_loss_pct, gate_bonus: T.rules.gate_bonus, race_pvp: T.rules.race_pvp ?? {} }, T.adm, 'PUT');
   });
 
   test('sorts historiques convertis : effets précis, plus de genre', async () => {
@@ -106,14 +106,16 @@ describe.skipIf(!process.env.DATABASE_URL)('Sorts v2 : durée, conditions, plafo
     expect((await call('/craft', { characterId: T.b, recipeId: rc.j.id }, T.btk)).status).toBe(200);
   });
 
-  test('alliés par race (règles générales) : guilde seulement → un Humain d\'une autre guilde devient ennemi', async () => {
-    const heal = await spell({ name: 'Bénédiction', effects: { target: 'single', range: 3, affects: 'allies', heal: 10 } });
-    expect((await call('/spells/cast', { characterId: T.a, spellId: heal.id, ...T.bpos }, T.atk)).status).toBe(200);   // même race : allié
-    expect((await call('/admin/content/rules', { death_loss_pct: T.rules.death_loss_pct, gate_bonus: T.rules.gate_bonus, allies: { human: { races: [], guild: true } } }, T.adm, 'PUT')).status).toBe(200);
-    expect((await call('/admin/content/rules', undefined, T.adm)).j.races.find((r: any) => r.key === 'human').allies).toEqual({ races: [], guild: true });
-    await pool.query('DELETE FROM spell_cooldowns WHERE character_id=$1', [T.a]);
-    const r = await call('/spells/cast', { characterId: T.a, spellId: heal.id, ...T.bpos }, T.atk); expect(r.status).toBe(409);   // plus allié : aucune cible valable
-    expect((await call('/admin/content/rules', { death_loss_pct: 1, gate_bonus: T.rules.gate_bonus, allies: { zzz: { races: [], guild: true } } }, T.adm, 'PUT')).status).toBe(400);
+  test('alliés et ennemis : la règle « Races qui peuvent s’attaquer » fait foi (l’ancien réglage « Alliés et ennemis » a disparu)', async () => {
+    const heal = await spell({ name: 'Bénédiction', effects: { target: 'single', range: 3, affects: 'allies', heal: 10 } }), hurt = await spell({ name: 'Morsure', effects: { target: 'single', range: 3, affects: 'enemies', damage: 1 } });
+    const cast = (id: number) => call('/spells/cast', { characterId: T.a, spellId: id, ...T.bpos }, T.atk), pvp = (l: string[]) => call('/admin/content/rules', { death_loss_pct: T.rules.death_loss_pct, gate_bonus: T.rules.gate_bonus, race_pvp: { ...T.rules.race_pvp, 3: l } }, T.adm, 'PUT');
+    const race = async (r: string) => pool.query('UPDATE characters SET race=$2, specialization_id=(SELECT id FROM specializations WHERE race=$2 ORDER BY current_rank LIMIT 1) WHERE id=$1', [T.b, r]);
+    expect(T.rules.races[0].allies).toBeUndefined();
+    await pvp([]); expect((await cast(heal.id)).status).toBe(200); expect((await cast(hurt.id)).status).toBe(200);   // même race : soignable, et attaquable puisque rien ne l'interdit
+    await pvp(['human|human']); const no = await cast(hurt.id); expect(no.status).toBe(403); expect(no.j.error).toMatch(/ne peuvent pas s'attaquer/); expect((await cast(heal.id)).status).toBe(200);
+    await race('demon'); expect((await cast(heal.id)).status).toBe(409);   // autre race, attaquable : pas alliée
+    await pvp(['demon|human']); expect((await cast(heal.id)).status).toBe(200); expect((await cast(hurt.id)).status).toBe(403);   // races en paix sur cette carte : alliées
+    await race('human');
   });
 
   test('invocation à durée : rappelée (en réserve) à l\'échéance, pas supprimée', async () => {

@@ -33,6 +33,7 @@ export async function equipSummon(db: any, me: any, sm: any, itemId: number, slo
   await reachable(db, me, sm);
   const { rows: [it] } = await db.query('SELECT i.*, ci.ctid::text ctid, ci.qty FROM character_items ci JOIN items i ON i.id=ci.item_id WHERE ci.character_id=$1 AND ci.item_id=$2 AND NOT ci.in_chest AND ci.equipped_slot IS NULL LIMIT 1', [me.id, itemId]);
   if (!it) fail(404, 'Objet absent du sac');
+  if (Array.isArray(it.usable_by) && it.usable_by.length && !it.usable_by.includes('monstre')) fail(403, `${it.name} ne peut pas être porté par un monstre`);   // migration 9G
   if (!fitSlots(it, await summonSlots(db, sm)).includes(slot)) fail(400, `${sm.name} ne peut pas porter cet objet à cet emplacement`);
   const worn = (await db.query('SELECT si.slot, i.two_handed FROM summon_items si JOIN items i ON i.id=si.item_id WHERE si.summon_id=$1', [sm.id])).rows;
   if (worn.some((w: any) => w.slot === slot)) fail(409, 'Emplacement occupé');

@@ -1,6 +1,6 @@
 import { OpenAPIHono } from '@hono/zod-openapi'; import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, posOf, fail, log, dist } from '../lib/db.js'; import { checkCap } from '../game/conditions.js';
 import { cfgNum } from '../game/content.js'; import { bagRoom, bagState, chestState, resStacks, extraSlots, chestCols, type ChestKind } from '../game/bag.js'; import { resName } from '../game/deposits.js';
-import { ITEM_CAT } from '../game/bag.js';
+import { ITEM_CAT } from '../game/bag.js'; import { racesOf } from '../game/raceAccess.js';
 export const market = router();
 /** Coffre réglé par capitale (admin Structures, `data`) : taille de départ (`chestStart`, 10), capacité max (`chestMax`, aucune), or
  *  stockable par emplacement (`goldPerSlot`, 1000) ; coût d'un emplacement acheté (2026-11-29) : `slotCost` (500) × multiplicateur
@@ -31,9 +31,9 @@ const Place = z.enum(['race', 'guild']).optional();   // capitale ouverte (fenê
 const qPlace = (c: any) => (['race', 'guild'].includes(c.req.query('place')) ? c.req.query('place') : undefined) as ChestKind | undefined;
 /** Boutique de l'hôtel de ville : objets en vente (shop) pour la race du personnage (shop_races vide = toutes). Un sort ne se vend
  *  pas (il s'apprend) : on vend son parchemin (migration 52). */
-const FOR_RACE = `shop AND (shop_races='[]'::jsonb OR shop_races ? $1)`;
+const FOR_RACE = `shop AND (shop_races='[]'::jsonb OR shop_races ?| $1::text[])`;
 def(market, 'get', '/shop', null, async c => { const { pool } = await import('../lib/db.js');
-  const cid = Number(c.req.query('characterId')); const race = cid ? (await ownChar(pool, c, cid)).race : null;
+  const cid = Number(c.req.query('characterId')); const race = cid ? await racesOf(pool, await ownChar(pool, c, cid)) : null;   // un Humain lié par un pacte y trouve aussi les articles de cette race
   const w = race ? FOR_RACE : 'shop', a = race ? [race] : [];
   return { items: (await pool.query(`SELECT id,name,slot,price,shop_stock stock,armor,weapon_damage,req_strength,rarity, ${ITEM_CAT('items')} cat FROM items WHERE ${w} ORDER BY price`, a)).rows,
     mapUpgrade: { price: await mapUpgradePrice(pool, cid ? (await posOf(pool, cid)).map_id : 1) } }; });
@@ -52,7 +52,7 @@ def(market, 'post', '/shop/map-upgrade', z.object({ characterId: z.number() }), 
 }));
 def(market, 'post', '/shop/buy', z.object({ characterId: z.number(), itemId: z.number() }), (c, b) => tx(async db => {
   const me = await ownChar(db, c, b.characterId); await atCapital(db, me);
-  const { rows: [it] } = await db.query(`SELECT * FROM items WHERE id=$2 AND ${FOR_RACE}`, [me.race, b.itemId]); if (!it) fail(404, 'Article introuvable');
+  const { rows: [it] } = await db.query(`SELECT * FROM items WHERE id=$2 AND ${FOR_RACE}`, [await racesOf(db, me), b.itemId]); if (!it) fail(404, 'Article introuvable');
   await checkCap(db, 'item', it.id, me.id);   // plafond de détenteurs (migration 63)
   if (it.shop_stock <= 0) fail(409, 'Réserve de la faction épuisée'); if (me.gold < it.price) fail(409, 'Or insuffisant'); if (await bagRoom(db, me.id) <= 0) fail(409, 'Inventaire plein');
   // Réserve décomptée de façon atomique : deux acheteurs, une seule pièce → un seul passe.

@@ -26,6 +26,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Marché et boutique : parchemins, ob
     const sc = shop.items.find((i: any) => i.name.startsWith('Parchemin : ')); expect(sc).toBeTruthy(); expect(['sort', 'invocation']).toContain(sc.cat);
     const rec = (await pool.query("SELECT r.id, r.target_id, s.price FROM recipes r JOIN spells s ON s.id=r.target_id WHERE r.scroll_item_id=$1 AND r.target_kind='spell'", [sc.id])).rows[0];
     expect(rec.price).toBe(sc.price);
+    await pool.query('UPDATE characters SET resources=(SELECT resources FROM recipes WHERE id=$2) WHERE id=$1', [T.a.id ?? T.a, rec.id]);   // ressources exigées par la recette (migration 9H)
     await pool.query('UPDATE characters SET gold=$2 WHERE id=$1', [T.a.id, sc.price + 100]);
     expect((await call('/shop/buy', { characterId: T.a.id, itemId: sc.id }, T.a.tk)).status).toBe(200);
     await pool.query('DELETE FROM character_spells WHERE character_id=$1 AND spell_id=$2', [T.a.id, rec.target_id]);
