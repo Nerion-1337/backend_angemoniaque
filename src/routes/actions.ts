@@ -19,12 +19,12 @@ def(actions, 'post', '/actions/gather', z.object({ characterId: z.number(), x: z
   if (cs && cs.left < 1) fail(409, `Case épuisée : ${t.resource} repousse${cs.regenPerH ? ` de ${cs.regenPerH} par heure` : ' plus'}`);
   const rid = dep ? dep.resource : t.resourceId, bag = await bagState(db, ch.id);   // place dans le sac (piles), AVANT tout trajet
   if (bag.used + extraSlots(bag.resources, rid, dep ? harvestQty(dep.stock, dep.yield_per_harvest) : 1, bag.st) > bag.size) fail(409, `Sac plein : plus de place pour ${resName(rid)} (${bag.used}/${bag.size} emplacements)`);
-  await checkHarvest(db, ch, rid);   // objets / sort exigés (outil équipé compris), AVANT tout trajet
+  const tools = await checkHarvest(db, ch, rid);   // objets / sort exigés (outil équipé compris), AVANT tout trajet
   if (tx_ !== a.mp.coord_x || ty !== a.mp.coord_y) { if (await cellTaken(db, a.mp.map_id, tx_, ty, actorAir(a))) fail(409, 'Case occupée'); await travel(db, ch, a, { x: tx_, y: ty }, 0, GATHER); } else await spend(db, ch, a, GATHER);
   const got = dep ? await takeFromDeposit(db, dep) : { resourceId: t.resourceId, name: t.resource, qty: 1, left: cs ? cs.left - 1 : null };
   if (cs) await takeCell(db, a.mp.map_id, tx_, ty, t.resourceId!, cs);
   await db.query(`UPDATE characters SET resources=jsonb_set(resources,$2,to_jsonb(COALESCE((resources->>$3)::int,0)+$4)) WHERE id=$1`, [ch.id, `{${got.resourceId}}`, got.resourceId, got.qty]);
-  await log(db, ch.id, `Récolte : ${got.name}${got.qty > 1 ? ` ×${got.qty}` : ''}`); broadcast(a.mp.map_id, { type: 'moved' }); return { ok: true, resource: got.name, qty: got.qty, left: got.left };
+  await log(db, ch.id, `Récolte : ${got.name}${got.qty > 1 ? ` ×${got.qty}` : ''}`); broadcast(a.mp.map_id, { type: 'moved' }); return { ok: true, resource: got.name, qty: got.qty, left: got.left, tools };
 }));
 /** « S'approcher à côté de… » : trajet jusqu'à la case adjacente d'une cible/structure. */
 def(actions, 'post', '/actions/approach', XY, (c, b) => tx(async db => {

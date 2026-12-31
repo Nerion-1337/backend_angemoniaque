@@ -75,6 +75,29 @@ describe.skipIf(!process.env.DATABASE_URL)('Réservé par race, pactes, premier 
     const { harvestMissing } = await import('../../src/game/harvest'), ch = (await pool.query('SELECT * FROM characters WHERE id=$1', [T.h.id])).rows[0];
     expect(await harvestMissing(pool, ch, 'lorien')).toEqual([]); expect(await harvestMissing(pool, ch, 'mithril')).toEqual(['Pioche de mineur ×1']);
   });
+  test('usure (9K) : une récolte use l’outil équipé d’abord ; à zéro il se brise ; l’usure suit le marché', async () => {
+    const { checkHarvest, harvestMissing } = await import('../../src/game/harvest'), axe = await id('items', 'Hache de bûcheron'), ch = { ...(await pool.query('SELECT * FROM characters WHERE id=$1', [T.h.id])).rows[0] };
+    const { rows: tools } = await pool.query("SELECT price, durability FROM items WHERE slot='tool' AND level_of IS NULL AND name IN ('Hache de bûcheron','Pioche de mineur','Faucille d’herboriste','Pelle de fouille','Gaffe de pêcheur')"); expect(tools).toEqual(Array(5).fill({ price: 20, durability: 50 }));
+    const lines = async () => (await pool.query('SELECT qty, uses_left, equipped_slot FROM character_items WHERE character_id=$1 AND item_id=$2 ORDER BY equipped_slot NULLS LAST', [T.h.id, axe])).rows;
+    await pool.query('DELETE FROM character_items WHERE character_id=$1 AND item_id=$2', [T.h.id, axe]); await give(T.h.id, axe); expect((await equip(axe, 'special_1')).status).toBe(200); await pool.query('INSERT INTO character_items(character_id,item_id,qty) VALUES ($1,$2,2)', [T.h.id, axe]);
+    expect(await checkHarvest(pool, ch, 'lorien')).toEqual([{ name: 'Hache de bûcheron', left: 49, max: 50, broken: false }]);
+    expect(await lines()).toEqual([{ qty: 1, uses_left: 49, equipped_slot: 'special_1' }, { qty: 2, uses_left: null, equipped_slot: null }]);
+    expect((await call(`/inventory/${T.h.id}`, undefined, T.h.tk)).j.items.find((i: any) => i.id === axe && i.equipped_slot)).toMatchObject({ durability: 50, uses_left: 49 });
+    await pool.query("UPDATE character_items SET uses_left=1 WHERE character_id=$1 AND item_id=$2 AND equipped_slot='special_1'", [T.h.id, axe]);
+    expect((await checkHarvest(pool, ch, 'lorien'))[0]).toMatchObject({ left: 0, broken: true }); expect(await lines()).toEqual([{ qty: 2, uses_left: null, equipped_slot: null }]);   // brisée : retirée de l'emplacement
+    await pool.query('UPDATE character_items SET uses_left=1 WHERE character_id=$1 AND item_id=$2', [T.h.id, axe]); await checkHarvest(pool, ch, 'lorien'); expect(await lines()).toEqual([{ qty: 1, uses_left: null, equipped_slot: null }]);   // pile : une pièce de moins
+    for (let n = 0; n < 50; n++) await checkHarvest(pool, ch, 'lorien');
+    expect(await lines()).toEqual([]); expect(await harvestMissing(pool, ch, 'lorien')).toEqual(['Hache de bûcheron ×1']); await expect(checkHarvest(pool, ch, 'lorien')).rejects.toThrow(/Hache de bûcheron/);
+    await pool.query('INSERT INTO character_items(character_id,item_id,uses_left) VALUES ($1,$2,7)', [T.h.id, axe]);
+    const cap = (await pool.query("SELECT p.map_id, p.coord_x x, p.coord_y y FROM buildings b JOIN positions p ON p.building_id=b.id WHERE b.kind='capital' AND b.data->>'race'='human' LIMIT 1")).rows[0]; await pool.query('UPDATE positions SET map_id=$2, coord_x=$3, coord_y=$4 WHERE character_id=$1', [T.h.id, cap.map_id, cap.x + 1, cap.y]);
+    expect((await call('/market/list', { characterId: T.h.id, kind: 'item', refId: axe, price: 5 }, T.h.tk)).status).toBe(200);
+    const l = (await call(`/market/${T.h.id}`, undefined, T.h.tk)).j.find((x: any) => x.ref_id === axe && x.seller_id === T.h.id); expect(l).toMatchObject({ uses_left: 7, durability: 50 });
+    expect((await call(`/market/${l.id}/buy`, { characterId: T.h.id }, T.h.tk)).status).toBe(200); expect(await lines()).toEqual([{ qty: 1, uses_left: 7, equipped_slot: null }]);
+  });
+  test('prix (9K) : équipement humain doublé, ange et démon triplé, parchemins inchangés', async () => {
+    const price = async (n: string) => (await pool.query('SELECT price FROM items WHERE name=$1', [n])).rows[0].price;
+    expect(await price('Épée du milicien')).toBe(40); expect(await price('Lance de l’aube')).toBe(66); expect(await price('Cuirasse de braise')).toBe(54); expect(await price('Parchemin : Trait d’acier')).toBe(15);
+  });
   test('parchemins : absents de « Objets », prix et vente réglés dans leur fiche, supprimés avec leur objet', async () => {
     const list = async (k: string) => (await call(`/admin/content/items?scrolls=${k}`, undefined, T.adm)).j.map((i: any) => i.name);
     const none = await list('none'); expect(none).toContain('Épée du milicien'); expect(none.some((n: string) => n.startsWith('Parchemin : '))).toBe(false); expect((await list('only')).includes('Parchemin : Trait d’acier')).toBe(false);

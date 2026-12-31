@@ -15,7 +15,8 @@ const Item = z.object({
   /** Qui peut s'en équiper : races de la base, monstre, structure ; vide = tout le monde. */
   usable_by: Usable.optional(),
   quantity_max: z.number().int().optional(), price: z.number().int().optional(), shop: z.boolean().optional(),
-  shop_stock: z.number().int().optional(), durability: z.number().int().optional(),
+  shop_stock: z.number().int().optional(), /** Outil de récolte : nombre de récoltes avant de se briser (null ou 0 = inusable ; migration 9K). */
+  durability: z.number().int().min(0).max(1e6).nullable().optional(),
   armor: z.number().int().optional(), strength_bonus: z.number().int().optional(), agility_bonus: z.number().int().optional(),
   /** Migration 61 : énergie dépensée à l'utilisation ; arme : remplace le coût d'attaque par défaut (5). null = par défaut. */
   energy_cost: z.number().int().min(0).max(1000).nullable().optional(),
