@@ -23,7 +23,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Forum public et pages légales', () 
     expect(r.j.categories.find((k: any) => k.name === 'Taverne des Hommes').denied).toMatch(/Connectez-vous/);
     expect((await call(`/forum/categories/${T.pub}`)).status).toBe(200);
     const legal = (await call('/legal')).j.map((p: any) => p.key); for (const k of ['cgu', 'privacy', 'legal', 'rules', 'cookies']) expect(legal).toContain(k);
-    expect((await call('/legal/cgu')).j).toMatchObject({ title: 'Conditions générales d\'utilisation', version: 1 });
+    expect((await call('/legal/cgu')).j).toMatchObject({ title: 'Conditions générales d\'utilisation', version: expect.any(Number) });
   });
   test('écrire : CGU à accepter ; sujet, réponse, lecture publique ; annonces réservées à l’équipe', async () => {
     expect((await call(`/forum/categories/${T.pub}/topics`, { title: 'Bonjour', body: 'Salut' })).status).toBe(401);

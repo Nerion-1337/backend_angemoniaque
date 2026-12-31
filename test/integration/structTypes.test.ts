@@ -58,7 +58,8 @@ describe.skipIf(!process.env.DATABASE_URL)('Types de structures, coffre en or', 
     const hv = (await pool.query("SELECT b.id, b.data, p.coord_x x, p.coord_y y FROM buildings b JOIN positions p ON p.building_id=b.id WHERE b.name='Hôtel de ville'")).rows[0];
     const data0 = hv.data;
     await call(`/admin/content/buildings/${hv.id}`, { data: { ...data0, goldPerSlot: 100, slotCost: 7, slotStep: 1, slotMultis: [1, 3] } }, T.adm, 'PUT');
-    for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1], [2, 0], [0, 2]]) { try { await pool.query('UPDATE positions SET map_id=1, coord_x=$2, coord_y=$3 WHERE character_id=$1', [id, hv.x + dx, hv.y + dy]); break; } catch { /* case prise */ } }
+    const near = [-2, -1, 0, 1, 2].flatMap(dx => [-2, -1, 0, 1, 2].map(dy => [dx, dy])).filter(([dx, dy]) => dx || dy);   // toute la zone de la capitale : d'autres fichiers y posent aussi des personnages
+    for (const [dx, dy] of near) { try { await pool.query('UPDATE positions SET map_id=1, coord_x=$2, coord_y=$3 WHERE character_id=$1', [id, hv.x + dx, hv.y + dy]); break; } catch { /* case prise */ } }
     await pool.query('UPDATE characters SET gold=5000, chest_size=10 WHERE id=$1', [id]);
     let ch = (await call(`/chest/${id}`, undefined, tk)).j; expect(ch).toMatchObject({ gold: 0, goldCap: 1000, nextCost: 7 });   // coût réglé, sans × emplacements
     expect((await call('/chest/gold', { characterId: id, amount: 1200 }, tk)).status).toBe(409);   // plafond 10 × 100
@@ -79,8 +80,9 @@ describe.skipIf(!process.env.DATABASE_URL)('Types de structures, coffre en or', 
     expect((await call(`/admin/content/spells/${sp.j.id}/links`, { kind: 'building', refId: ty.j.id, mode: 'passive', affects: 'scope' }, T.adm)).status).toBe(200);   // sort du TYPE : ses structures posées l'ont
     const st = await call('/admin/structures/place', { typeId: ty.j.id, mapId: 3, ...c }, T.adm); expect(st.status, JSON.stringify(st.j)).toBe(200); T.ids.push(st.j.id);
     const see = async (dx: number) => { await pool.query('UPDATE positions SET map_id=3, coord_x=$2, coord_y=$3 WHERE character_id=$1', [id, c.x + dx, c.y]); return (await call(`/characters/${id}`, undefined, tk)).j; };
-    const near = await see(2), base = (await see(4)).breakdown.see.final;
-    expect(near.breakdown.see.final).toBe(base + 2); expect(near.breakdown.see.parts).toContainEqual({ label: `Phare${s} (Lueur${s})`, value: 2, kind: 'building' });
+    const flat = (j: any) => j.breakdown.see.final - j.breakdown.see.parts.filter((p: any) => p.kind === 'height').reduce((n: number, p: any) => n + p.value, 0);   // case tirée au hasard : sans la hauteur du terrain
+    const near = await see(2), base = flat(await see(4));
+    expect(flat(near)).toBe(base + 2); expect(near.breakdown.see.parts).toContainEqual({ label: `Phare${s} (Lueur${s})`, value: 2, kind: 'building' });
     const { structureBonus } = await import('../../src/game/buildingCell');
     expect((await structureBonus(pool, 3, c.x + 2, c.y)).armor).toBe(3); expect((await structureBonus(pool, 3, c.x + 3, c.y)).armor).toBe(0);
   });
