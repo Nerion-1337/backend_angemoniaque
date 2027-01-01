@@ -1,4 +1,4 @@
-import './_admin';
+import './_admin'; import { quietSpot } from './_spot';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 beforeAll(async () => { (await import('../../src/game/rules')).rng.roll = () => 0; });   // sorts offensifs : jamais esquivés ici
 // Migration 63 : sorts v2 (durée : par heure + instantané ; caractéristiques temporaires / définitives), conditions (prix du lanceur,
@@ -20,7 +20,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Sorts v2 : durée, conditions, plafo
     T.atk = await login(`v2${s}a@x.fr`); T.a = (await call('/characters', { pseudo: `v2a${s}`, race: 'human' }, T.atk)).j.id;
     T.btk = await login(`v2${s}b@x.fr`); T.b = (await call('/characters', { pseudo: `v2b${s}`, race: 'human' }, T.btk)).j.id;
     T.res = (await call('/admin/catalog', undefined, T.adm)).j.resources[0].id;
-    await call(`/admin/players/${T.a}/teleport`, { map: 3, x: 20 + (s % 100), y: 20 + (s % 100) }, T.adm);
+    await call(`/admin/players/${T.a}/teleport`, { map: 3, ...await quietSpot(pool, 3) }, T.adm);
     const p = await near(); let c: any = null;
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1]]) if (!c && !(await pool.query('SELECT 1 FROM positions WHERE map_id=3 AND coord_x=$1 AND coord_y=$2', [p.x + dx, p.y + dy])).rowCount) c = { x: p.x + dx, y: p.y + dy };
     await pool.query('UPDATE positions SET map_id=3, coord_x=$2, coord_y=$3 WHERE character_id=$1', [T.b, c.x, c.y]); T.bpos = c;

@@ -54,8 +54,9 @@ describe.skipIf(!process.env.DATABASE_URL)('Hauteur, coffre, coûts d’amélior
       const c2 = (await call('/characters', { pseudo: `hw${s}`, race: 'human' }, T.tk)).j.id;
       expect((await pool.query('SELECT chest_size FROM characters WHERE id=$1', [c2])).rows[0].chest_size).toBe(4);
       const { rows: [cap] } = await pool.query("SELECT p.coord_x x, p.coord_y y FROM positions p WHERE p.building_id=$1", [b.id]);
-      for (const [dx, dy] of [[1, 1], [-1, 1], [1, -1], [-1, -1], [2, 0], [0, 2], [-2, 0], [0, -2], [2, 2], [-2, -2], [2, -2], [-2, 2]])
-        if (!(await pool.query('SELECT 1 FROM positions WHERE map_id=1 AND coord_x=$1 AND coord_y=$2', [cap.x + dx, cap.y + dy])).rowCount) { await pool.query('UPDATE positions SET map_id=1, coord_x=$2, coord_y=$3 WHERE character_id=$1', [c2, cap.x + dx, cap.y + dy]); break; }
+      // à côté de la capitale, même si un personnage d'une autre suite y est apparu
+      await pool.query('DELETE FROM positions WHERE map_id=1 AND coord_x=$1 AND coord_y=$2 AND character_id IS NOT NULL AND character_id<>$3', [cap.x + 1, cap.y + 1, c2]);
+      await pool.query('UPDATE positions SET map_id=1, coord_x=$2, coord_y=$3 WHERE character_id=$1', [c2, cap.x + 1, cap.y + 1]);
       await pool.query('UPDATE characters SET gold=10000 WHERE id=$1', [c2]);
       expect((await call('/chest/expand', { characterId: c2 }, T.tk)).status).toBe(200);
       const ko = await call('/chest/expand', { characterId: c2 }, T.tk); expect(ko.status).toBe(409); expect(ko.j.error).toMatch(/maximale \(5/);
