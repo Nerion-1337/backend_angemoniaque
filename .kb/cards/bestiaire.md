@@ -37,7 +37,6 @@ d'apparition et un état du bestiaire (instances sur les cartes, gardiens des di
 
 ## Gotchas
 - `m.data->>'prototype'` est du texte : comparer à `$1::text` (sinon « operator does not exist: text = integer »).
-- L'INSERT d'apparition lie exactement 13 paramètres (`$2` et `$7` doublés) ; un de plus → 500.
 - `character_items` n'a pas de contrainte unique : pas d'`ON CONFLICT`, UPDATE puis INSERT.
 - Supprimer une instance ne doit jamais toucher les tables du prototype.
 - `maps.name_file` est le titre de la carte (pas de `maps.name`).

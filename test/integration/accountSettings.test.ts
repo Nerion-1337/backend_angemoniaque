@@ -24,7 +24,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Compte du joueur, comptes en admin',
     const r = await call('/auth/password', { current: PW, next: PW2 }, T.tk); expect(r.status, JSON.stringify(r.j)).toBe(200);
     expect((await call('/auth/login', { email: T.email, password: PW })).status).toBe(401);
     expect((await call('/auth/login', { email: T.email, password: PW2 })).status).toBe(200);
-    await pool.query("UPDATE accounts SET password_hash=NULL, google_sub='g-test' WHERE email=$1", [T.email]);
+    await pool.query("UPDATE accounts SET password_hash=NULL, google_sub='g-' || $1 WHERE email=$1", [T.email]);
     expect((await call('/auth/password', { current: PW2, next: PW }, T.tk)).status).toBe(400);
     expect((await call('/auth/me', undefined, T.tk)).j).toMatchObject({ hasPassword: false, google: true });
   });

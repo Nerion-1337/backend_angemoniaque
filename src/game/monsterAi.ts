@@ -89,11 +89,11 @@ export const noteThreat = (db: any, monsterId: number, charId: number) =>
   db.query('INSERT INTO monster_threats(monster_id,character_id) VALUES ($1,$2) ON CONFLICT (monster_id,character_id) DO UPDATE SET at=now()', [monsterId, charId]);
 
 /** Monstres qui ont quelque chose à faire : vivants, non liés à un joueur, un personnage près du point d'attache ou loin de chez eux. */
-const ACTORS = `SELECT m.*, p.id pos_id, p.map_id, p.coord_x, p.coord_y, p.air, mp.width map_w, mp.height map_h,
+const ACTORS = `SELECT m.*, regexp_replace(m.name, ' #[0-9]+$', '') name, p.id pos_id, p.map_id, p.coord_x, p.coord_y, p.air, mp.width map_w, mp.height map_h,
   COALESCE(m.ai_home_x, p.coord_x) hx, COALESCE(m.ai_home_y, p.coord_y) hy,
-  COALESCE(m.ai_aggro, pr.ai_aggro, $1) z_aggro, COALESCE(m.ai_combat, pr.ai_combat, $2) z_combat, COALESCE(m.ai_flee, pr.ai_flee, $3) z_flee, COALESCE(m.ai_flee_hp, pr.ai_flee_hp, $4) flee_hp,
-  COALESCE(pr.locomotion, m.locomotion) loco, (m.ground_immune OR COALESCE(pr.ground_immune, false)) immune
-  FROM monsters m JOIN positions p ON p.monsters_id=m.id JOIN maps mp ON mp.id=p.map_id LEFT JOIN monsters pr ON pr.id=NULLIF(m.data->>'prototype','')::int
+  COALESCE(m.ai_aggro, $1) z_aggro, COALESCE(m.ai_combat, $2) z_combat, COALESCE(m.ai_flee, $3) z_flee, COALESCE(m.ai_flee_hp, $4) flee_hp,
+  m.locomotion loco, m.ground_immune immune
+  FROM monsters m JOIN positions p ON p.monsters_id=m.id JOIN maps mp ON mp.id=p.map_id
   WHERE m.hp_current > 0 AND m.id NOT IN (SELECT monster_id FROM monster_respawns) AND m.id NOT IN (SELECT monster_id FROM character_monster)`;
 const NEAR = `EXISTS (SELECT 1 FROM positions cp JOIN characters c ON c.id=cp.character_id WHERE cp.map_id=a.map_id AND NOT c.blocked AND c.hp_current > 0
   AND GREATEST(abs(cp.coord_x-a.hx), abs(cp.coord_y-a.hy)) <= GREATEST(a.z_aggro, a.z_combat, a.z_flee) + 1)`;
@@ -115,10 +115,10 @@ async function freeMoves(db: any, m: any): Promise<Move[]> {
   }
   return out;
 }
-/** Dégâts du monstre : son arme (la sienne ou celle de son type) × (Force − Force requise), sinon sa Force (au moins 1). */
+/** Dégâts du monstre : son arme × (Force − Force requise), sinon sa Force (au moins 1). */
 async function monsterDamage(db: any, m: any) {
   const { rows } = await db.query(`SELECT i.weapon_damage, i.req_strength, i.strength_bonus, me.slot, i.energy_cost FROM monster_equips me JOIN items i ON i.id=me.item_id
-    WHERE me.monster_id = ANY($1::int[])`, [[m.id, Number(m.data?.prototype) || -1]]);
+    WHERE me.monster_id = $1`, [m.id]);
   const str = (m.strength ?? 0) + rows.reduce((s: number, r: any) => s + (r.strength_bonus ?? 0), 0);
   const w = rows.find((r: any) => r.slot === 'weapon_main' && r.weapon_damage > 0) ?? rows.find((r: any) => r.weapon_damage > 0);
   const c = rows.filter((r: any) => r.energy_cost != null && /^weapon_/.test(r.slot)).sort((a: any, b: any) => Number(b.slot === 'weapon_main') - Number(a.slot === 'weapon_main'))[0];

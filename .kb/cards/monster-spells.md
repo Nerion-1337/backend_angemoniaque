@@ -31,7 +31,7 @@ et les lie à tous les types (sauf ceux qu'un sort d'invocation fait apparaître
 - Admin « +1 h » recule délais et bonus des monstres.
 
 ## Gotchas
-- Un sort lié au TYPE s'applique à tous ses monstres posés (perceive lit l'instance et son prototype).
+- Un sort lié au TYPE est recopié sur les monstres posés ensuite ; les monstres déjà posés le reçoivent par « Appliquer aux monstres sur les cartes » (card `monster-groups`).
 - Les deux sorts créés sont réglables en admin (dégâts, zone, valeurs, délais) ; supprimer le lien d'un type retire le sort à ses monstres.
 
 ## Tests

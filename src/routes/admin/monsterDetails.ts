@@ -94,7 +94,7 @@ export const monsterDetailRoutes = router();
 async function requireMonster(id: number) {
   if ((await pool.query('SELECT 1 FROM monsters WHERE id=$1', [id])).rowCount === 0) fail(404, 'Monstre inconnu');
 }
-const SLOTS = z.enum(MONSTER_SLOTS);
+export const SLOTS = z.enum(MONSTER_SLOTS);
 
 // ── Capacités : actives (sorts lancés) et passives (en continu, sans énergie) ─────────
 def(monsterDetailRoutes, 'get', '/admin/content/monsters/{id}/spells', null, async c => {
@@ -136,27 +136,32 @@ def(monsterDetailRoutes, 'get', '/admin/content/monsters/{id}/equips', null, asy
      JOIN items i ON i.id=me.item_id WHERE me.monster_id=$1 ORDER BY array_position(ARRAY['weapon_main','weapon_off','head','chest','foot','amulet','ring_l','ring_r','bracelet_l','bracelet_r'], me.slot)`, [id]);
   return rows;
 });
-def(monsterDetailRoutes, 'post', '/admin/content/monsters/{id}/equips', z.object({ itemId: z.number().int(), slot: SLOTS }), async (c, b) => {
-  const id = P(c, 'id');
-  await requireMonster(id);
-  const { rows: [it] } = await pool.query('SELECT slot, two_handed FROM items WHERE id=$1', [b.itemId]);
+/** Équipe un monstre (mêmes règles que l'inventaire, parties équipables du type) ; aussi appelé pour chaque membre d'un groupe. */
+export async function equipMonster(db: any, id: number, b: { itemId: number; slot: string }) {
+  const { rows: [it] } = await db.query('SELECT slot, two_handed FROM items WHERE id=$1', [b.itemId]);
   if (!it) fail(404, 'Objet inconnu');
   if (!GROUP[it.slot]?.includes(b.slot)) fail(400, `Cet objet (${it.slot ?? 'sans type'}) ne se porte pas sur cet emplacement`);   // mêmes règles que l'inventaire
   if (it.two_handed && b.slot !== 'weapon_main') fail(400, 'Arme à deux mains : main principale seulement');
   // La restriction aux parties équipables est définie par type (monster_slots) et bornée
   // côté serveur : une instance est soumise à la grille de son prototype (le type lui-même
   // à la sienne). Aucune partie sélectionnée pour le type → aucun équipement possible.
-  const { rows: [m] } = await pool.query("SELECT COALESCE((data->>'prototype')::int, id) grid_ref FROM monsters WHERE id=$1", [id]);
-  const { rows: grid } = await pool.query('SELECT slot FROM monster_slots WHERE monster_id=$1', [m.grid_ref]);
+  const { rows: [m] } = await db.query("SELECT COALESCE((data->>'prototype')::int, id) grid_ref FROM monsters WHERE id=$1", [id]);
+  const { rows: grid } = await db.query('SELECT slot FROM monster_slots WHERE monster_id=$1', [m.grid_ref]);
   if (grid.length === 0) fail(400, 'Aucune partie du corps sélectionnée pour ce type (onglet Spécificités) : aucun équipement possible');
   if (!grid.some(g => g.slot === b.slot)) fail(400, `La partie « ${b.slot} » n'est pas équipables pour ce type (cochées : ${grid.map(g => g.slot).join(', ')})`);
-  const hands = (await pool.query("SELECT me.slot, i.two_handed FROM monster_equips me JOIN items i ON i.id=me.item_id WHERE me.monster_id=$1 AND me.slot IN ('weapon_main','weapon_off')", [id])).rows;
+  const hands = (await db.query("SELECT me.slot, i.two_handed FROM monster_equips me JOIN items i ON i.id=me.item_id WHERE me.monster_id=$1 AND me.slot IN ('weapon_main','weapon_off')", [id])).rows;
   if (b.slot === 'weapon_off' && hands.some((h: any) => h.slot === 'weapon_main' && h.two_handed)) fail(409, 'Arme à deux mains équipée : l\'autre main est occupée');
   if (it.two_handed && hands.some((h: any) => h.slot === 'weapon_off')) fail(409, 'Arme à deux mains : libérez d\'abord l\'autre main');
   // Une pièce par emplacement : poser sur un emplacement occupé remplace la pièce.
-  const { rows: [row] } = await pool.query(
+  const { rows: [row] } = await db.query(
     `INSERT INTO monster_equips(monster_id,item_id,slot) VALUES ($1,$2,$3)
      ON CONFLICT (monster_id,slot) DO UPDATE SET item_id=EXCLUDED.item_id RETURNING *`, [id, b.itemId, b.slot]);
+  return row;
+}
+def(monsterDetailRoutes, 'post', '/admin/content/monsters/{id}/equips', z.object({ itemId: z.number().int(), slot: SLOTS }), async (c, b) => {
+  const id = P(c, 'id');
+  await requireMonster(id);
+  const row = await equipMonster(pool, id, b);
   await audit(c, 'monster.equip', 'monster', id, null, b);
   return row;
 });

@@ -1,5 +1,5 @@
 /**
- * Sorts des monstres (migration 86) : ses sorts ACTIFS (monster_spells, le sien ou celui de son type) sont lancés par l'IA (règles ou apprise).
+ * Sorts des monstres (migration 86) : ses sorts ACTIFS (monster_spells) sont lancés par l'IA (règles ou apprise).
  * Deux familles comprises par l'IA : « zone » (zone, hostile : dégâts autour d'une case à portée) et « regain » (sur soi : PV, énergie,
  * caractéristiques). Mêmes règles qu'un joueur : énergie payée, délai `cooldown_h` (par monstre), portée en cases au sol (la hauteur ne
  * compte pas : un sort atteint un cavalier volant), esquive par l'agilité, armure magique, sensibilité de race, zones de paix.
@@ -22,11 +22,11 @@ export function spellFamily(e: EffectsT): 'zone' | 'boost' | null {
 }
 const statGain = (e: EffectsT, k: string) => e.stats.filter(s => s.stat === k).reduce((a, s) => a + s.value, 0);
 
-/** Sorts actifs du monstre (le sien, puis celui de son type) : le premier de chaque famille ; prêt = délai échu et énergie suffisante. */
+/** Sorts actifs du monstre : le premier de chaque famille ; prêt = délai échu et énergie suffisante. */
 export async function monsterSpells(db: any, m: any): Promise<{ spells: MonsterSpells; rows: Map<number, { sp: any; e: EffectsT }> }> {
   const { rows } = await db.query(`SELECT DISTINCT ON (s.id) s.*, COALESCE(cd.ready_at > now(), false) cooling FROM monster_spells ms JOIN spells s ON s.id=ms.spell_id
     LEFT JOIN monster_spell_cooldowns cd ON cd.monster_id=$1 AND cd.spell_id=s.id
-    WHERE ms.mode='active' AND ms.monster_id = ANY($2::int[]) ORDER BY s.id`, [m.id, [m.id, Number(m.data?.prototype) || -1]]);
+    WHERE ms.mode='active' AND ms.monster_id = $1 ORDER BY s.id`, [m.id]);
   const spells: MonsterSpells = {}, map = new Map<number, { sp: any; e: EffectsT }>();
   for (const sp of rows) {
     const p = Effects.safeParse(sp.effects ?? {}); if (!p.success) continue;

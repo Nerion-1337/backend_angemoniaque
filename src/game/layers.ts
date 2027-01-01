@@ -24,8 +24,7 @@ export const landable = (kind: string, l: string[]) => (kind === 'shallow' || ki
 export async function setAirborne(db: any, kind: 'monster' | 'summon', id: number, air: boolean) {
   const { fail } = await import('../lib/db.js'), { terrain } = await import('./terrain.js');
   const { rows: [c] } = await db.query(kind === 'monster'
-    ? `SELECT m.id, m.name, m.airborne, m.energy_current, COALESCE(pr.locomotion, m.locomotion) loco, COALESCE(pr.air_toggle_cost, m.air_toggle_cost) cost,
-         (m.ground_immune OR COALESCE(pr.ground_immune, false)) immune FROM monsters m LEFT JOIN monsters pr ON pr.id=NULLIF(m.data->>'prototype','')::int WHERE m.id=$1`
+    ? `SELECT m.id, m.name, m.airborne, m.energy_current, m.locomotion loco, m.air_toggle_cost cost, m.ground_immune immune FROM monsters m WHERE m.id=$1`
     : 'SELECT s.id, s.name, s.airborne, s.energy_current, t.locomotion loco, t.air_toggle_cost cost, true immune FROM summons s JOIN monsters t ON t.id=s.monster_id WHERE s.id=$1', [id]);
   if (!c) fail(404, 'Créature introuvable');
   if (!canToggleAir(c.loco)) fail(409, `${c.name} ne peut pas changer d'état : son type ne combine pas le vol avec un autre déplacement`);

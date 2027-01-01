@@ -35,8 +35,8 @@ catalogue global des sorts (rareté, qui peut l'apprendre).
 
 ## Business rules
 - Capacité = (monstre, sort, mode) unique ; `active` = lancée à la demande (cible/rayon NULL) ; `passive` = en continu sans énergie, `target` alliés/ennemis (NULL = tous), `radius` 1–50 (défaut 3). Un même sort peut exister en actif ET en passif.
-- Parties équipables (`monster_slots`) définies par TYPE, cochées ET décochées (`DELETE …/slots/{slot}` lit le paramètre en TEXTE) ; une instance suit la grille de son prototype. Grille vide → tout ajout refusé (400) ; slot hors grille → 400 ; une pièce déjà portée reste supprimable.
-- Placement : instance clonée du prototype (« Proto #n », `data.placed`), or et délai de réincarnation choisis, butin copié du prototype filtré (objets / ressources / divins) ; refusé hors bornes (400), sur eau/lave (400), case occupée (409). Le déplacement applique les mêmes contrôles.
+- Parties équipables (`monster_slots`) définies par TYPE, cochées ET décochées (`DELETE …/slots/{slot}` lit le paramètre en TEXTE) ; une instance suit la grille de son type (seule lecture du type restante, card `monster-groups`). Grille vide → tout ajout refusé (400) ; slot hors grille → 400 ; une pièce déjà portée reste supprimable.
+- Placement : instance clonée du prototype (« Proto #n », `data.placed`), or et délai de réincarnation choisis, copie complète du type (card `monster-groups`), butin copié du prototype filtré (objets / ressources / divins) ; refusé hors bornes (400), sur eau (sauf type aquatique) ou lave (400), case occupée (409). Le déplacement applique les mêmes contrôles.
 - Retirer une case supprime l'instance placée/sauvage (cascade butin, réapparition).
 - Réattaquer un corps mort rafraîchit l'échéance sans nouveau butin.
 - Un monstre en attente de réincarnation ne régénère pas au tick.
@@ -57,7 +57,6 @@ catalogue global des sorts (rareté, qui peut l'apprendre).
 ## Gotchas
 - La garde `hp_current <= 0` en tête de `monsterDeath` est obligatoire (sinon double butin et or dupliqué).
 - Les capacités passives sont une donnée : aucun moteur ne les applique encore en combat.
-- INSERT d'instance : 14 paramètres (`$2`, `$7` doublés) ; un de plus → 500.
 - `respawn` absent (ligne simulée, vieille ligne) vaut « recréé » : tester `=== false`, jamais `!respawn`.
 - Migrations 12 + 13 + 24 requises (sinon 500 sur capacités / `monster_slots`).
 

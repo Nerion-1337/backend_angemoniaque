@@ -89,7 +89,8 @@ describe.skipIf(!process.env.DATABASE_URL)('Réservé par race, pactes, premier 
     for (let n = 0; n < 50; n++) await checkHarvest(pool, ch, 'lorien');
     expect(await lines()).toEqual([]); expect(await harvestMissing(pool, ch, 'lorien')).toEqual(['Hache de bûcheron ×1']); await expect(checkHarvest(pool, ch, 'lorien')).rejects.toThrow(/Hache de bûcheron/);
     await pool.query('INSERT INTO character_items(character_id,item_id,uses_left) VALUES ($1,$2,7)', [T.h.id, axe]);
-    const cap = (await pool.query("SELECT p.map_id, p.coord_x x, p.coord_y y FROM buildings b JOIN positions p ON p.building_id=b.id WHERE b.kind='capital' AND b.data->>'race'='human' LIMIT 1")).rows[0]; await pool.query('UPDATE positions SET map_id=$2, coord_x=$3, coord_y=$4 WHERE character_id=$1', [T.h.id, cap.map_id, cap.x + 1, cap.y]);
+    const cap = (await pool.query("SELECT p.map_id, p.coord_x x, p.coord_y y FROM buildings b JOIN positions p ON p.building_id=b.id WHERE b.kind='capital' AND b.data->>'race'='human' LIMIT 1")).rows[0], at = { x: cap.x + 1, y: cap.y }; await pool.query('DELETE FROM positions WHERE map_id=$1 AND coord_x=$2 AND coord_y=$3 AND character_id<>$4', [cap.map_id, at.x, at.y, T.h.id]);   // case prise par un personnage d'une autre suite (apparition au hasard près de la capitale)
+    await pool.query('UPDATE positions SET map_id=$2, coord_x=$3, coord_y=$4 WHERE character_id=$1', [T.h.id, cap.map_id, at.x, at.y]);
     expect((await call('/market/list', { characterId: T.h.id, kind: 'item', refId: axe, price: 5 }, T.h.tk)).status).toBe(200);
     const l = (await call(`/market/${T.h.id}`, undefined, T.h.tk)).j.find((x: any) => x.ref_id === axe && x.seller_id === T.h.id); expect(l).toMatchObject({ uses_left: 7, durability: 50 });
     expect((await call(`/market/${l.id}/buy`, { characterId: T.h.id }, T.h.tk)).status).toBe(200); expect(await lines()).toEqual([{ qty: 1, uses_left: 7, equipped_slot: null }]);

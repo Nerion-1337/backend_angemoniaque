@@ -1,5 +1,5 @@
 import { cellTaken, isAirLoco } from './layers.js';
-import { terrain } from './terrain.js'; import { fail } from '../lib/db.js'; import { respawnBlockers, attachDivine } from './respawn.js';
+import { cloneMonster, nextNumber } from './monsterClone.js'; import { terrain } from './terrain.js'; import { fail } from '../lib/db.js'; import { respawnBlockers, attachDivine } from './respawn.js';
 /** Case libre (terre ferme) autour de (cx, cy) sur la couche demandée : `air` = dans les airs (migration 46). */
 export async function freeCell(db: any, mapId: number, cx: number, cy: number, r: number, air = false, avoid?: { x: number; y: number }) {
   const { rows: [m] } = await db.query('SELECT width w,height h FROM maps WHERE id=$1', [mapId]);
@@ -52,14 +52,7 @@ export async function hourlySpawns(db: any) {
     }
     const cell = await freeCellRect(db, r, isAirLoco(proto.locomotion));
     if (!cell) continue;
-    let n = instances.length + 1, name = `${proto.name} #${n}`;
-    while ((await db.query('SELECT 1 FROM monsters WHERE name=$1', [name])).rowCount) name = `${proto.name} #${++n}`;
-    const { rows: [ins] } = await db.query(
-      `INSERT INTO monsters(name,hp_max,hp_current,recovery,see,strength,agility,energy_max,energy_current,range,armor,magic_armor,gold_current,guards_item,data,xp_reward,rank,model,icon,locomotion,xp_hit)
-       VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id`,
-      [name, proto.hp_max, proto.recovery, proto.see, proto.strength, proto.agility, proto.energy_max,
-       proto.range, proto.armor, proto.magic_armor ?? 0, proto.gold_current ?? 0, proto.guards_item,
-       JSON.stringify({ spawned: true, prototype: proto.id, behavior: proto.data?.behavior ?? 'passif' }), proto.xp_reward ?? 0, proto.rank ?? 1, proto.model ?? null, proto.icon ?? null, proto.locomotion ?? ['land'], proto.xp_hit ?? 0]);
+    const ins = { id: await cloneMonster(db, proto, 'spawned', await nextNumber(db, proto.name)) };
     await db.query('INSERT INTO positions(map_id,coord_x,coord_y,monsters_id) VALUES ($1,$2,$3,$4)', [r.map_id, cell.x, cell.y, ins.id]);
     await db.query('UPDATE spawn_rules SET last_spawned_at=now() WHERE id=$1', [r.id]);
   }

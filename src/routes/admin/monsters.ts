@@ -4,7 +4,7 @@ import { audit } from '../../lib/audit.js'; import { bumpContent } from '../../g
 import { AiConfig, aiConfig } from '../../game/monsterAi.js';
 import { Usable, checkUsable, safeInsert, safeUpdate, requireRow, extras } from './common.js'; import { RespawnLimit, attachDivine } from '../../game/respawn.js';
 export const monsterRoutes = router();
-const Monster = z.object({
+export const Monster = z.object({
   name: z.string().max(80), hp_max: z.number().int().optional(), /* type : vie actuelle = PV max ; monstre posé : réglable */ hp_current: z.number().int().optional(),
   recovery: z.number().int().optional(), see: z.number().int().optional(),
   strength: z.number().int().optional(), agility: z.number().int().optional(),
@@ -93,10 +93,15 @@ def(monsterRoutes, 'delete', '/admin/content/monsters/{id}', null, async c => {
 });
 
 // ── Tables de butin (Étape 2 phase 2) ─────────────────────────────────────────
-const Loot = z.object({
+export const Loot = z.object({
   itemId: z.number().int().optional(), divineId: z.number().int().optional(), resource: z.string().max(40).optional(),
   dropRate: z.number().min(0).max(100), qtyMin: z.number().int().min(1).default(1), qtyMax: z.number().int().min(1).default(1)
 });
+export async function checkLoot(b: z.infer<typeof Loot>) {
+  if (!b.itemId && !b.divineId && !b.resource) fail(400, 'Choisir un objet, un objet divin ou une ressource');
+  if (b.itemId && (await pool.query('SELECT 1 FROM items WHERE id=$1', [b.itemId])).rowCount === 0) fail(404, 'Objet inconnu');
+  if (b.divineId && (await pool.query('SELECT 1 FROM divine_items WHERE id=$1', [b.divineId])).rowCount === 0) fail(404, 'Objet divin inconnu');
+}
 def(monsterRoutes, 'get', '/admin/content/monsters/{id}/loot', null, async c => {
   const id = P(c, 'id');
   if ((await pool.query('SELECT 1 FROM monsters WHERE id=$1', [id])).rowCount === 0) fail(404, 'Monstre inconnu');
@@ -108,9 +113,7 @@ def(monsterRoutes, 'get', '/admin/content/monsters/{id}/loot', null, async c => 
 def(monsterRoutes, 'post', '/admin/content/monsters/{id}/loot', Loot, async (c, b) => {
   const id = P(c, 'id');
   if ((await pool.query('SELECT 1 FROM monsters WHERE id=$1', [id])).rowCount === 0) fail(404, 'Monstre inconnu');
-  if (!b.itemId && !b.divineId && !b.resource) fail(400, 'Choisir un objet, un objet divin ou une ressource');
-  if (b.itemId && (await pool.query('SELECT 1 FROM items WHERE id=$1', [b.itemId])).rowCount === 0) fail(404, 'Objet inconnu');
-  if (b.divineId && (await pool.query('SELECT 1 FROM divine_items WHERE id=$1', [b.divineId])).rowCount === 0) fail(404, 'Objet divin inconnu');
+  await checkLoot(b);
   const { rows: [row] } = await pool.query(
     'INSERT INTO monster_loot(monster_id,item_id,divine_id,resource,drop_rate,qty_min,qty_max) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *',
     [id, b.itemId ?? null, b.divineId ?? null, b.resource ?? null, b.dropRate, b.qtyMin, b.qtyMax]);

@@ -101,7 +101,7 @@ describe.skipIf(!process.env.DATABASE_URL)('IA des monstres', () => {
   });
   test('sorts (migration 86) : zone sur deux joueurs groupés puis délai ; regain en fin de vie, force rétablie à l\'échéance', async () => {
     const id = async (n: string) => (await pool.query('SELECT id FROM spells WHERE name=$1', [n])).rows[0].id, zone = await id('Onde de choc'), boost = await id('Second souffle');
-    for (const sp of [zone, boost]) await pool.query("INSERT INTO monster_spells(monster_id, spell_id, mode) VALUES ($1,$2,'active') ON CONFLICT DO NOTHING", [T.type.id, sp]);
+    for (const sp of [zone, boost]) await pool.query("INSERT INTO monster_spells(monster_id, spell_id, mode) VALUES ($1,$2,'active') ON CONFLICT DO NOTHING", [T.m, sp]);
     await pool.query('UPDATE positions SET coord_x=$2, coord_y=$3 WHERE monsters_id=$1', [T.m, T.at.x, T.at.y]);
     await pool.query('UPDATE monsters SET energy_current=100, hp_current=hp_max, strength=3 WHERE id=$1', [T.m]);
     await put(T.a, 1, 0); await put(T.b, 1, 1); const a0 = await hp(T.a), b0 = await hp(T.b);
@@ -116,7 +116,7 @@ describe.skipIf(!process.env.DATABASE_URL)('IA des monstres', () => {
     await pool.query('UPDATE monster_buffs SET expires_at=now() WHERE monster_id=$1', [T.m]);
     await (await import('../../src/game/spellEffects')).expireMonsterBuffs(pool);
     expect((await pool.query('SELECT strength FROM monsters WHERE id=$1', [T.m])).rows[0].strength).toBe(3);
-    await pool.query('DELETE FROM monster_spells WHERE monster_id=$1 AND spell_id = ANY($2)', [T.type.id, [zone, boost]]);
+    await pool.query('DELETE FROM monster_spells WHERE monster_id=$1 AND spell_id = ANY($2)', [T.m, [zone, boost]]);
     await put(T.a, 6, 6); await put(T.b, -6, -6); await pool.query('UPDATE characters SET hp_current=hp_max WHERE id = ANY($1)', [[T.a, T.b]]);
     await pool.query('UPDATE monsters SET energy_current=100, hp_current=hp_max WHERE id=$1', [T.m]);
   });
