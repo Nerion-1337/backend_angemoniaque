@@ -18,7 +18,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Page Races & rangs', () => {
   test('publique : races de départ, rangs, caractéristiques et conditions en clair ; le lieu exact d’une mort n’est pas donné', async () => {
     const { status, j } = await call('/ranking/guide'); expect(status).toBe(200);
     const h = j.races.find((r: any) => r.key === 'human'); expect(h.text).toMatch(/Artefacts/); expect(h.selectable).toBe(true); expect(h.ranks[0].first).toBe(true); expect(h.ranks[0].paths).toBeUndefined();
-    expect(h.ranks[1].divine).toEqual({ kind: 'artefact', count: 2 });
+    expect(h.ranks[1].divine).toBeUndefined();
     const g = await mine(); expect(g.ranks.map((r: any) => r.name)).toEqual(['Argile', 'Granit']); expect(g.ranks[1].stats.hp_max).toBe(200);
     expect(g.access[0].consume).toBe(true); expect(g.access[0].need.join()).toMatch(/30 or.*être Humain.*mourir dans le Monde des Morts, en un lieu précis/); expect(JSON.stringify(g.access)).not.toMatch(/21|13/);
   });

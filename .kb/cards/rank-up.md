@@ -41,7 +41,7 @@ deux voies indépendantes (définitive, temporaire), proposables en même temps 
 - Rang complet : place prise au détenteur présent au Monde des Morts depuis le plus longtemps (`positions.map_since`) ; aucun → 409. Règle générale `rank_dethrone` (vraie par défaut). Vaut pour les deux voies et pour `/divine/rank-up`.
 - Le détrôné : si le passage exige le rang précédent, il prend le rang laissé par l'arrivant ; sinon premier rang inférieur avec une place libre, au pire le minimum (même plein). Détenteur temporaire : il retrouve son vrai rang.
 - `GET` : `place` par option (`free`, `dethrone`, `full`). Verrou `rank_places` : deux passages simultanés ne prennent pas la même place.
-- Le passage historique par objets divins (`/divine/rank-up`, humains / anges / démons) reste disponible.
+- (2027-01-02) Détenir des objets divins ne fait PLUS monter de rang : montée automatique (`refreshSurcharge`) et `/divine/rank-up` supprimées. Un rang ne s'obtient que par ses voies définitive / temporaire ; les objets divins y comptent comme objets à donner ou à posséder.
 
 ## Gotchas
 - Le rétablissement dépend du tick horaire (horloge persistante) : jamais avant l'heure pleine suivant l'échéance.

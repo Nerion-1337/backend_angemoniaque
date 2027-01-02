@@ -1,4 +1,4 @@
-import { die, refreshSurcharge, grantDivine } from './divine.js'; import { gearStats } from './stats.js';
+import { die, grantDivine } from './divine.js'; import { gearStats } from './stats.js';
 import { shownName } from './monsterClone.js'; import { rollLoot } from './loot.js'; import { gainXp } from './xp.js'; import { occupiableAt, structureBonus } from './buildingCell.js'; import { log } from '../lib/db.js';
 export type Target = { kind: 'character' | 'monster' | 'summon' | 'building'; id: number; row: any; pos: any; armor: number; magicArmor: number; agility: number; name: string };
 export async function loadTarget(db: any, p: any): Promise<Target | null> {
@@ -93,5 +93,4 @@ async function monsterDeath(db: any, t: Target, killerCharId: number) {
     await (await import('./monsterAi.js')).returnHome(db, t.id);   // réapparaît sur son point d'ancrage (migration 77)
   }
   if (drops.length) await log(db, killerCharId, `Butin de ${t.name} : ${drops.join(' ; ')}`);
-  await refreshSurcharge(db, killerCharId);
 }

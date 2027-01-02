@@ -1,4 +1,4 @@
-import { Group, groupMissing } from './activation.js'; import { KIND, required } from './divine.js'; import { accessGroups } from './raceEvolution.js'; import { MODES, Requirements, hasReq } from './rankUp.js'; import { resName } from './deposits.js'; import { dethroneOn } from './rankPlace.js';
+import { Group, groupMissing } from './activation.js'; import { accessGroups } from './raceEvolution.js'; import { MODES, Requirements, hasReq } from './rankUp.js'; import { resName } from './deposits.js'; import { dethroneOn } from './rankPlace.js';
 /**
  * Page publique « Races & rangs » (migration 9Q) : chaque race active, ses rangs, leurs caractéristiques et leurs conditions, lus en base à
  * chaque demande (un rang ajouté, retiré ou modifié en admin y apparaît aussitôt). Ce que l'admin masque n'est JAMAIS envoyé : la clé est
@@ -15,7 +15,7 @@ export function pathText(c: any, names: Names, xp: number | null, previous: stri
     c.spellId != null ? `lancer le sort « ${names.spells[c.spellId] ?? c.spellId} » dans les ${c.spellMinutes} min qui précèdent` : ''].filter(Boolean);
   return { cost, need, hours: c.durationH ?? null };
 }
-/** Données d'un rang, sans ce qui est masqué. `divine` : autre voie, montée automatique dès que le nombre d'objets divins est réuni (divine.ts refreshSurcharge). */
+/** Données d'un rang, sans ce qui est masqué. */
 function rankOut(s: any, r: any, prev: any, first: boolean, names: Names) {
   const hide = new Set<string>([...r.guide_hide, ...s.guide_hide]), hid = (k: string) => hide.has(k), out: any = { id: s.id, name: s.name, rank: s.current_rank, look: s.look ?? r.look, first, hidden: first ? RANK_HIDE.filter(k => hid(k) && k !== 'req') : RANK_HIDE.filter(hid) };
   if (!hid('stats')) out.stats = Object.fromEntries(GUIDE_STATS.map(k => [k, s[k] == null ? null : Number(s[k])]));
@@ -23,7 +23,6 @@ function rankOut(s: any, r: any, prev: any, first: boolean, names: Names) {
   if (hid('req') || first) return out;
   const q = hasReq(s.requirements) ? Requirements.parse(s.requirements) : null, prevName = prev && !prev.guide_hide.includes('rank') ? prev.name : null;
   out.paths = MODES.filter(m => q?.[m]).map(m => ({ mode: m, ...pathText(q![m], names, s.prereq_xp, prevName) }));
-  out.divine = KIND[r.key] && prev?.current_rank === s.current_rank - 1 ? { kind: KIND[r.key], count: required(s.current_rank) + 1 } : null;
   return out;
 }
 export async function raceGuide(db: any) {

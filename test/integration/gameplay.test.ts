@@ -51,8 +51,12 @@ describe.skipIf(!process.env.DATABASE_URL)('Gameplay intégration', () => {
     const b = await call('/shop/buy', { characterId: T.h.id, itemId: 11 }, T.h.tk); expect([200, 409]).toContain(b.status); // n°11 : parchemin de mur (vendable, réserve 50) — le n°1 est de l'équipement de départ non vendu
     expect((await call(`/inventory/${T.h.id}`, undefined, T.h.tk)).status).toBe(200);
   });
-  test('porte sans objet divin refusée ; rang sans objets refusé', async () => {
-    expect((await call('/divine/rank-up', { characterId: T.h.id }, T.h.tk)).status).toBe(403);
+  test('porte sans objet divin refusée ; détenir des objets divins ne fait pas monter de rang', async () => {
+    const { tx } = await import('../../src/lib/db'), { grantDivine } = await import('../../src/game/divine'), q = (s: string, v: any[]) => tx((db: any) => db.query(s, v)), rank = async () => ((await q('SELECT specialization_id s FROM characters WHERE id=$1', [T.h.id])) as any).rows[0].s;
+    const before = await rank(), ids = ((await q("INSERT INTO divine_items(kind) VALUES ('artefact'),('artefact'),('artefact') RETURNING id", [])) as any).rows.map((r: any) => r.id);
+    for (const d of ids) await tx((db: any) => grantDivine(db, T.h.id, null, d));
+    expect(await rank()).toBe(before); expect((await call('/divine/rank-up', { characterId: T.h.id }, T.h.tk)).status).toBe(404);
+    await q('DELETE FROM divine_items WHERE id=ANY($1)', [ids]);
     expect((await call('/divine/door', { characterId: T.h.id, buildingId: 4 }, T.h.tk)).status).toBe(409);
   });
   test('combat : cible hors carte refusée', async () => expect((await call('/combat/attack', { characterId: T.h.id, targetCharacterId: T.a.id }, T.h.tk)).status).toBe(409));

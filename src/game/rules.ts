@@ -14,10 +14,6 @@ export function pathEnergy(from: {x:number;y:number}, to: {x:number;y:number}, c
 }
 /** Énergie totale d'un clic distant : trajet + action (interaction bâtiment = 0). */
 export const totalEnergy = (path: number, action: number) => path + action;
-/** Surcharge divine : rang effectif si on détient plus d'objets que requis (quota ignoré). */
-export function effectiveRank(current: number, held: number, requiredByRank: Record<number, number>): number {
-  let r = current; while (requiredByRank[r + 1] !== undefined && held > requiredByRank[r + 1]) r++; return r;
-}
 export const inVision = (c:{x:number;y:number}, p:{x:number;y:number}, see:number) => Math.max(Math.abs(c.x-p.x),Math.abs(c.y-p.y)) <= see;
 /** Cases traversées de `a` vers `b` (diagonales d'abord), `a` exclue. */
 export function walk(a: {x:number;y:number}, b: {x:number;y:number}) {

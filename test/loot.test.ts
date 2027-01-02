@@ -1,7 +1,6 @@
 import { describe, test, expect, vi } from 'vitest';
 vi.mock('../src/game/divine.js', () => ({
   grantDivine: vi.fn(async (_db: any, _to: number, _kind: string | null, divineId?: number) => ({ id: divineId, kind: 'relique' })),
-  refreshSurcharge: vi.fn(async () => {}),
   held: vi.fn(async () => 0)
 }));
 let DROP_RATE = 1;
