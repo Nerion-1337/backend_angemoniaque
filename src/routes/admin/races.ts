@@ -1,6 +1,6 @@
 import { combatDefaults } from '../../game/xp.js'; import { Activation, checkActivation } from '../../game/activation.js';
-import { def, router, z, P } from '../../lib/route.js'; import { pool, fail } from '../../lib/db.js';
-import { audit } from '../../lib/audit.js'; import { Kit, checkKit } from '../../game/startKit.js'; import { Requirements, checkReq } from '../../game/rankUp.js'; import { bumpContent } from '../../game/content.js'; import { rankTable } from '../../game/xp.js';
+import { def, router, z, P } from '../../lib/route.js'; import { pool, tx, fail } from '../../lib/db.js';
+import { audit } from '../../lib/audit.js'; import { Kit, checkKit } from '../../game/startKit.js'; import { Requirements, checkReq } from '../../game/rankUp.js'; import { bumpContent } from '../../game/content.js'; import { rankTable } from '../../game/xp.js'; import { RACE_HIDE, RANK_HIDE } from '../../game/raceGuide.js';
 export const raceRoutes = router();
 const Look = z.string().regex(/^[a-z0-9_]{1,40}$/, 'apparence inconnue');
 const nInt = (max: number) => z.number().int().min(0).max(max).nullable().optional();
@@ -137,6 +137,17 @@ def(raceRoutes, 'put', '/admin/content/races/{id}/start-kit', Kit, async (c, b) 
   await bumpContent(); await audit(c, 'race.start_kit', 'race', id, r.start_kit, b);
   return row;
 });
+
+/** Page publique « Races & rangs » (migration 9Q) : texte de la race, éléments masqués pour toute la race et rang par rang (rang absent : inchangé). */
+const Guide = z.object({ text: z.string().trim().max(2000), hide: z.array(z.enum(RACE_HIDE)).max(10), ranks: z.record(z.string().regex(/^\d+$/), z.array(z.enum(RANK_HIDE)).max(10)).default({}) }).strict();
+def(raceRoutes, 'put', '/admin/content/races/{id}/guide', Guide, (c, b) => tx(async db => {
+  const id = P(c, 'id'), { rows: [r] } = await db.query('SELECT key, guide_text, guide_hide FROM races WHERE id=$1', [id]); if (!r) fail(404, 'Race inconnue');
+  await db.query('UPDATE races SET guide_text=$2, guide_hide=$3 WHERE id=$1', [id, b.text, [...new Set(b.hide)]]);
+  for (const [k, h] of Object.entries(b.ranks) as [string, string[]][])
+    if (!(await db.query('UPDATE specializations SET guide_hide=$3 WHERE id=$1 AND race=$2', [Number(k), r.key, [...new Set(h)]])).rowCount) fail(404, `Rang n°${k} inconnu pour cette race`);
+  await bumpContent(); await audit(c, 'race.guide', 'race', id, { text: r.guide_text, hide: r.guide_hide }, b);
+  return { ok: true };
+}));
 
 /** Conditions de passage À ce rang : voie définitive et/ou temporaire (chacune : objets, ressources, énergie, consommation ; durée). {} = aucune. */
 def(raceRoutes, 'put', '/admin/content/ranks/{id}/requirements', Requirements, async (c, b) => {
