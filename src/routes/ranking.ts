@@ -1,4 +1,4 @@
-import { def, router } from '../lib/route.js'; import { rarities } from '../game/rarities.js'; import { tx, pool, fail } from '../lib/db.js'; import { raceSvg, DATA_URL } from '../game/avatars.js';
+import { def, router } from '../lib/route.js'; import { rarities } from '../game/rarities.js'; import { tx, pool, fail } from '../lib/db.js'; import { raceSvg, DATA_URL } from '../game/avatars.js'; import { imageUrl } from '../game/shop.js';
 /**
  * Classement public (sans compte, comme le forum) : tous les personnages non bloqués, triés par rang puis XP (puis ancienneté).
  * Affiche pseudo, rang, race, guilde et la miniature de l'avatar (`has_portrait` ; image servie par `GET /ranking/portrait/{pseudo}`). Pagination `page` / `size` (25 par défaut, 100 max) ; `around=<pseudo>` ouvre la page
@@ -43,7 +43,7 @@ def(ranking, 'get', '/ranking/races', null, async () => (await pool.query('SELEC
 /** Public : raretés (clé, libellé, couleur), dans l'ordre d'affichage — appliquées partout en jeu. */
 def(ranking, 'get', '/ranking/rarities', null, () => rarities());
 def(ranking, 'get', '/ranking/guild', null, c => tx(async db => {
-  const { rows: [g] } = await db.query('SELECT id, name, tag, logo, mantra, description FROM guilds WHERE name=$1', [c.req.query('name') ?? '']);
+  const { rows: [g] } = await db.query(`SELECT g.id, g.name, g.tag, COALESCE(${imageUrl()}, g.logo) logo, g.mantra, g.description FROM guilds g LEFT JOIN cosmetics c ON c.id=g.crest_id WHERE g.name=$1`, [c.req.query('name') ?? '']);
   if (!g) fail(404, 'Guilde introuvable');
   const members = (await db.query(`SELECT c.pseudo, c.race, rc.name race_name, s.name rank_name, r.name guild_rank, COALESCE(r.is_leader, false) leader
     FROM characters c LEFT JOIN specializations s ON s.id=c.specialization_id LEFT JOIN races rc ON rc.key=c.race LEFT JOIN guild_ranks r ON r.id=c.guild_rank_id

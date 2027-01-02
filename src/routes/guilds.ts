@@ -1,4 +1,4 @@
-import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, fail, log } from '../lib/db.js';
+import { imageUrl } from '../game/shop.js'; import { def, router, z, P } from '../lib/route.js'; import { tx, ownChar, fail, log } from '../lib/db.js';
 export const guilds = router();
 // forum (migration 69) : créer des catégories, créer des sujets, régler les droits voir / écrire à la création — trois droits distincts
 const PERMS = ['accept_applicants', 'send_invites', 'create_categories', 'create_topics', 'set_rights', 'assign_ranks', 'manage_crest'] as const;   // manage_crest (migration 71) : choisir / acheter le blason
@@ -55,7 +55,7 @@ def(guilds, 'post', '/guilds/members/{id}/kick', z.object({ characterId: z.numbe
 /** Lecture effective d'un sujet : sa propre liste (non vide) ou, sinon, celle de sa catégorie (héritage). */
 const effRead = (t: any, f: any) => (t.visible_ranks ?? []).length ? t.visible_ranks : (f.visible_ranks ?? []);
 def(guilds, 'get', '/guilds/{characterId}', null, c => tx(async db => {
-  const m = await member(db, c, P(c, 'characterId')), gid = m.me.guild_id; const { rows: [g] } = await db.query('SELECT id,name,tag,logo,mantra,description,default_rank_id FROM guilds WHERE id=$1', [gid]);
+  const m = await member(db, c, P(c, 'characterId')), gid = m.me.guild_id; const { rows: [g] } = await db.query(`SELECT g.id,g.name,g.tag,COALESCE(${imageUrl()}, g.logo) logo,g.mantra,g.description,g.default_rank_id FROM guilds g LEFT JOIN cosmetics c ON c.id=g.crest_id WHERE g.id=$1`, [gid]);
   const vis = (r: any) => m.leader || (r.visible_ranks ?? []).includes(m.rank.name);
   const folders = (await db.query('SELECT id,name,description,visible_ranks,write_ranks FROM guild_folders WHERE guild_id=$1 ORDER BY sort_order,id', [gid])).rows.filter(vis);
   for (const f of folders) f.topics = (await db.query(`SELECT t.id,t.title,t.description,t.visible_ranks,t.write_ranks,t.author_id,ch.pseudo author,ch.race author_race,

@@ -24,7 +24,7 @@ export async function dbRole(c: any): Promise<string> {
   c.set('dbRole', role); return role;
 }
 export const auth = async (c: any, next: any) => {
-  if (/^\/(auth\/(login|register|challenge|logout|admin-asset|google\/|verify|forgot$|reset$)|ws$|pay\/webhook$|agent\/)/.test(c.req.path)) return next();
+  if (/^\/(auth\/(login|register|challenge|logout|admin-asset|google\/|verify|forgot$|reset$)|ws$|pay\/webhook$|shop\/image\/\d+$|agent\/)/.test(c.req.path)) return next();
   if (/^\/(forum|legal|ranking)(\/|$)/.test(c.req.path)) {   // annonces, forum, pages légales, classement : lecture publique, jeton facultatif (les écritures l'exigent)
     try { c.set('acc', await bearer(c)); } catch { /* visiteur */ }
     return next();

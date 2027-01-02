@@ -1,11 +1,11 @@
 import { def, router, z, P } from '../../lib/route.js'; import { pool, tx, fail } from '../../lib/db.js'; import { audit } from '../../lib/audit.js';
-import { stripeCfg, stripeReady, testMode } from '../../lib/stripe.js'; import { baseUrl } from '../google.js';
+import { stripeCfg, stripeReady, testMode } from '../../lib/stripe.js'; import { baseUrl } from '../google.js'; import { imageUrl } from '../../game/shop.js';
 /**
  * Admin « Boutique » (migration 71) : état de Stripe (sans jamais renvoyer une clé), cosmétiques par race et leur prix,
  * places de personnage par palier et plafond absolu, derniers paiements.
  */
 export const shopAdminRoutes = router();
-const Image = z.string().max(400_000, 'Image trop lourde (300 Ko max)').regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/, 'Image PNG, JPEG ou WebP attendue');
+const Image = z.string().max(400_000, 'Image trop lourde (300 Ko max)').regex(/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/, 'Image PNG, JPEG, WebP ou GIF attendue');
 const Cos = z.object({ kind: z.enum(['avatar', 'crest', 'look']), race: z.string().max(40).nullable().optional(), name: z.string().min(1).max(60), image: Image.nullable().optional(),
   model: z.string().regex(/^[a-z0-9_]{1,40}$/, 'apparence inconnue').nullable().optional(), price_cents: z.number().int().min(0).max(1_000_000), active: z.boolean().optional(), sort_order: z.number().int().min(-1000).max(1000).optional(),
   specialization_id: z.number().int().nullable().optional() });   // réservé à un rang (9F)
@@ -23,8 +23,8 @@ def(shopAdminRoutes, 'get', '/admin/shop', null, async c => {
     settings: (await pool.query('SELECT max_characters, currency FROM pay_settings WHERE id=1')).rows[0],
     tiers: (await pool.query('SELECT slot, price_cents FROM char_slot_prices ORDER BY slot')).rows,
     storage: (await pool.query(`SELECT o.*, (SELECT count(*)::int FROM payments p WHERE p.kind='storage' AND p.storage_kind=o.kind AND p.status='paid') sold FROM storage_offers o ORDER BY array_position(ARRAY['bag','chest','guild_chest'], o.kind)`)).rows,
-    cosmetics: (await pool.query(`SELECT c.*, (SELECT count(*)::int FROM cosmetic_owned o WHERE o.cosmetic_id=c.id) + (SELECT count(*)::int FROM guild_crests g WHERE g.cosmetic_id=c.id) sold
-      FROM cosmetics c ORDER BY kind, race NULLS FIRST, sort_order, id`)).rows };
+    cosmetics: (await pool.query(`SELECT c.id, c.kind, c.race, c.name, ${imageUrl()} image, c.animated, c.model, c.price_cents, c.active, c.sort_order, c.specialization_id, (SELECT count(*)::int FROM cosmetic_owned o WHERE o.cosmetic_id=c.id) + (SELECT count(*)::int FROM guild_crests g WHERE g.cosmetic_id=c.id) sold
+      FROM cosmetics c ORDER BY kind, price_cents, race NULLS FIRST, sort_order, id`)).rows };
 });
 def(shopAdminRoutes, 'post', '/admin/shop/cosmetics', Cos, async (c, b) => {
   await checkCos(b);

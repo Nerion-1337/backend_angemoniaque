@@ -10,7 +10,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Boutique : avatars du Spectre', () =
   beforeAll(async () => { app = (await import('../../src/app')).app; pool = (await import('../../src/lib/db')).pool; });
 
   test('avatars Spectre (5 de la migration 89, 3 de la migration 96, 7 de la migration 9F dont 4 réservés à la Mort), payants, en WebP 256×256', async () => {
-    const { rows } = await pool.query("SELECT name, image, price_cents FROM cosmetics WHERE kind='avatar' AND race='spectre' AND active ORDER BY sort_order");
+    const { rows } = await pool.query("SELECT name, image, price_cents FROM cosmetics WHERE kind='avatar' AND race='spectre' AND active AND sort_order<100 ORDER BY sort_order");
     expect(rows.map((r: any) => r.name)).toEqual(['Spectre du Linceul', 'Dame des Brumes', 'Veilleur des Tombes', 'Revenant Écarlate', 'Âme Errante', 'Roi Fantôme', 'Lanternier des Âmes', 'Banshee Hurlante',
       'Médecin de la Peste', 'Dame blanche', 'Capitaine noyé', 'La Mort Couronnée', 'Le Cavalier Pâle', 'La Faucheuse aux Roses', 'Faucheur d’Éternité']);
     for (const r of rows) {
@@ -18,6 +18,15 @@ describe.skipIf(!process.env.DATABASE_URL)('Boutique : avatars du Spectre', () =
       const b = Buffer.from(r.image.replace(/^data:image\/webp;base64,/, ''), 'base64');
       expect(b.subarray(0, 4).toString()).toBe('RIFF'); expect(b.subarray(8, 12).toString()).toBe('WEBP');
       expect(b.readUIntLE(26, 2) & 0x3fff).toBe(256); expect(b.readUIntLE(28, 2) & 0x3fff).toBe(256);   // VP8 : largeur, hauteur
+    }
+  });
+  test('lot 5 (migration 9N) : 20 avatars et 3 animés par race, 34 blasons et 12 animés, 15 apparences par race ; images 256×256', async () => {
+    const { rows } = await pool.query("SELECT kind, race, image, animated, price_cents FROM cosmetics WHERE sort_order BETWEEN 100 AND 400 AND (kind='look' OR image_v IS NOT NULL)"), n = (f: (r: any) => boolean) => rows.filter(f).length;
+    for (const k of ['human', 'angel', 'demon', 'nephilim', 'spectre']) expect([n(r => r.kind === 'avatar' && r.race === k && !r.animated), n(r => r.kind === 'avatar' && r.race === k && r.animated), n(r => r.kind === 'look' && r.race === k)], k).toEqual([20, 3, 15]);
+    expect([n(r => r.kind === 'crest' && !r.animated), n(r => r.kind === 'crest' && r.animated)]).toEqual([34, 12]);
+    for (const r of rows.filter((r: any) => r.image)) {
+      expect(r.price_cents).toBeGreaterThan(0); expect(r.image.length).toBeLessThanOrEqual(400_000); const b = Buffer.from(r.image.split(',')[1], 'base64'), x = b.toString('latin1', 12, 16) === 'VP8X';
+      expect(x ? b.readUIntLE(24, 3) + 1 : b.readUIntLE(26, 2) & 0x3fff).toBe(256); if (r.animated) { expect(b.toString('latin1').split('ANMF')).toHaveLength(17); expect(b.readUInt32LE(4) + 8).toBe(b.length); }
     }
   });
   test('proposés à un Spectre, pas à un Homme', async () => {

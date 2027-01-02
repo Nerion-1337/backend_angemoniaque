@@ -8,6 +8,8 @@ export const KINDS = ['avatar', 'crest', 'look'] as const;
 export const raceOk = (cos: any, race: string) => !cos.race || cos.race === race;
 /** Article réservé à un rang (migration 9F) : ce rang est requis pour l'obtenir ; une fois acheté, il reste au joueur même s'il change de rang. */
 export const rankOk = (cos: any, ch: any) => !cos.specialization_id || cos.specialization_id === ch.specialization_id;
+/** Adresse de l'image d'un article (colonne `image_v` = empreinte : le navigateur la garde, une image remplacée change d'adresse). `c` = alias SQL. */
+export const imageUrl = (c = 'c') => `CASE WHEN ${c}.image IS NOT NULL THEN '/api/shop/image/' || ${c}.id || '?v=' || ${c}.image_v END`;
 export async function cosmetic(db: any, id: number) {
   const { rows: [c] } = await db.query('SELECT * FROM cosmetics WHERE id=$1', [id]);
   if (!c) fail(404, 'Article inconnu'); return c;
@@ -55,6 +57,16 @@ export async function storageState(db: any, characterId: number) {
   })) as Record<StorageKind, { label: string; price_cents: number | null; slots: number | null; max_buys: number; buys: number; paid_slots: number; available: boolean }>;
 }
 
+/** Retire un article acquis d'un compte (ou d'une guilde, blason) ; il quitte aussi les personnages (la guilde) qui le portaient, sauf article gratuit. */
+export async function revokeCosmetic(db: any, cos: any, owner: { accountId?: number; guildId?: number }) {
+  const r = cos.kind === 'crest' ? await db.query('DELETE FROM guild_crests WHERE guild_id=$1 AND cosmetic_id=$2', [owner.guildId, cos.id])
+    : await db.query('DELETE FROM cosmetic_owned WHERE account_id=$1 AND cosmetic_id=$2', [owner.accountId, cos.id]);
+  if (!r.rowCount) fail(404, 'Article non acquis');
+  if (!cos.price_cents) return;
+  if (cos.kind === 'crest') await db.query('UPDATE guilds SET crest_id=NULL, logo=NULL WHERE id=$1 AND crest_id=$2', [owner.guildId, cos.id]);
+  if (cos.kind === 'avatar') await db.query('UPDATE characters SET avatar_id=NULL, portrait=NULL WHERE account_id=$1 AND avatar_id=$2', [owner.accountId, cos.id]);
+  if (cos.kind === 'look') await db.query('UPDATE characters SET look=NULL WHERE account_id=$1 AND look=$2', [owner.accountId, cos.model]);
+}
 /** Paiement confirmé (webhook) : idempotent (seul le passage pending/expired → paid accorde). Renvoie la ligne accordée ou null. */
 export async function grantPayment(db: any, id: number) {
   const { rows: [p] } = await db.query("UPDATE payments SET status='paid', paid_at=now() WHERE id=$1 AND status IN ('pending','expired','failed') RETURNING *", [id]);
