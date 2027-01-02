@@ -14,11 +14,10 @@ export async function cosmetic(db: any, id: number) {
   const { rows: [c] } = await db.query('SELECT * FROM cosmetics WHERE id=$1', [id]);
   if (!c) fail(404, 'Article inconnu'); return c;
 }
-/** Acquis (ou gratuit) : compte pour avatar / apparence, guilde pour blason. */
+/** Acquis (ou gratuit) : par le compte ; un blason aussi par la guilde. */
 export async function usable(db: any, cos: any, accountId: number, guildId: number | null) {
   if (cos.price_cents === 0) return true;
-  const q = cos.kind === 'crest' ? ['SELECT 1 FROM guild_crests WHERE guild_id=$1 AND cosmetic_id=$2', guildId] : ['SELECT 1 FROM cosmetic_owned WHERE account_id=$1 AND cosmetic_id=$2', accountId];
-  return q[1] != null && (await db.query(q[0], [q[1], cos.id])).rowCount > 0;
+  return (await db.query("SELECT 1 FROM cosmetic_owned WHERE account_id=$1 AND cosmetic_id=$2 UNION ALL SELECT 1 FROM guild_crests WHERE $3='crest' AND guild_id=$4 AND cosmetic_id=$2", [accountId, cos.id, cos.kind, guildId])).rowCount > 0;
 }
 /** Applique un cosmétique (ou null = défaut) : avatar → portrait du personnage, apparence → look, blason → logo de la guilde. */
 export async function applyCosmetic(db: any, kind: string, cos: any | null, target: { characterId?: number | null; guildId?: number | null }) {
@@ -59,25 +58,36 @@ export async function storageState(db: any, characterId: number) {
 
 /** Retire un article acquis d'un compte (ou d'une guilde, blason) ; il quitte aussi les personnages (la guilde) qui le portaient, sauf article gratuit. */
 export async function revokeCosmetic(db: any, cos: any, owner: { accountId?: number; guildId?: number }) {
-  const r = cos.kind === 'crest' ? await db.query('DELETE FROM guild_crests WHERE guild_id=$1 AND cosmetic_id=$2', [owner.guildId, cos.id])
+  const r = cos.kind === 'crest' && owner.guildId ? await db.query('DELETE FROM guild_crests WHERE guild_id=$1 AND cosmetic_id=$2', [owner.guildId, cos.id])
     : await db.query('DELETE FROM cosmetic_owned WHERE account_id=$1 AND cosmetic_id=$2', [owner.accountId, cos.id]);
   if (!r.rowCount) fail(404, 'Article non acquis');
   if (!cos.price_cents) return;
-  if (cos.kind === 'crest') await db.query('UPDATE guilds SET crest_id=NULL, logo=NULL WHERE id=$1 AND crest_id=$2', [owner.guildId, cos.id]);
+  if (cos.kind === 'crest') await db.query(`UPDATE guilds g SET crest_id=NULL, logo=NULL WHERE g.crest_id=$1 AND (g.id=$2 OR g.id IN (SELECT guild_id FROM characters WHERE account_id=$3))
+    AND NOT EXISTS (SELECT 1 FROM guild_crests x WHERE x.guild_id=g.id AND x.cosmetic_id=$1)`, [cos.id, owner.guildId ?? null, owner.accountId ?? null]);
   if (cos.kind === 'avatar') await db.query('UPDATE characters SET avatar_id=NULL, portrait=NULL WHERE account_id=$1 AND avatar_id=$2', [owner.accountId, cos.id]);
   if (cos.kind === 'look') await db.query('UPDATE characters SET look=NULL WHERE account_id=$1 AND look=$2', [owner.accountId, cos.model]);
+}
+/** Places payées d'un personnage supprimé (gardées par le compte, migration 9O), données à un autre de ses personnages. */
+export async function claimStorage(db: any, ch: any, kind: StorageKind) {
+  const { rows: [a] } = await db.query('SELECT kept_storage->$2 k FROM accounts WHERE id=$1 FOR UPDATE', [ch.account_id, kind]), n = Number(a?.k?.slots ?? 0), buys = Number(a?.k?.buys ?? 0);
+  if (!n && !buys) fail(409, `${STORAGE_LABEL[kind]} : aucune place à récupérer`);
+  await db.query(`UPDATE characters SET ${kind}_paid_slots=${kind}_paid_slots+$2, ${kind}_paid_buys=${kind}_paid_buys+$3 WHERE id=$1`, [ch.id, n, buys]);
+  await db.query('UPDATE accounts SET kept_storage=kept_storage - $2::text WHERE id=$1', [ch.account_id, kind]); return { ok: true, slots: n };
 }
 /** Paiement confirmé (webhook) : idempotent (seul le passage pending/expired → paid accorde). Renvoie la ligne accordée ou null. */
 export async function grantPayment(db: any, id: number) {
   const { rows: [p] } = await db.query("UPDATE payments SET status='paid', paid_at=now() WHERE id=$1 AND status IN ('pending','expired','failed') RETURNING *", [id]);
   if (!p) return null;
   if (p.kind === 'slot') await db.query('UPDATE accounts SET extra_slots=GREATEST(extra_slots,$2) WHERE id=$1', [p.account_id, p.slot]);
-  if (p.kind === 'storage' && p.character_id && (STORAGE as readonly string[]).includes(p.storage_kind))   // places payées : s'ajoutent, hors limites de la capitale
-    await db.query(`UPDATE characters SET ${p.storage_kind}_paid_slots=${p.storage_kind}_paid_slots+$2, ${p.storage_kind}_paid_buys=${p.storage_kind}_paid_buys+1 WHERE id=$1`, [p.character_id, p.slot]);
+  if (p.kind === 'storage' && (STORAGE as readonly string[]).includes(p.storage_kind)) {   // places payées : s'ajoutent, hors limites de la capitale ; personnage supprimé entre-temps → gardées par le compte
+    if (!p.character_id) await db.query('SELECT keep_storage($1,$2,$3,1)', [p.account_id, p.storage_kind, p.slot]);
+    else await db.query(`UPDATE characters SET ${p.storage_kind}_paid_slots=${p.storage_kind}_paid_slots+$2, ${p.storage_kind}_paid_buys=${p.storage_kind}_paid_buys+1 WHERE id=$1`, [p.character_id, p.slot]);
+  }
   if (p.kind === 'cosmetic' && p.cosmetic_id) {
     const cos = (await db.query('SELECT * FROM cosmetics WHERE id=$1', [p.cosmetic_id])).rows[0];
     if (cos?.kind === 'crest' && p.guild_id) await db.query('INSERT INTO guild_crests(guild_id,cosmetic_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [p.guild_id, cos.id]);
-    else if (cos && p.account_id) await db.query('INSERT INTO cosmetic_owned(account_id,cosmetic_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [p.account_id, cos.id]);
+    if (cos && p.account_id) await   // un blason aussi : il reste à l'acheteur si la guilde disparaît
+       db.query('INSERT INTO cosmetic_owned(account_id,cosmetic_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [p.account_id, cos.id]);
     if (cos) await applyCosmetic(db, cos.kind, cos, { characterId: p.character_id, guildId: p.guild_id });   // appliqué d'office à l'achat
   }
   return p;

@@ -23,7 +23,7 @@ def(shopAdminRoutes, 'get', '/admin/shop', null, async c => {
     settings: (await pool.query('SELECT max_characters, currency FROM pay_settings WHERE id=1')).rows[0],
     tiers: (await pool.query('SELECT slot, price_cents FROM char_slot_prices ORDER BY slot')).rows,
     storage: (await pool.query(`SELECT o.*, (SELECT count(*)::int FROM payments p WHERE p.kind='storage' AND p.storage_kind=o.kind AND p.status='paid') sold FROM storage_offers o ORDER BY array_position(ARRAY['bag','chest','guild_chest'], o.kind)`)).rows,
-    cosmetics: (await pool.query(`SELECT c.id, c.kind, c.race, c.name, ${imageUrl()} image, c.animated, c.model, c.price_cents, c.active, c.sort_order, c.specialization_id, (SELECT count(*)::int FROM cosmetic_owned o WHERE o.cosmetic_id=c.id) + (SELECT count(*)::int FROM guild_crests g WHERE g.cosmetic_id=c.id) sold
+    cosmetics: (await pool.query(`SELECT c.id, c.kind, c.race, c.name, ${imageUrl()} image, c.animated, c.model, c.price_cents, c.active, c.sort_order, c.specialization_id, (SELECT count(*)::int FROM cosmetic_owned o WHERE o.cosmetic_id=c.id) + (SELECT count(*)::int FROM guild_crests g WHERE g.cosmetic_id=c.id AND g.gift) sold
       FROM cosmetics c ORDER BY kind, price_cents, race NULLS FIRST, sort_order, id`)).rows };
 });
 def(shopAdminRoutes, 'post', '/admin/shop/cosmetics', Cos, async (c, b) => {
@@ -39,8 +39,10 @@ def(shopAdminRoutes, 'put', '/admin/shop/cosmetics/{id}', Cos.omit({ kind: true 
     [old.id, n.race, n.name, old.kind === 'look' ? null : n.image, old.kind === 'look' ? n.model : null, n.price_cents, n.active, n.sort_order, n.specialization_id]);
   await audit(c, 'shop.cosmetic.update', 'cosmetic', old.id, null, { ...b, image: b.image ? '(image)' : undefined }); return r;
 });
-/** Supprimer : les acquéreurs perdent l'article (avatar / blason déjà appliqués restent affichés). Préférer « inactif » pour le retirer de la vente. */
+/** Supprimer : refusé si des joueurs possèdent l'article (un achat reste acquis) ; « En vente » décoché le retire de la boutique et le leur laisse. */
 def(shopAdminRoutes, 'delete', '/admin/shop/cosmetics/{id}', null, async c => {
+  const { rows: [{ n }] } = await pool.query('SELECT (SELECT count(*) FROM cosmetic_owned WHERE cosmetic_id=$1)::int + (SELECT count(*) FROM guild_crests WHERE cosmetic_id=$1)::int n', [P(c, 'id')]);
+  if (n) fail(409, 'Des joueurs possèdent cet article : décochez « En vente » pour le retirer de la boutique, ils le garderont');
   const r = await pool.query('DELETE FROM cosmetics WHERE id=$1', [P(c, 'id')]); if (!r.rowCount) fail(404, 'Article inconnu');
   await audit(c, 'shop.cosmetic.delete', 'cosmetic', P(c, 'id'), null, null); return { ok: true };
 });

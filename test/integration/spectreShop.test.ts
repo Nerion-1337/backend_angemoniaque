@@ -21,13 +21,17 @@ describe.skipIf(!process.env.DATABASE_URL)('Boutique : avatars du Spectre', () =
     }
   });
   test('lot 5 (migration 9N) : 20 avatars et 3 animés par race, 34 blasons et 12 animés, 15 apparences par race ; images 256×256', async () => {
-    const { rows } = await pool.query("SELECT kind, race, image, animated, price_cents FROM cosmetics WHERE sort_order BETWEEN 100 AND 400 AND (kind='look' OR image_v IS NOT NULL)"), n = (f: (r: any) => boolean) => rows.filter(f).length;
+    const { rows } = await pool.query("SELECT kind, race, image, animated, price_cents FROM cosmetics WHERE sort_order BETWEEN 100 AND 400 AND name NOT IN ('L’Ange de la Mort','Le Décharné') AND (kind='look' OR image_v IS NOT NULL)"), n = (f: (r: any) => boolean) => rows.filter(f).length;
     for (const k of ['human', 'angel', 'demon', 'nephilim', 'spectre']) expect([n(r => r.kind === 'avatar' && r.race === k && !r.animated), n(r => r.kind === 'avatar' && r.race === k && r.animated), n(r => r.kind === 'look' && r.race === k)], k).toEqual([20, 3, 15]);
     expect([n(r => r.kind === 'crest' && !r.animated), n(r => r.kind === 'crest' && r.animated)]).toEqual([34, 12]);
     for (const r of rows.filter((r: any) => r.image)) {
       expect(r.price_cents).toBeGreaterThan(0); expect(r.image.length).toBeLessThanOrEqual(400_000); const b = Buffer.from(r.image.split(',')[1], 'base64'), x = b.toString('latin1', 12, 16) === 'VP8X';
       expect(x ? b.readUIntLE(24, 3) + 1 : b.readUIntLE(26, 2) & 0x3fff).toBe(256); if (r.animated) { expect(b.toString('latin1').split('ANMF')).toHaveLength(17); expect(b.readUInt32LE(4) + 8).toBe(b.length); }
     }
+  });
+  test('migration 9O : L’Ange de la Mort réservé au rang La Mort, Le Décharné animé et ouvert à tous les Spectres', async () => {
+    const { rows } = await pool.query("SELECT c.name, c.kind, c.race, c.animated, s.look rang FROM cosmetics c LEFT JOIN specializations s ON s.id=c.specialization_id WHERE c.name IN ('L’Ange de la Mort','Le Décharné') ORDER BY c.kind");
+    expect(rows).toEqual([{ name: 'Le Décharné', kind: 'avatar', race: 'spectre', animated: true, rang: null }, { name: 'L’Ange de la Mort', kind: 'look', race: 'spectre', animated: false, rang: 'spectre_death' }]);
   });
   test('proposés à un Spectre, pas à un Homme', async () => {
     const reg = async (e: string) => (await call('/auth/register', { email: e, password: 'Lune-Brisee-2026!' })).j.token;

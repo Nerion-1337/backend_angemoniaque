@@ -38,6 +38,8 @@ places gratuites ; coffre de guilde perdu quand la guilde perd sa dernière capi
 - Capitale de guilde détruite (`applyDamage` → `onCapitalDestroyed`) : si la guilde n'a plus AUCUNE capitale debout (non détruite, posée sur la carte), chaque membre ACTUEL perd le contenu de son coffre de guilde (objets, ressources, or) et ses places achetées en or (`guild_chest_size` remis à `chestStart` de la capitale) ; ses places payées restent et valent pour la prochaine capitale de la guilde. Une autre capitale debout = rien de perdu. Le coffre de race n'est jamais touché. Journal de chaque membre.
 - Invitations : `GET /guilds/{characterId}` renvoie `invites` (droit `send_invites`) : invitations sans réponse, dont l'invité n'est pas entré entre-temps dans une guilde, avec l'auteur. Un refus supprime l'invitation (disparaît de la liste).
 
+- Personnage supprimé (migration 9O) : ses places payées reviennent au compte, voir `shop-payments`.
+
 ## Gotchas
 - `chestCols(kind).paid` sert dans du SQL composé : ne jamais y passer une valeur venue du client (seulement `'race' | 'guild'`). Même règle pour `storage_kind` dans `grantPayment` (vérifié contre `STORAGE`).
 - `payments_kind_check` est recréée par la migration 97 (`cosmetic`, `slot`, `storage`).

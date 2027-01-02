@@ -32,7 +32,8 @@ describe.skipIf(!process.env.DATABASE_URL)('XP des invocations', () => {
   });
   test('coup à mains nues de l\'invocation contrôlée : XP pour elle, pas pour le personnage ; XP par heure', async () => {
     const m = await summon(); const { rows: [p] } = await pool.query('SELECT coord_x x, coord_y y FROM positions WHERE summon_id=$1', [m.id]);
-    await pool.query('UPDATE positions SET map_id=3, coord_x=$2, coord_y=$3 WHERE character_id=$1', [T.b, p.x + (p.x > T.at.x ? 1 : -1), p.y]);
+    const free = (await pool.query('SELECT v.x, v.y FROM (VALUES ($1::int+1,$2::int),($1-1,$2),($1,$2+1),($1,$2-1)) v(x,y) WHERE NOT EXISTS (SELECT 1 FROM positions q WHERE q.map_id=3 AND q.coord_x=v.x AND q.coord_y=v.y) LIMIT 1', [p.x, p.y])).rows[0];   // le héros n'est pas forcément sur T.at
+    await pool.query('UPDATE positions SET map_id=3, coord_x=$2, coord_y=$3 WHERE character_id=$1', [T.b, free.x, free.y]);
     expect((await call('/summons/control', { characterId: T.c, summonId: m.id }, T.tk)).status).toBe(200);
     const cxp = (await pool.query('SELECT xp FROM characters WHERE id=$1', [T.c])).rows[0].xp;
     const r = await call('/combat/attack', { characterId: T.c, targetCharacterId: T.b }, T.tk); expect(r.status, JSON.stringify(r.j)).toBe(200);

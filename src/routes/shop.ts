@@ -1,6 +1,6 @@
 import { def, router, z, P } from '../lib/route.js'; import { pool, tx, ownChar, fail } from '../lib/db.js';
 import { stripeCfg, stripeReady, createCheckout, verifyWebhook } from '../lib/stripe.js'; import { baseUrl } from './google.js';
-import { KINDS, cosmetic, usable, applyCosmetic, raceOk, rankOk, slotState, grantPayment, storageState, STORAGE, imageUrl } from '../game/shop.js'; import { member } from './guilds.js'; import { DATA_URL } from '../game/avatars.js';
+import { KINDS, cosmetic, usable, applyCosmetic, raceOk, rankOk, slotState, grantPayment, storageState, STORAGE, imageUrl, claimStorage } from '../game/shop.js'; import { member } from './guilds.js'; import { DATA_URL } from '../game/avatars.js';
 /**
  * Boutique (migration 71) : avatars, blasons de guilde, apparences 3D, places de personnage.
  * Paiement : Stripe Checkout ; l'achat n'est accordé que par `POST /pay/webhook` (signature Stripe vérifiée, montant et devise contrôlés).
@@ -15,16 +15,14 @@ async function target(db: any, c: any, characterId: number, kind: string) {
 }
 def(shop, 'get', '/shop/cosmetics', null, async c => {
   const q = c.req.query(), kind = Kind.parse(q.kind), ch = await ownChar(pool, c, Number(q.characterId));
-  const { rows } = await pool.query(`SELECT c.id,c.kind,c.race,c.name,${imageUrl()} image,c.model,COALESCE(c.animated,false) animated,c.price_cents,s.name rank_name FROM cosmetics c LEFT JOIN specializations s ON s.id=c.specialization_id
-    WHERE c.kind=$1 AND c.active AND (c.race IS NULL OR c.race=$2) AND (c.specialization_id IS NULL OR c.specialization_id=$3 OR (c.price_cents>0 AND EXISTS (SELECT 1 FROM cosmetic_owned o WHERE o.cosmetic_id=c.id AND o.account_id=$4)))
-    ORDER BY c.price_cents, c.sort_order, c.id`, [kind, ch.race, ch.specialization_id, c.get('acc').sub]);
-  const owned = new Set((kind === 'crest'
-    ? await pool.query('SELECT cosmetic_id FROM guild_crests WHERE guild_id=$1', [ch.guild_id ?? 0])
-    : await pool.query('SELECT cosmetic_id FROM cosmetic_owned WHERE account_id=$1', [c.get('acc').sub])).rows.map((r: any) => r.cosmetic_id));
+  const { rows } = await pool.query(`SELECT c.id,c.kind,c.race,c.name,${imageUrl()} image,c.model,COALESCE(c.animated,false) animated,c.price_cents,o.own,s.name rank_name FROM cosmetics c LEFT JOIN specializations s ON s.id=c.specialization_id
+    CROSS JOIN LATERAL (SELECT EXISTS (SELECT 1 FROM cosmetic_owned x WHERE x.cosmetic_id=c.id AND x.account_id=$4) OR (c.kind='crest' AND EXISTS (SELECT 1 FROM guild_crests x WHERE x.cosmetic_id=c.id AND x.guild_id=$5)) own) o
+    WHERE c.kind=$1 AND (c.active OR o.own) AND (c.race IS NULL OR c.race=$2) AND (c.specialization_id IS NULL OR c.specialization_id=$3 OR (c.price_cents>0 AND o.own))
+    ORDER BY c.price_cents, c.sort_order, c.id`, [kind, ch.race, ch.specialization_id, c.get('acc').sub, ch.guild_id ?? 0]);   // retiré de la vente : reste proposé à qui l'a acquis
   const current = kind === 'avatar' ? ch.avatar_id : kind === 'look' ? ch.look : (await pool.query('SELECT crest_id FROM guilds WHERE id=$1', [ch.guild_id ?? 0])).rows[0]?.crest_id ?? null;
   const { rows: [s] } = await pool.query('SELECT currency FROM pay_settings WHERE id=1');
   return { currency: s?.currency ?? 'eur', payable: stripeReady(), current,
-    items: rows.map((r: any) => ({ ...r, owned: r.price_cents === 0 || owned.has(r.id), current: kind === 'look' ? r.model === current : r.id === current })) };
+    items: rows.map(({ own, ...r }: any) => ({ ...r, owned: r.price_cents === 0 || own, current: kind === 'look' ? r.model === current : r.id === current })) };
 });
 /** Image d'un article (public : une balise <img> n'envoie pas de jeton) ; adresse versionnée, gardée un an par le navigateur. */
 shop.get('/shop/image/:id{[0-9]+}', async c => {
@@ -36,15 +34,19 @@ def(shop, 'post', '/shop/use', z.object({ characterId: z.number(), kind: Kind, c
   const t = await target(db, c, b.characterId, b.kind);
   if (b.cosmeticId == null) { await applyCosmetic(db, b.kind, null, { characterId: t.ch.id, guildId: t.guildId }); return { ok: true }; }
   const cos = await cosmetic(db, b.cosmeticId);
-  if (cos.kind !== b.kind || !cos.active || !raceOk(cos, t.ch.race)) fail(400, 'Article indisponible pour ce personnage');
+  if (cos.kind !== b.kind || !raceOk(cos, t.ch.race)) fail(400, 'Article indisponible pour ce personnage');
   if (cos.price_cents === 0 && !rankOk(cos, t.ch)) fail(403, 'Article réservé à un autre rang');
-  if (!(await usable(db, cos, c.get('acc').sub, t.guildId))) fail(402, `${cos.name} n'est pas encore acquis`);
+  const mine = await usable(db, cos, c.get('acc').sub, t.guildId); if (!cos.active && (!mine || !cos.price_cents)) fail(400, 'Article indisponible pour ce personnage');
+  if (!mine) fail(402, `${cos.name} n'est pas encore acquis`);
   await applyCosmetic(db, b.kind, cos, { characterId: t.ch.id, guildId: t.guildId }); return { ok: true };
 }));
 def(shop, 'get', '/shop/slots', null, async c => slotState(pool, c.get('acc').sub));
 /** Places payantes du sac et des coffres de ce personnage (migration 97). */
 def(shop, 'get', '/shop/storage/{characterId}', null, c => tx(async db => { const ch = await ownChar(db, c, P(c, 'characterId'));
-  const { rows: [s] } = await db.query('SELECT currency FROM pay_settings WHERE id=1'); return { currency: s?.currency ?? 'eur', payable: stripeReady(), offers: await storageState(db, ch.id) }; }));
+  const { rows: [s] } = await db.query('SELECT currency FROM pay_settings WHERE id=1'); const { rows: [a] } = await db.query('SELECT kept_storage FROM accounts WHERE id=$1', [ch.account_id]);
+  return { currency: s?.currency ?? 'eur', payable: stripeReady(), kept: a.kept_storage, offers: await storageState(db, ch.id) }; }));
+/** Récupérer sur ce personnage les places payées d'un personnage supprimé. */
+def(shop, 'post', '/shop/storage/claim', z.object({ characterId: z.number(), kind: z.enum(STORAGE) }), (c, b) => tx(async db => claimStorage(db, await ownChar(db, c, b.characterId), b.kind)));
 def(shop, 'get', '/shop/payments', null, async c => (await pool.query('SELECT id,kind,label,amount_cents,currency,status,created_at,paid_at FROM payments WHERE account_id=$1 ORDER BY id DESC LIMIT 20', [c.get('acc').sub])).rows);
 /** Achat : cosmétique (`cosmeticId` + `characterId`), place de personnage (`slot: true`) ou places de sac / coffre (`storage` + `characterId`). Gratuit → appliqué ; sinon URL Stripe Checkout. */
 def(shop, 'post', '/shop/checkout', z.object({ characterId: z.number().optional(), cosmeticId: z.number().optional(), slot: z.boolean().optional(), storage: z.enum(STORAGE).optional() }), (c, b) => tx(async db => {
