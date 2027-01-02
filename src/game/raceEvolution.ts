@@ -1,5 +1,5 @@
 import { dropReserved } from './raceAccess.js';
-import { fail, log } from '../lib/db.js'; import { Activation, Group, groupMissing, activate } from './activation.js'; import { applySpec } from './divine.js'; import { spawnZone, freeCell } from './spawn.js'; import { expireBuffs } from './faithPact.js';
+import { fail, log } from '../lib/db.js'; import { Activation, Group, groupMissing, activate } from './activation.js'; import { applySpec } from './divine.js'; import { assertRoom, isFull } from './rankPlace.js'; import { spawnZone, freeCell } from './spawn.js'; import { expireBuffs } from './faithPact.js';
 /**
  * Races (migration 54) : `selectable` = proposée à la création ; `access` = combinaisons au choix (moteur des conditions
  * d'activation : race actuelle, sort, ressources, XP totale, rang, objets, or, objets divins) pour qu'un personnage ÉVOLUE vers
@@ -8,6 +8,7 @@ import { fail, log } from '../lib/db.js'; import { Activation, Group, groupMissi
 export const accessGroups = (r: any) => { const a = Activation.safeParse(r?.access ?? {}); return a.success ? a.data.groups : []; };
 /** Options ouvertes à ce personnage : celles dont la condition « race actuelle » est vide ou contient sa race. */
 const forRace = (groups: any[], race: string) => groups.filter(g => !(g.races ?? []).length || g.races.includes(race));
+const firstRank = async (db: any, race: string) => (await db.query('SELECT * FROM specializations WHERE race=$1 ORDER BY current_rank, id LIMIT 1', [race])).rows[0];
 /** Races vers lesquelles ce personnage peut se transformer : seulement les options qui visent sa race, avec ce qui manque ; aucune → race absente. */
 export async function evolutions(db: any, ch: any) {
   const { rows } = await db.query('SELECT * FROM races WHERE active AND key<>$1 AND EXISTS (SELECT 1 FROM specializations s WHERE s.race=races.key) ORDER BY id', [ch.race]);
@@ -15,7 +16,8 @@ export async function evolutions(db: any, ch: any) {
   for (const r of rows) {
     const groups = forRace(accessGroups(r), ch.race); if (!groups.length) continue;
     const options = []; for (const g of groups) options.push({ missing: await groupMissing(db, ch, Group.parse(g)), consume: !!g.consume });
-    out.push({ key: r.key, name: r.name, color: r.color, options, ok: options.some(o => !o.missing.length) });
+    const s = await firstRank(db, r.key), full = await isFull(db, s, ch.race);   // rang de départ complet : fermé, même conditions remplies
+    out.push({ key: r.key, name: r.name, color: r.color, options, rank: s.name, full, ok: !full && options.some(o => !o.missing.length) });
   }
   return out;
 }
@@ -31,9 +33,9 @@ export async function evolve(db: any, ch: any, race: string) {
   const { rows: [r] } = await db.query('SELECT * FROM races WHERE key=$1 AND active', [race]);
   if (!r || r.key === ch.race) fail(400, 'Race inconnue');
   const groups = forRace(accessGroups(r), ch.race); if (!groups.length) fail(403, `On ne devient pas ${r.name} par transformation depuis votre race`);
+  const s = await firstRank(db, race); if (!s) fail(409, 'Cette race n’a pas encore de rang');
   await activate(db, ch, { activation: { groups } }, { err: `Conditions non remplies pour devenir ${r.name}` });
-  const { rows: [s] } = await db.query('SELECT id FROM specializations WHERE race=$1 ORDER BY current_rank LIMIT 1', [race]);
-  if (!s) fail(409, 'Cette race n’a pas encore de rang');
+  await assertRoom(db, s, ch.race);   // 409 : tout est annulé avec la transaction, rien n'est consommé
   // avatar et apparence choisis (articles de l'ancienne race) remis à zéro : ceux par défaut de la nouvelle race s'appliquent (2026-12-10)
   await db.query('UPDATE characters SET race=$2, avatar_id=NULL, portrait=NULL, look=NULL WHERE id=$1', [ch.id, race]);
   await applySpec(db, ch.id, s.id);

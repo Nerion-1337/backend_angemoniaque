@@ -2,7 +2,7 @@
 title: Passage de rang par conditions (voies définitive et temporaire, objets, ressources, énergie)
 slug: rank-up
 status: done
-updated: 2026-12-28
+updated: 2027-01-02
 files:
   - src/game/rankUp.ts
   - src/game/rankPlace.ts
@@ -24,7 +24,7 @@ deux voies indépendantes (définitive, temporaire), proposables en même temps 
 - Les conditions d'un rang (`specializations.requirements`) décrivent le passage VERS ce rang dans la même race : `{ permanent, temporary }`, chaque voie `null` ou ses conditions ; `{}` ou deux `null` = pas de passage par conditions (409).
 - Le joueur choisit la voie (`POST /characters/{id}/rank-up` corps `{ mode }`, défaut `permanent`, corps facultatif) ; voie absente → 409 ; `GET` renvoie `missing` par voie.
 - Chaque voie a ses propres objets, ressources, énergie et règle de consommation ; XP prérequis et quota sont communs.
-- Conditions : objets dans le SAC (ni équipés ni au coffre), ressources (id du catalogue), énergie, `prereq_xp` du rang, quota `max_population_percent` ; ce qui manque est listé (409).
+- Conditions : objets dans le SAC (ni équipés ni au coffre), ressources (id du catalogue), énergie, `prereq_xp` du rang, places (voir plus bas) ; ce qui manque est listé (409).
 - `consume` vrai : objets (lignes empilées décrémentées) et ressources retirés ; faux : seulement exigés. L'énergie est toujours dépensée.
 - Changement de rang (`divine.ts:applySpec`, montée comme descente) : chaque caractéristique de palier (`SPEC_STATS` : PV max, régénération, vue, force, agilité, énergie, énergie divine) reçoit l'ÉCART entre la base du nouveau rang et celle de l'ancien ; les points achetés sont conservés ; jamais sous 0. Les réserves (PV, énergie, énergie divine ACTUELS) reçoivent le même écart que leur maximum (Soldat 180/210 → Duc 330/360 → retour 180/210), puis bornées : PV entre 1 et le max, énergies entre 0 et le max. Sans rang d'origine : relevé au niveau du rang.
 - Temporaire : rang précédent mémorisé (`characters.temp_rank.stats.specialization_id`) ; au tick qui suit l'échéance, retour à ce rang par `applySpec` (même règle qu'une descente : les points achetés pendant le rang temporaire restent).
@@ -37,7 +37,9 @@ deux voies indépendantes (définitive, temporaire), proposables en même temps 
 - Les pièces divines détenues (`divine_items.item_id`) comptent comme l'objet correspondant ; consommées, elles sont rendues (sans détenteur).
 - Un objet ou un sort exigé par un passage ne se supprime pas (409, `assertNotInRanks`).
 - Toutes les conditions renseignées d'une voie sont exigées ensemble.
-- Capacité d'un rang (`rankPlace.ts:rankCap`, migration 9E) : `max_population_count` (quantité fixe) s'il est renseigné, sinon `max_population_percent` de TOUS les personnages, arrondi au supérieur.
+- Capacité d'un rang (`rankPlace.ts:rankCap`, migration 9E) : `max_population_count` (quantité fixe) s'il est renseigné, sinon `max_population_percent` de TOUS les personnages, ou des seules races de `max_population_races` (clés, migration 9R ; une ou plusieurs), arrondi au supérieur.
+- Rang de DÉPART d'une race complet (`assertRoom`) : personne ne la rejoint, ni par transformation (409, rien de consommé ; `evolutions` renvoie `full`) ni à la création (409 ; admin exempté) ; aucun détrônement à l'entrée. L'arrivant compte dans la population de référence s'il y entre.
+- `GET /admin/content/races` : `places` et `places_used` par rang. Une race servant de base à une capacité ne se supprime pas (409).
 - Rang complet : place prise au détenteur présent au Monde des Morts depuis le plus longtemps (`positions.map_since`) ; aucun → 409. Règle générale `rank_dethrone` (vraie par défaut). Vaut pour les deux voies et pour `/divine/rank-up`.
 - Le détrôné : si le passage exige le rang précédent, il prend le rang laissé par l'arrivant ; sinon premier rang inférieur avec une place libre, au pire le minimum (même plein). Détenteur temporaire : il retrouve son vrai rang.
 - `GET` : `place` par option (`free`, `dethrone`, `full`). Verrou `rank_places` : deux passages simultanés ne prennent pas la même place.

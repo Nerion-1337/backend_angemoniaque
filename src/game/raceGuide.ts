@@ -16,10 +16,10 @@ export function pathText(c: any, names: Names, xp: number | null, previous: stri
   return { cost, need, hours: c.durationH ?? null };
 }
 /** Données d'un rang, sans ce qui est masqué. */
-function rankOut(s: any, r: any, prev: any, first: boolean, names: Names) {
+function rankOut(s: any, r: any, prev: any, first: boolean, names: Names, raceName: (k: string) => string | null) {
   const hide = new Set<string>([...r.guide_hide, ...s.guide_hide]), hid = (k: string) => hide.has(k), out: any = { id: s.id, name: s.name, rank: s.current_rank, look: s.look ?? r.look, first, hidden: first ? RANK_HIDE.filter(k => hid(k) && k !== 'req') : RANK_HIDE.filter(hid) };
   if (!hid('stats')) out.stats = Object.fromEntries(GUIDE_STATS.map(k => [k, s[k] == null ? null : Number(s[k])]));
-  if (!hid('cap')) out.cap = s.max_population_count != null ? { count: s.max_population_count } : { percent: Number(s.max_population_percent) };
+  if (!hid('cap')) out.cap = s.max_population_count != null ? { count: s.max_population_count } : { percent: Number(s.max_population_percent), ...(s.max_population_races ? { races: s.max_population_races.map(raceName) } : {}) };
   if (hid('req') || first) return out;
   const q = hasReq(s.requirements) ? Requirements.parse(s.requirements) : null, prevName = prev && !prev.guide_hide.includes('rank') ? prev.name : null;
   out.paths = MODES.filter(m => q?.[m]).map(m => ({ mode: m, ...pathText(q![m], names, s.prereq_xp, prevName) }));
@@ -28,6 +28,7 @@ function rankOut(s: any, r: any, prev: any, first: boolean, names: Names) {
 export async function raceGuide(db: any) {
   const { rows: races } = await db.query('SELECT * FROM races WHERE active ORDER BY selectable DESC, id'), { rows: specs } = await db.query('SELECT * FROM specializations ORDER BY current_rank, id');
   const named = async (t: 'items' | 'spells') => Object.fromEntries((await db.query(`SELECT id, name FROM ${t}`)).rows.map((x: any) => [x.id, x.name])), names = { items: await named('items'), spells: await named('spells') };
+  const raceName = (k: string) => { const r = races.find((x: any) => x.key === k); return !r || r.guide_hide.includes('race') ? null : r.name; };   // une race masquée n'est pas nommée
   const nobody = { id: -1, resources: {}, gold: 0, specialization_id: null, race: null, xp_total: 0 }, out = [];
   for (const r of races) {
     const all = specs.filter((s: any) => s.race === r.key), hid = (k: string) => r.guide_hide.includes(k); if (!all.length || hid('race')) continue;
@@ -37,7 +38,7 @@ export async function raceGuide(db: any) {
       o.selectable = r.selectable; o.perAccount = r.max_per_account; o.total = r.max_total; o.access = [];
       for (const g of accessGroups(r)) o.access.push({ need: await groupMissing(db, nobody, Group.parse(g)), consume: !!g.consume });   // ce qui manquerait à un personnage démuni ; le lieu exact d'une mort n'y figure pas
     }
-    o.ranks = all.map((s: any, i: number) => ({ s, prev: all.filter((p: any) => p.current_rank < s.current_rank).at(-1), first: i === 0 })).filter((x: any) => !x.s.guide_hide.includes('rank')).map((x: any) => rankOut(x.s, r, x.prev, x.first, names));
+    o.ranks = all.map((s: any, i: number) => ({ s, prev: all.filter((p: any) => p.current_rank < s.current_rank).at(-1), first: i === 0 })).filter((x: any) => !x.s.guide_hide.includes('rank')).map((x: any) => rankOut(x.s, r, x.prev, x.first, names, raceName));
     out.push(o);
   }
   return { races: out, dethrone: await dethroneOn() };

@@ -1,6 +1,6 @@
 import { OpenAPIHono } from '@hono/zod-openapi'; import { def, router, z, P } from '../lib/route.js'; import { pool, tx, ownChar, posOf, fail } from '../lib/db.js'; import { summonStats } from '../game/summonGear.js'; import { attackCost } from './combat.js';
 import { statUpgradeCost, upgradeTier, multisOf, UPGRADABLE } from '../game/rules.js'; import { applySpec } from '../game/divine.js'; import { spawn } from '../game/spawn.js'; import { Kit, startRank, grantKit } from '../game/startKit.js'; import { rankOptions, rankUp, MODES } from '../game/rankUp.js'; import { activeMount, actor } from '../game/movement.js'; import { gearStats, maxSummons, statBreakdown } from '../game/stats.js'; import { weaponReach, attackRange } from '../game/reach.js'; import { chestLimits } from './market.js'; import { canUseDivineEnergy } from '../game/rules.js';
-import { imageUrl } from '../game/shop.js'; import { dbRole } from '../middleware/auth.js'; import { cfgAll } from '../game/content.js'; import { evolutions, evolve, deleteCharacter } from '../game/raceEvolution.js'; import { gainXp, rankCombat } from '../game/xp.js'; import { log } from '../lib/db.js'; import { slotLimit, slotState } from '../game/shop.js';
+import { assertRoom, isFull } from '../game/rankPlace.js'; import { imageUrl } from '../game/shop.js'; import { dbRole } from '../middleware/auth.js'; import { cfgAll } from '../game/content.js'; import { evolutions, evolve, deleteCharacter } from '../game/raceEvolution.js'; import { gainXp, rankCombat } from '../game/xp.js'; import { log } from '../lib/db.js'; import { slotLimit, slotState } from '../game/shop.js';
 export const characters = router();
 /**
  * Règles de création (vérifiées côté serveur) : race existante, active et dotée d'un premier rang ;
@@ -25,16 +25,18 @@ def(characters, 'get', '/characters/races', null, async c => {
   const acc = c.get('acc'), admin = (await dbRole(c)) === 'admin';
   const { rows: mine } = await pool.query('SELECT race FROM characters WHERE account_id=$1', [acc.sub]);
   const locked = admin ? null : mine[0]?.race ?? null, st = await slotState(pool, acc.sub);
-  const { rows } = await pool.query(`SELECT r.key, r.name, r.color, r.max_per_account, r.max_total, r.selectable,
+  const { rows } = await pool.query(`SELECT r.key, r.name, r.color, r.max_per_account, r.max_total, r.selectable, r.start_kit,
       (SELECT count(*)::int FROM characters ch WHERE ch.race=r.key) population,
       EXISTS (SELECT 1 FROM specializations s WHERE s.race=r.key) has_rank
     FROM races r WHERE r.active AND (r.selectable OR $1) ORDER BY r.id`, [admin]);   // race réservée à l'évolution : invisible à la création (sauf admin)
+  const closed = new Set<string>();   // rang de départ complet
+  if (!admin) for (const r of rows) if (r.has_rank && await isFull(pool, await startRank(pool, r.key, Kit.safeParse(r.start_kit ?? {}).data ?? {}), null)) closed.add(r.key);
   return { admin, locked, count: mine.length, races: rows.map((r: any) => {
     const reason = !r.has_rank ? 'Pas encore de rang' : admin ? null
       : r.selectable === false ? 'Accessible par transformation seulement'
       : locked && locked !== r.key ? 'Une seule race par compte'
       : slotLimit(r.max_per_account, st.extra, st.cap) != null && mine.length >= slotLimit(r.max_per_account, st.extra, st.cap)! ? `${slotLimit(r.max_per_account, st.extra, st.cap)} personnage(s) maximum`
-      : r.max_total != null && r.population >= r.max_total ? 'Population maximale atteinte' : null;
+      : r.max_total != null && r.population >= r.max_total ? 'Population maximale atteinte' : closed.has(r.key) ? 'Rang de départ complet' : null;
     return { key: r.key, name: r.name, color: r.color, max: admin ? null : slotLimit(r.max_per_account, st.extra, st.cap), allowed: !reason, reason };
   }), slots: admin ? null : st };
 });
@@ -43,7 +45,7 @@ def(characters, 'post', '/characters', z.object({ pseudo: z.string().min(3, '3 c
   const race = await checkCreation(db, { ...c.get('acc'), dbRole: await dbRole(c) }, b.race);
   // Équipement de départ de la race (races.start_kit, réglé en admin) : rang, or, XP, ressources, objets, sorts, montures.
   const kit = Kit.safeParse(race.start_kit ?? {}).success ? Kit.parse(race.start_kit ?? {}) : {};
-  const s = await startRank(db, b.race, kit);
+  const s = await startRank(db, b.race, kit); if ((await dbRole(c)) !== 'admin') await assertRoom(db, s, null);   // rang de départ complet : 409 (admin exempté, comme des autres limites)
   const { rows: [ch] } = await db.query(`INSERT INTO characters(account_id,pseudo,race,specialization_id,hp_current,hp_max,recovery,energy_current,energy_max,divine_energy_current,divine_energy_max,strength,agility,see,gold,xp)
     VALUES ($1,$2,$3,$4,$5,$5,$6,$7,$7,$8,$8,$9,$10,$11,$12,$13) RETURNING id`, [c.get('acc').sub, b.pseudo, b.race, s.id, s.hp_max, s.recovery, s.energy_max, s.divine_energy_max, s.strength, s.agility, s.see, kit.gold ?? 0, kit.xp ?? 0]);
   await db.query('UPDATE characters SET chest_size=$2 WHERE id=$1', [ch.id, (await chestLimits(db, b.race)).start]);   // coffre de départ réglé sur la capitale

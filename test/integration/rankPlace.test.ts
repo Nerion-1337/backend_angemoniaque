@@ -58,6 +58,31 @@ describe.skipIf(!process.env.DATABASE_URL)('Places des rangs', () => {
     await cap(3, { max_population_count: 1 }); await set({ a: 2, b: 2, c: 1 }); for (const n of ['a', 'b']) await go(n, 1);
     expect((await Promise.all([up('a', 3), up('b', 3)])).map(r => r.status).sort()).toEqual([200, 409]);
   });
+  test('% par race(s), premier rang complet : ni transformation ni création, même conditions remplies ; rien n’est consommé', async () => {
+    const k2 = `pr${s}`, rid = (await call('/admin/content/races', { key: k2, name: 'Reflet', selectable: false, access: { groups: [{ races: [key], gold: 10, consume: true }] } }, T.adm)).j.id;
+    const r1 = (await call('/admin/content/ranks', { race: k2, name: 'Éclos', current_rank: 3, hp_max: 50, max_population_percent: 34, max_population_races: [key] }, T.adm)).j; expect(r1.max_population_races).toEqual([key]);
+    const put = (b: any) => call(`/admin/content/ranks/${r1.id}`, b, T.adm, 'PUT'), evo = async (n: string) => (await call(`/characters/${id[n]}/evolutions`, undefined, tk[n])).j.find((e: any) => e.key === k2), go2 = (n: string) => call(`/characters/${id[n]}/evolve`, { race: k2 }, tk[n]);
+    const adm = async () => (await call('/admin/content/races', undefined, T.adm)).j.find((r: any) => r.key === k2).ranks[0];
+    expect((await put({ max_population_races: ['nope'] })).status).toBe(404); expect((await put({ max_population_races: [] })).status).toBe(400);
+    await pool.query('UPDATE characters SET gold=10, temp_rank=NULL WHERE race=$1', [key]);
+    expect(await adm()).toMatchObject({ places: 2, places_used: 0 });   // 34 % de 3 personnages, arrondi au supérieur
+    await put({ max_population_percent: 33 }); expect(await adm()).toMatchObject({ places: 1 });
+    expect(await evo('a')).toMatchObject({ ok: true, full: false }); const r = await go2('a'); expect(r.status, JSON.stringify(r.j)).toBe(200);
+    expect(await evo('b')).toMatchObject({ ok: false, full: true, rank: 'Éclos', options: [{ missing: [] }] }); await go('a', 3);   // pas de détrônement à l'entrée d'une race
+    const no = await go2('b'); expect(no.status).toBe(409); expect(no.j.error).toMatch(/Éclos est complet/);
+    expect((await pool.query('SELECT race, gold::int FROM characters WHERE id=$1', [id.b])).rows[0]).toEqual({ race: key, gold: 10 });
+    await put({ max_population_races: [key, k2], max_population_percent: 60 }); expect(await adm()).toMatchObject({ places: 2, places_used: 1 });   // combinaison : 60 % de 2 + 1
+    expect((await call('/ranking/guide')).j.races.find((x: any) => x.key === k2).ranks[0].cap).toEqual({ percent: 60, races: ['Placeur', 'Reflet'] });
+    expect((await Promise.all([go2('b'), go2('c')])).map(x => x.status).sort()).toEqual([200, 409]);   // dernière place demandée deux fois
+    await put({ max_population_races: [k2], max_population_percent: 100 });   // % de la race elle-même : l'arrivant compte
+    expect((await evo((await evo('b')) ? 'b' : 'c')).full).toBe(false);
+    await put({ max_population_races: [key], max_population_percent: 1 });
+    expect((await call(`/admin/content/races/${(await pool.query('SELECT id FROM races WHERE key=$1', [key])).rows[0].id}`, undefined, T.adm, 'DELETE')).status).toBe(409);
+    await call(`/admin/content/races/${rid}`, { name: 'Reflet', selectable: true }, T.adm, 'PUT'); const nt = await login(`pl${s}n@x.fr`), races = async () => (await call('/characters/races', undefined, nt)).j.races.find((x: any) => x.key === k2);
+    expect(await races()).toMatchObject({ allowed: false, reason: 'Rang de départ complet' }); expect((await call('/characters', { pseudo: `pl${s}n`, race: k2 }, nt)).status).toBe(409);
+    await put({ max_population_races: null, max_population_percent: 100 }); expect((await races()).allowed).toBe(true); expect((await call('/characters', { pseudo: `pl${s}n`, race: k2 }, nt)).status).toBe(200);
+    await pool.query('UPDATE characters SET race=$2, specialization_id=$3 WHERE race=$1', [k2, key, R[1]]); await pool.query('DELETE FROM specializations WHERE race=$1', [k2]); await pool.query('DELETE FROM races WHERE key=$1', [k2]);
+  });
   test('rang dont une caractéristique est vide : celle du personnage ne change pas', async () => {
     await cap(3, { max_population_count: null, max_population_percent: 100 }); await set({ c: 2 }); await pool.query('UPDATE specializations SET strength=NULL WHERE id=$1', [R[3]]);
     const f = async () => (await pool.query('SELECT strength FROM characters WHERE id=$1', [id.c])).rows[0].strength, before = await f(); expect(before).toBeGreaterThan(0);

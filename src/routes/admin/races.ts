@@ -1,6 +1,6 @@
 import { combatDefaults } from '../../game/xp.js'; import { Activation, checkActivation } from '../../game/activation.js';
 import { def, router, z, P } from '../../lib/route.js'; import { pool, tx, fail } from '../../lib/db.js';
-import { audit } from '../../lib/audit.js'; import { Kit, checkKit } from '../../game/startKit.js'; import { Requirements, checkReq } from '../../game/rankUp.js'; import { bumpContent } from '../../game/content.js'; import { rankTable } from '../../game/xp.js'; import { RACE_HIDE, RANK_HIDE } from '../../game/raceGuide.js';
+import { audit } from '../../lib/audit.js'; import { Kit, checkKit } from '../../game/startKit.js'; import { Requirements, checkReq } from '../../game/rankUp.js'; import { bumpContent } from '../../game/content.js'; import { rankTable } from '../../game/xp.js'; import { placesOf } from '../../game/rankPlace.js'; import { RACE_HIDE, RANK_HIDE } from '../../game/raceGuide.js';
 export const raceRoutes = router();
 const Look = z.string().regex(/^[a-z0-9_]{1,40}$/, 'apparence inconnue');
 const nInt = (max: number) => z.number().int().min(0).max(max).nullable().optional();
@@ -34,7 +34,8 @@ const setSpawn = async (id: number, b: any) => {
 def(raceRoutes, 'get', '/admin/content/races', null, async () => {
   const { rows: races } = await pool.query('SELECT * FROM races ORDER BY key');
   const { rows: ranks } = await pool.query('SELECT * FROM specializations ORDER BY race, current_rank');
-  return races.map((r: any) => ({ ...r, ranks: ranks.filter((s: any) => s.race === r.key) }));
+  const full = await placesOf(pool, ranks);
+  return races.map((r: any) => ({ ...r, ranks: full.filter((s: any) => s.race === r.key) }));
 });
 def(raceRoutes, 'post', '/admin/content/races', Race, async (c, b) => {
   await checkSpawn(b);
@@ -60,6 +61,8 @@ def(raceRoutes, 'delete', '/admin/content/races/{id}', null, async c => {
   const id = P(c, 'id');
   if ((await pool.query('SELECT 1 FROM characters WHERE race=(SELECT key FROM races WHERE id=$1)', [id])).rowCount) fail(409, 'Des personnages utilisent cette race');
   if ((await pool.query('SELECT 1 FROM specializations WHERE race=(SELECT key FROM races WHERE id=$1)', [id])).rowCount) fail(409, 'Supprimez d\'abord ses rangs');
+  const { rows: [cap] } = await pool.query('SELECT name FROM specializations WHERE (SELECT key FROM races WHERE id=$1)=ANY(max_population_races) LIMIT 1', [id]);
+  if (cap) fail(409, `Cette race sert à calculer la capacité du rang « ${cap.name} » : retirez-la d'abord de ce rang`);
   await pool.query('DELETE FROM races WHERE id=$1', [id]);
   await bumpContent(); await audit(c, 'race.delete', 'race', id, null, null);
   return { ok: true };
@@ -83,11 +86,12 @@ def(raceRoutes, 'put', '/admin/content/combat-xp', CombatDefaults, async (c, b) 
   await pool.query("INSERT INTO game_config(key,value) VALUES ('combat_xp',$1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()", [JSON.stringify(b)]);
   await bumpContent(); await audit(c, 'config.combat_xp', 'config', undefined, null, b); return b;
 });
-/** Places d'un rang (migration 9E) : nombre fixe s'il est donné, sinon % de tous les personnages. */
-const CAP = { max_population_percent: z.number().min(0).max(100), max_population_count: z.number().int().min(0).max(1e6).nullable().optional() };
+/** Places d'un rang : nombre fixe s'il est donné (9E), sinon % de tous les personnages ou des races listées (9R). */
+const CAP = { max_population_percent: z.number().min(0).max(100), max_population_count: z.number().int().min(0).max(1e6).nullable().optional(), max_population_races: z.array(z.string().max(40)).min(1, 'choisissez au moins une race').max(50).nullable().optional() };
+const checkCapRaces = async (l?: string[] | null) => { if (l && (await pool.query('SELECT 1 FROM races WHERE key=ANY($1)', [l])).rowCount !== new Set(l).size) fail(404, 'Capacité : race inconnue'); };
 def(raceRoutes, 'post', '/admin/content/ranks', z.object({
   race: z.string().max(40), name: z.string().max(60), current_rank: z.number().int().positive(),
-  max_population_percent: CAP.max_population_percent.default(100), max_population_count: CAP.max_population_count, gain_xp_hour: z.number().int().optional(),
+  max_population_percent: CAP.max_population_percent.default(100), max_population_count: CAP.max_population_count, max_population_races: CAP.max_population_races, gain_xp_hour: z.number().int().optional(),
   hp_max: z.number().int().optional(), recovery: z.number().int().optional(), see: z.number().int().optional(),
   strength: z.number().int().optional(), agility: z.number().int().optional(),
   energy_max: z.number().int().optional(), divine_energy_max: z.number().int().optional(),
@@ -95,6 +99,7 @@ def(raceRoutes, 'post', '/admin/content/ranks', z.object({
   ...COMBAT_XP
 }), async (c, b) => {
   if ((await pool.query('SELECT 1 FROM races WHERE key=$1', [b.race])).rowCount !== 1) fail(400, 'Race inconnue');
+  await checkCapRaces(b.max_population_races);
   const keys = Object.keys(b).filter(k => k !== 'race');
   const { rows: [row] } = await pool.query(
     `INSERT INTO specializations(race,${keys.join(',')}) VALUES ($1,${keys.map((_, i) => '$' + (i + 2)).join(',')}) RETURNING *`,
@@ -106,15 +111,16 @@ def(raceRoutes, 'post', '/admin/content/ranks', z.object({
   return row;
 });
 def(raceRoutes, 'put', '/admin/content/ranks/{id}', z.record(z.any()), async (c, b) => {
-  const ALLOWED = ['race', 'name', 'current_rank', 'max_population_percent', 'max_population_count', 'gain_xp_hour', 'hp_max', 'recovery', 'see', 'strength', 'agility', 'energy_max', 'divine_energy_max', 'prereq_xp', 'multipliers', 'evolution', 'look', ...Object.keys(COMBAT_XP)];
+  const ALLOWED = ['race', 'name', 'current_rank', 'max_population_percent', 'max_population_count', 'max_population_races', 'gain_xp_hour', 'hp_max', 'recovery', 'see', 'strength', 'agility', 'energy_max', 'divine_energy_max', 'prereq_xp', 'multipliers', 'evolution', 'look', ...Object.keys(COMBAT_XP)];
   if (b.look != null && !Look.safeParse(b.look).success) fail(400, 'Apparence inconnue');
   const bad = z.object({ ...COMBAT_XP, ...CAP, max_population_percent: CAP.max_population_percent.optional() }).safeParse(b); if (!bad.success) fail(400, `${bad.error.issues[0].path.join('.')} : ${bad.error.issues[0].message}`);
-  const keys = Object.keys(b).filter(k => ALLOWED.includes(k) && b[k] !== undefined && (b[k] !== null || k in COMBAT_XP || k === 'look' || k === 'max_population_count'));
+  const keys = Object.keys(b).filter(k => ALLOWED.includes(k) && b[k] !== undefined && (b[k] !== null || k in COMBAT_XP || k === 'look' || k === 'max_population_count' || k === 'max_population_races'));
+  await checkCapRaces(b.max_population_races);
   if (!keys.length) fail(400, 'Aucun champ à modifier');
   if (b.race !== undefined && (await pool.query('SELECT 1 FROM races WHERE key=$1', [b.race])).rowCount !== 1) fail(400, 'Race inconnue');
   const { rows: [row] } = await pool.query(
     `UPDATE specializations SET ${keys.map((k, i) => `${k}=$${i + 1}`).join(',')} WHERE id=$${keys.length + 1} RETURNING *`,
-    [...keys.map(k => (b[k] !== null && typeof b[k] === 'object' ? JSON.stringify(b[k]) : b[k])), P(c, 'id')]);
+    [...keys.map(k => (b[k] !== null && typeof b[k] === 'object' && k !== 'max_population_races' ? JSON.stringify(b[k]) : b[k])), P(c, 'id')]);
   if (!row) fail(404, 'Rang inconnu');
   await bumpContent(); await audit(c, 'rank.update', 'rank', P(c, 'id'), null, b);
   return row;
